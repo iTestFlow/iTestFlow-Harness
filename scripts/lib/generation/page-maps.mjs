@@ -4,7 +4,8 @@ import {randomUUID} from 'node:crypto';
 import {assessRun, verifyEvidence} from '../execution-core/index.mjs';
 import {data, digest, fingerprint, keys, requireThat, unique} from '../execution-core/data.mjs';
 import {withTransition} from '../execute/lock.mjs';
-import {commitFile, publishExclusive} from '../execute/storage.mjs';
+import {commitFile} from '../execute/storage.mjs';
+import {publishExclusive} from '../atomic-file.mjs';
 import {processCall, processInventory} from '../browser/processes.mjs';
 import {readObservedExecutions} from './reporting-context.mjs';
 import {relativeFile} from './storage.mjs';
@@ -69,6 +70,7 @@ function validateFact(input) {
 
 function observations(executions, assessed, select = () => true, forRepair = false) {
   const records = [];
+  let rejected = 0;
   for (const execution of executions) {
     const {run, roots: runRoots} = execution;
     const result = assessed?.find(row => row.runId === run.id) ?? assessRun(run, runRoots, execution.observations);
@@ -91,7 +93,12 @@ function observations(executions, assessed, select = () => true, forRepair = fal
         let parsed;
         try {parsed = JSON.parse(bytes.toString('utf8'));} catch {continue;}
         if (!parsed?.pageMap || Boolean(parsed.pageMapRepair) !== forRepair) continue;
-        const fact = validateFact(parsed.pageMap);
+        let fact;
+        try {fact = validateFact(parsed.pageMap);} catch (error) {
+          if (forRepair) throw error;
+          rejected++;
+          continue;
+        }
         const content = {fact, target: owner.operation.target, environment: run.inputs.environment.name, runId: run.id, scenarioId: scenario.id,
           evidenceId: evidence.id, sha256: evidence.sha256, date: new Date(run.startedAt).toISOString().slice(0, 10)};
         if (forRepair) {
@@ -105,14 +112,15 @@ function observations(executions, assessed, select = () => true, forRepair = fal
       }
     }
   }
-  return records;
+  return {records, rejected};
 }
 
 const candidatePath = id => `${candidates}/${id}.json`;
 const mapPath = page => `${maps}/${page}.md`;
 
 export function stagePageMaps(roots, executions) {
-  return observations(executions).map(record => {
+  const {records, rejected} = observations(executions);
+  const staged = records.map(record => {
     const path = candidatePath(record.id), body = JSON.stringify(record, null, 2) + '\n', absolute = localFile(roots, path);
     mkdirSync(dirname(absolute), {recursive: true});
     try {publishExclusive(absolute, body);} catch (error) {
@@ -121,6 +129,7 @@ export function stagePageMaps(roots, executions) {
     }
     return {...record, path};
   });
+  return {candidates: staged, rejected};
 }
 
 // Encode cells so selectors containing pipes stay readable by the existing drift counter.
@@ -202,12 +211,12 @@ function planPages(roots, rows) {
 }
 
 export function selectExplorationMaps(roots, executions, handoff, input) {
-  const review = data(input, 8192);
+  const review = data(input, 64 * 1024);
   keys(review, ['accepted'], 'UI observation review');
-  requireThat(Array.isArray(review.accepted) && review.accepted.length <= 50, invalid);
+  requireThat(Array.isArray(review.accepted), invalid);
   unique(review.accepted, 'reviewed UI observations');
   if (review.accepted.length === 0) return [];
-  const available = observations(executions, handoff.observations,
+  const {records: available} = observations(executions, handoff.observations,
     (runId, scenarioId) => handoff.bindings.some(binding => binding.runId === runId && binding.scenarioId === scenarioId));
   return review.accepted.map(id => {
     const record = available.find(row => row.id === id);
@@ -229,7 +238,7 @@ export function planLocatorRepairs(roots, handoff, input) {
     publicText(repair.cause);
     const keysForCase = new Set(handoff.expectations.filter(e => e.scenarioId === repair.sourceScenarioId).map(e => e.key));
     const bindings = handoff.bindings.filter(binding => keysForCase.has(binding.key));
-    const [record] = observations(readObservedExecutions(roots, [repair.execution]), undefined,
+    const {records: [record]} = observations(readObservedExecutions(roots, [repair.execution]), undefined,
       (_runId, _scenarioId, evidenceId) => evidenceId === repair.evidenceId, true);
     requireThat(record?.fact.kind === 'locator' && record.repair.oldSelector === repair.oldSelector &&
       record.repair.cause === repair.cause && repair.oldSelector !== record.fact.selector, invalid);
@@ -247,7 +256,7 @@ export function planLocatorRepairs(roots, handoff, input) {
   const plans = planPages(roots, rows).map(plan => ({...plan, evidence: rows
     .filter(({record}) => mapPath(record.fact.page) === plan.path)
     .map(({record, repair}) => ({sourceScenarioId: repair.sourceScenarioId, execution: repair.execution,
-      evidenceId: record.evidenceId, sha256: record.sha256}))}));
+      evidenceId: record.evidenceId, observationId: record.id, sha256: record.sha256}))}));
   requireThat(plans.reduce((bytes, plan) => bytes + Buffer.byteLength(plan.text), 0) <= maxPageBytes, invalid);
   return plans;
 }
@@ -281,6 +290,16 @@ export function withPageMapLock(roots, action) {
 
 export function pageMapsDelivered(roots, plans) {
   return plans.every(plan => sha(readOptional(roots, plan.path)) === plan.after);
+}
+
+export function verifyPageMapRepairEvidence(roots, plans) {
+  for (const plan of plans) {
+    for (const proof of plan.evidence) {
+      const {records: [record]} = observations(readObservedExecutions(roots, [proof.execution]), undefined,
+        (_runId, _scenarioId, evidenceId) => evidenceId === proof.evidenceId, true);
+      requireThat(record?.id === proof.observationId && record.sha256 === proof.sha256, invalid);
+    }
+  }
 }
 
 /** Compare against the original frozen inputs after undoing only exact approved postimages. */

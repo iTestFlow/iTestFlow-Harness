@@ -116,7 +116,7 @@ function needsHumanQueue(suites) {
 // ---------- locator drift (.harness/knowledge/ui/*.md "Drift ledger" tables) ----------
 
 const isTableSeparator = (l) => /^\|[\s:|-]+\|?$/.test(l);
-const rowCells = (l) => l.split('|').slice(1, -1).map((c) => c.trim());
+const rowCells = (l) => l.slice(1).replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
 
 function collectDrift() {
   if (!existsSync(PAGE_MAP_DIR)) return null;
@@ -133,8 +133,9 @@ function collectDrift() {
     for (let i = start + 1; i < lines.length && !/^#/.test(lines[i]); i++) {
       const l = lines[i].trim();
       if (!l.startsWith('|') || isTableSeparator(l)) continue;
-      const element = (rowCells(l)[1] || '').replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
-      if (!element || /^Element\b/i.test(element)) continue;             // header or placeholder row
+      const [date, label = ''] = rowCells(l);
+      const element = label.replace(/\\\|/g, '|').replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+      if (!element || /^Date$/i.test(date)) continue;                     // header or placeholder row
       elements[element] = (elements[element] || 0) + 1;
       entries += 1;
     }

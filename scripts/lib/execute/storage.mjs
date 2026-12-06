@@ -1,9 +1,11 @@
-import {mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync, existsSync, readdirSync, unlinkSync, linkSync} from 'node:fs';
+import {mkdirSync, readFileSync, writeFileSync, renameSync, lstatSync, existsSync, readdirSync, unlinkSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {consumerRoots, consumerPath} from '../consumer-paths.mjs';
 import {data, fingerprint, id, requireThat} from '../execution-core/data.mjs';
 import {protect} from '../generation/storage.mjs';
+import {publishExclusive} from '../atomic-file.mjs';
+export {publishExclusive} from '../atomic-file.mjs';
 
 export const EXECUTION_VERSION = 1;
 export const EXECUTION_DOCUMENT = Object.freeze({maximum: 64 * 1024 * 1024, maxNodes: 2000000});
@@ -30,12 +32,6 @@ export function readOptional(file, maximum = 2 * 1024 * 1024, {read = readBounde
       pause(10);
     }
   }
-}
-export function publishExclusive(file, body) {
-  mkdirSync(dirname(file), {recursive: true, mode: 0o700});
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {writeFileSync(temporary, body, {flag: 'wx', mode: 0o600, flush: true}); linkSync(temporary, file);}
-  finally {try {unlinkSync(temporary);} catch (error) {if (error.code !== 'ENOENT') throw error;}}
 }
 export function executionDirectory(roots, executionId) {
   id(executionId); return consumerPath(consumerRoots(roots.projectRoot, roots.packageRoot), `.harness/runs/${executionId}`);

@@ -58,7 +58,9 @@ Review the returned facts and their run, scenario and evidence references. Pass
 `"uiReview": {"accepted": ["<candidate-id>"]}` to `generate prepare` with the accepted
 IDs. Omit candidates that remain uncertain or require redaction. PREPARE reassesses
 the bound evidence, then updates the selected maps and prints their paths.
-Use an empty selection when the run has no reusable fact.
+The staging result reports how many invalid observations it omitted. Use an empty
+selection when the run has no reusable fact. If preparation stops during publication,
+rerun PREPARE for the same source to resume the reviewed selection.
 
 ## Verified locator repairs
 
@@ -96,7 +98,8 @@ npx --no pom-harness generate page-maps --id <source-id>
 
 Replay recognizes already applied pages. After the second green, status stays
 `PAGE_MAPS_PENDING` until every planned page is saved. An unrelated edit still
-invalidates the frozen candidate. Each page is updated atomically.
+invalidates the frozen candidate. Each page is updated atomically. Keep the repair
+evidence until delivery so the workflow can recheck it.
 
 Network rows link to reviewed API knowledge and its capture/verification provenance;
 they do not copy captured payload values or turn responses into expected outcomes.

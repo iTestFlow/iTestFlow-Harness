@@ -32,7 +32,7 @@ try {
     requireThat(options['--input'] && !sourceId, 'UI candidate staging requires the exploration input.');
     const input = readJson(relativeFile(roots, options['--input']));
     keys(input, ['executions'], 'UI candidate exploration');
-    result = {status: 'STAGED', candidates: stagePageMaps(roots, readObservedExecutions(roots, input.executions))};
+    result = {status: 'STAGED', ...stagePageMaps(roots, readObservedExecutions(roots, input.executions))};
   } else if (command === 'page-maps') {
     requireThat(sourceId && !options['--input'], 'Page map delivery requires the generation --id.');
     const paths = await finishVerifiedPageMaps(roots, sourceId);
