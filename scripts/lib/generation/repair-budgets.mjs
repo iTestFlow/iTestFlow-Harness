@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {data, fingerprint, frozen, id, keys, requireThat, unique} from '../execution-core/data.mjs';
+import {validateLocalSource} from '../local-source.mjs';
 import {reviewArtifact, transaction} from './storage.mjs';
 
 const LIMIT = 3;
@@ -10,8 +11,8 @@ export function validateRepair(repair) {
     'Classify the repair; preserve application failures rather than weakening assertions.');
 }
 
-function repairScope(input, scenarios, revising = false) {
-  const known = new Set(scenarios.map(scenario => scenario.id));
+function repairScope(input, source, revised) {
+  const known = new Set([...source.scenarios, ...(revised?.scenarios ?? [])].map(scenario => scenario.id));
   // Older callers supplied only a category. Keep that work charged to the batch.
   if (input === undefined) return {shared: [...known].sort()};
   keys(input, ['cases', 'shared'], 'repair scope');
@@ -21,11 +22,18 @@ function repairScope(input, scenarios, revising = false) {
     const ids = input[kind];
     unique(ids, 'repair case IDs');
     ids.forEach(id);
-    requireThat(ids.length >= (kind === 'shared' && known.size > 1 && !revising ? 2 : 1) && (revising || ids.every(caseId => known.has(caseId))),
+    requireThat(ids.length >= (kind === 'shared' && known.size > 1 ? 2 : 1) && ids.every(caseId => known.has(caseId)),
       'Repair scope must name affected source cases.');
     scope[kind] = [...ids].sort();
   }
   requireThat(scope.cases || scope.shared, 'Repair scope must name affected source cases.');
+  if (revised) {
+    const covered = new Set([...(scope.cases ?? []), ...(scope.shared ?? [])]);
+    const before = new Map(source.scenarios.map(scenario => [scenario.id, fingerprint(scenario)]));
+    const after = new Map(revised.scenarios.map(scenario => [scenario.id, fingerprint(scenario)]));
+    requireThat([...known].every(caseId => before.get(caseId) === after.get(caseId) || covered.has(caseId)),
+      'Repair scope must include every changed, added, and removed case.');
+  }
   return scope;
 }
 
@@ -72,25 +80,30 @@ export function verifyRepairApprovals(roots, state, candidate) {
 }
 
 export async function planGenerationRepair(roots, sourceId, input) {
-  const checked = data(input, 64 * 1024);
-  keys(checked, ['repair', 'repairScope', 'summary'], 'repair plan');
+  const checked = data(input);
+  keys(checked, ['repair', 'repairScope', 'summary', 'targetSource'], 'repair plan');
   validateRepair(checked.repair);
+  requireThat((checked.repair === 'requirement-change') === (checked.targetSource !== undefined),
+    'A requirement repair plan needs the exact revised source.');
+  const revised = checked.targetSource === undefined ? undefined : validateLocalSource(checked.targetSource);
   requireThat(typeof checked.summary === 'string' && checked.summary.trim() && checked.summary.length <= 4000,
     'Summarize the proposed repair and supporting evidence.');
   return transaction(roots, sourceId, (state, save) => {
     requireThat(state && (state.candidates.length || checked.repair === 'requirement-change'), 'A repair plan requires existing generation history.');
-    // A revision may introduce case IDs before its observed handoff is available.
-    const scope = repairScope(checked.repairScope, state.handoff.source.scenarios, checked.repair === 'requirement-change');
+    if (revised) requireThat(revised.id === sourceId && fingerprint(revised) !== fingerprint(state.handoff.source),
+      'A requirement repair plan needs a changed source with the same source ID.');
+    const scope = repairScope(checked.repairScope, state.handoff.source, revised);
     const budgets = repairBudgets(state);
     const charges = nextCharges(budgets, scope);
-    const scopeFingerprint = fingerprint(checked.repairScope === undefined ? null : scope);
+    const scopeFingerprint = fingerprint(scope);
     const sourceFingerprint = state.handoff.fingerprint;
+    const targetFingerprint = revised ? fingerprint(revised) : null;
     const requests = [];
     for (const charge of charges.filter(({round}) => round > LIMIT)) {
       const existing = budgets.requests.find(request => request.caseId === charge.caseId && request.repair === checked.repair &&
-        request.scopeFingerprint === scopeFingerprint && request.summary === checked.summary);
+        request.scopeFingerprint === scopeFingerprint && request.targetFingerprint === targetFingerprint && request.summary === checked.summary);
       if (existing?.decision === 'approved') requireApprovalEvidence(roots, existing);
-      requests.push(existing ?? {...charge, id: `repair-${randomUUID()}`, sourceFingerprint, scopeFingerprint,
+      requests.push(existing ?? {...charge, id: `repair-${randomUUID()}`, sourceFingerprint, scopeFingerprint, targetFingerprint,
         repair: checked.repair, summary: checked.summary, decision: 'pending'});
     }
     const fresh = requests.filter(request => !budgets.requests.includes(request));
@@ -123,8 +136,9 @@ export async function recordRepairDecision(roots, sourceId, input) {
 }
 
 export function chargeRepair(roots, state, input, previousHandoff) {
-  const scenarios = [...state.handoff.source.scenarios, ...(previousHandoff?.source.scenarios ?? [])];
-  const scope = repairScope(input.repairScope, scenarios);
+  const previous = previousHandoff ?? state.handoff;
+  const revised = previousHandoff ? state.handoff.source : undefined;
+  const scope = repairScope(input.repairScope, previous.source, revised);
   const covered = new Set([...(scope.cases ?? []), ...(scope.shared ?? [])]);
   if (Array.isArray(input.uiRepairs)) requireThat(input.uiRepairs.every(repair => covered.has(repair?.sourceScenarioId)),
     'Repair scope must include all locator repairs.');
@@ -135,12 +149,12 @@ export function chargeRepair(roots, state, input, previousHandoff) {
   const required = charges.filter(({round}) => round > LIMIT);
   requireThat(approvals.length === required.length, APPROVAL_REQUIRED);
   // A requirement revision replaces the handoff in this transaction. The user approved against its predecessor.
-  const sourceFingerprint = (previousHandoff ?? state.handoff).fingerprint;
-  const scopeFingerprint = fingerprint(input.repairScope === undefined ? null : scope);
+  const scopeFingerprint = fingerprint(scope);
+  const targetFingerprint = revised ? fingerprint(revised) : null;
   const requests = required.map(charge => {
     const request = (state.repairRequests ?? []).find(request => approvals.includes(request.id) && request.decision === 'approved' &&
-      request.sourceFingerprint === sourceFingerprint && request.caseId === charge.caseId && request.round === charge.round &&
-      request.repair === input.repair && request.scopeFingerprint === scopeFingerprint);
+      request.sourceFingerprint === previous.fingerprint && request.caseId === charge.caseId && request.round === charge.round &&
+      request.repair === input.repair && request.scopeFingerprint === scopeFingerprint && request.targetFingerprint === targetFingerprint);
     requireThat(request, APPROVAL_REQUIRED);
     return request;
   });

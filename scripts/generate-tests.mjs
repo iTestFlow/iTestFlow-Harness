@@ -75,6 +75,7 @@ try {
     if (repairCommands.has(command)) {
       requireThat(options['--input'], 'Repair planning and decisions require --input.');
       const input = readJson(relativeFile(roots, options['--input']));
+      if (command === 'repair-plan' && input.targetSource !== undefined) input.targetSource = readJson(relativeFile(roots, input.targetSource));
       result = await repairCommands.get(command)(roots, sourceId, input);
     } else if (['candidate', 'review'].includes(command)) {
       requireThat(options['--input'], 'Candidate/review requires --input.');

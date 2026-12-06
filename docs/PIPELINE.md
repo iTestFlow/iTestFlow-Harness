@@ -507,6 +507,10 @@ that describes the proposed fix and supporting evidence. For example:
 }
 ```
 
+For `requirement-change`, also supply `targetSource` with the path to the exact
+revised source JSON. Approval binds to that revision. Include all changed, added,
+and removed case IDs in the planned scope.
+
 ```sh
 npx --no pom-harness generate repair-plan --id <source-id> --input .harness/state/repair-plan.json
 npx --no pom-harness generate status --id <source-id>

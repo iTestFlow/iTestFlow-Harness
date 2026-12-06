@@ -132,16 +132,24 @@ for (const [name, repairScope, caseId] of [['case-specific', {cases: ['retired']
     const {config, tests} = f.candidate;
     const scope = repairScope ? {repairScope} : {};
     for (let n = 0; n < 3; n++) await registerCandidate(f.roots, source.id, {config, tests, repair: 'script-defect', ...scope});
-    const plan = await planGenerationRepair(f.roots, source.id, {repair: 'requirement-change', ...scope, summary: 'Apply the accepted retirement of the second case.'});
+    const targetSource = {...source, scenarios: source.scenarios.slice(0, 1)};
+    const summary = 'Apply the accepted retirement of the second case.';
+    const plan = await planGenerationRepair(f.roots, source.id, {repair: 'requirement-change', ...scope, targetSource, summary});
     assert.equal(plan.status, 'APPROVAL_REQUIRED');
     const [request] = plan.requests;
     assert.equal(request.caseId, caseId);
     const artifact = '.harness/state/retirement-approval.md';
     put(f.roots.projectRoot, artifact, 'Synthetic approval for the accepted test scope revision.');
     await recordRepairDecision(f.roots, source.id, {requestId: request.id, decision: 'approved', artifact});
-    const revised = observeBatch(t, {...source, scenarios: source.scenarios.slice(0, 1)}).handoff;
-    const candidate = await reviseGeneration(f.roots, source.id, revised, {config, tests: tests.slice(0, 1),
-      repair: 'requirement-change', ...scope, repairApprovals: [request.id], change: {previousSourceFingerprint: f.handoff.fingerprint, artifact}});
+    const revised = observeBatch(t, targetSource).handoff;
+    const other = observeBatch(t, {...targetSource, title: 'Different target revision'}).handoff;
+    const candidateInput = {config, tests: tests.slice(0, 1), repair: 'requirement-change', ...scope,
+      repairApprovals: [request.id], change: {previousSourceFingerprint: f.handoff.fingerprint, artifact}};
+    await assert.rejects(planGenerationRepair(f.roots, source.id, {repair: 'requirement-change', targetSource, summary,
+      repairScope: {cases: ['active']}}), /changed, added, and removed case/);
+    await assert.rejects(reviseGeneration(f.roots, source.id, revised, {...candidateInput, repairScope: {cases: ['active']}}), /changed, added, and removed case/);
+    await assert.rejects(reviseGeneration(f.roots, source.id, other, candidateInput), /user approval/i);
+    const candidate = await reviseGeneration(f.roots, source.id, revised, candidateInput);
     assert.deepEqual(candidate.repairCharges, [{caseId, round: 4, approvalId: request.id}]);
     assert.deepEqual(candidate.tests.map(test => test.scenarioId), ['active']);
   });

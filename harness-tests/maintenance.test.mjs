@@ -140,7 +140,9 @@ test('maintenance charges the affected case and resumes an approved requirement 
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  const plan = call('repair-plan', {repair: 'requirement-change', repairScope, summary: 'Adopt the accepted source revision.'});
+  const targetSource = '.harness/state/maintenance/revised-source.json';
+  put(f.roots.projectRoot, targetSource, next);
+  const plan = call('repair-plan', {repair: 'requirement-change', repairScope, targetSource, summary: 'Adopt the accepted source revision.'});
   const request = plan.requests[0];
   assert.equal(plan.status, 'APPROVAL_REQUIRED');
   assert.equal(call('status').repairBudgets.requests[0].decision, 'pending');

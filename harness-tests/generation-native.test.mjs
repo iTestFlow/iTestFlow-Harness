@@ -5,6 +5,7 @@ import {join, dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {fixture} from './fixtures/execution-core.mjs';
+import {prepared as preparedBatch, source as batchSource} from './fixtures/generation-report.mjs';
 import {sourceExpectations, createGenerationHandoff, beginGeneration, registerCandidate, reviseGeneration, recordGenerationReview, generationStatus} from '../scripts/lib/generation/index.mjs';
 import {verifyGeneration} from '../scripts/lib/generation/verify.mjs';
 import {packageRoot} from '../scripts/lib/consumer-paths.mjs';
@@ -42,6 +43,37 @@ test('two separate native scoped invocations are required, excluding a failing u
   await assert.rejects(verifyGeneration(f.roots, f.source.id), /already recorded/);
   const file = join(f.roots.projectRoot, second.receipt.path), receipt = JSON.parse(readFileSync(file, 'utf8')); receipt.tests = []; writeFileSync(file, JSON.stringify(receipt));
   assert.equal((await generationStatus(f.roots, f.source.id)).status, 'NEEDS_REVIEW');
+});
+
+test('a shared repair requires new review and two native greens covering every affected case', async t => {
+  const source = batchSource(['checkout', 'refunds']);
+  const f = await preparedBatch(t, {source});
+  const {config, tests} = f.candidate;
+  linkExampleDependencies(f.roots.projectRoot, f.roots.packageRoot);
+  put(f.roots.projectRoot, config, "export default {testDir:'./tests', projects:[{name:'report'}]};");
+  put(f.roots.projectRoot, tests[0].spec, `import {test, expect} from '@playwright/test';
+function verifySharedFixture() { expect(2 + 2).toBe(4); }
+test.describe('Observation', () => {
+  test('checkout', verifySharedFixture);
+  test('refunds', verifySharedFixture);
+  test('unselected', () => {throw new Error('must never execute');});
+});`);
+  const candidate = await registerCandidate(f.roots, source.id, {config, tests, repair: 'script-defect', repairScope: {shared: ['checkout', 'refunds']}});
+  assert.deepEqual(candidate.repairCharges, [{caseId: null, round: 1}]);
+  await assert.rejects(verifyGeneration(f.roots, source.id), /approval/);
+  await recordGenerationReview(f.roots, source.id, {revision: candidate.revision, reviewer: 'report-reviewer', verdict: 'APPROVE', findings: [], artifact: '.harness/state/review.md'});
+  const runs = [];
+  for (const [greens, status] of [[1, 'PASS'], [2, 'READY']]) {
+    const run = await verifyGeneration(f.roots, source.id);
+    assert.equal(run.status, 'PASS', JSON.stringify(run));
+    const receipt = JSON.parse(readFileSync(join(f.roots.projectRoot, run.receipt.path), 'utf8'));
+    assert.deepEqual(receipt.tests.map(test => test.titlePath.at(-1)).sort(), ['checkout', 'refunds']);
+    const readiness = await generationStatus(f.roots, source.id);
+    assert.equal(readiness.greens, greens);
+    assert.equal(readiness.status, status);
+    runs.push(run.id);
+  }
+  assert.notEqual(runs[0], runs[1]);
 });
 
 test('failed native verification has a bound, readable report without exposing raw expected values', async t => {
