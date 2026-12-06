@@ -1,9 +1,11 @@
-import {readdirSync, readFileSync, writeFileSync, mkdirSync, lstatSync, openSync, closeSync, unlinkSync, chmodSync} from 'node:fs';
+import {readdirSync, readFileSync, mkdirSync, lstatSync, chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join, relative} from 'node:path';
 import {consumerRoots, consumerPath} from '../consumer-paths.mjs';
 import {within} from '../skill-roots.mjs';
 import {data, digest, fingerprint, id, requireThat} from '../execution-core/data.mjs';
+import {publishExclusive} from '../atomic-file.mjs';
+import {withFileLock} from '../execute/lock.mjs';
 
 export function rootsFor(roots) {return consumerRoots(roots.projectRoot, roots.packageRoot);}
 export function location(roots, sourceId) {id(sourceId); return consumerPath(rootsFor(roots), `.harness/state/generation/${sourceId}`);}
@@ -58,12 +60,11 @@ export function protect(directory) {
   protectedDirectories.add(directory);
 }
 
-/** Append-only snapshots with a hash chain and an exclusive writer. No crash lock takeover. */
+/** Append-only snapshots with a hash chain and an exclusive writer. */
 export async function transaction(roots, sourceId, action) {
   const directory = location(roots, sourceId); mkdirSync(directory, {recursive: true, mode: 0o700});
   protect(directory);
-  const lock = join(directory, 'write.lock'), fd = openSync(lock, 'wx', 0o600);
-  try {
+  return withFileLock(join(directory, 'write.lock'), () => {
     const entries = readdirSync(directory).filter(name => /^\d{6}\.json$/.test(name)).sort();
     requireThat(entries.length < 500, 'Generation history limit reached.');
     let state, previous = null;
@@ -81,11 +82,11 @@ export async function transaction(roots, sourceId, action) {
     }
     const save = next => {
       const checked = data(next); const file = join(directory, `${String(entries.length + 1).padStart(6, '0')}.json`);
-      writeFileSync(file, JSON.stringify({previous, sha256: fingerprint(checked), state: checked}, null, 2), {flag: 'wx', mode: 0o600, flush: true});
+      publishExclusive(file, JSON.stringify({previous, sha256: fingerprint(checked), state: checked}, null, 2));
       entries.push(file); previous = fingerprint(checked);
     };
-    return await action(state, save, directory, history);
-  } finally {closeSync(fd); unlinkSync(lock);}
+    return action(state, save, directory, history);
+  }, {waitForOwner: false});
 }
 
 export function reviewArtifact(roots, file) {

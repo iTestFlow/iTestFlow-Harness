@@ -95,6 +95,7 @@ export async function runBrowserScenario(run, roots, {target, storageState, secr
     observations.evidence.push(artifact); attempt.evidenceIds.push(artifactId); return artifactId;
   }
   const observe = (attempt, kind, value, guard) => evidence(attempt, kind, Buffer.from(JSON.stringify(data(value, run.inputs.limits.maxEvidenceBytes))), guard);
+  const publicObservation = value => execution || value?.pageMap ? publicValue(state, value) : value;
   const diagnostic = value => {try {return publicValue(state, value);} catch {return '[redacted]';}};
   // Fixed native facts are not application data. A confidential value can itself be
   // "OK" or true; matching it must not erase an executed effect or skip cleanup.
@@ -171,7 +172,7 @@ export async function runBrowserScenario(run, roots, {target, storageState, secr
             const until = Math.min(Date.now() + reserve, state.cleanupStartedAt + run.inputs.limits.cleanupTimeoutMs);
             const guard = () => {if (!active || Date.now() >= until) throw new Error('Settlement window has ended.');};
             const settlement = {
-              evidence: async (kind, value) => {guard(); return observe(current, kind, execution ? publicValue(state, value) : value, guard);},
+              evidence: async (kind, value) => {guard(); return observe(current, kind, publicObservation(value), guard);},
               verifyEvidence: () => {guard(); for (const item of observations.evidence.filter(item => current.evidenceIds.includes(item.id))) verifyEvidence(run, roots, item);},
               commit: staged => {guard(); commit(staged);}, identity: context.identity
             };
@@ -202,7 +203,7 @@ export async function runBrowserScenario(run, roots, {target, storageState, secr
                 catch (error) {if (!error.refused) {dispatched ||= error.dispatched === true; failure ??= error;} throw error;}
               })(), true);
             },
-            evidence: (kind, value) => {requireActive(); return track(observe(current, kind, execution ? publicValue(state, value) : value, () => {if (!active) throw new Error('The browser attempt context has ended.');}));},
+            evidence: (kind, value) => {requireActive(); return track(observe(current, kind, publicObservation(value), () => {if (!active) throw new Error('The browser attempt context has ended.');}));},
             verifyEvidence: () => {
               requireActive(); const ids = new Set(current.evidenceIds);
               for (const record of observations.evidence) if (ids.has(record.id)) {verifyEvidence(run, roots, record); ids.delete(record.id);}

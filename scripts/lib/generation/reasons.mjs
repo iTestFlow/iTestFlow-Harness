@@ -14,14 +14,17 @@ const GATES = new Map([
   ['Case assertions were missing, failed or skipped.', ['A case had missing, failed or skipped assertions.', 'Inspect assertion counts and failed checks; preserve source expectations when repairing.']],
   ['Execution changed files or exceeded its deadline.', ['Verification changed frozen files or exceeded its deadline.', 'Inspect the recorded run, resolve the changed files or timeout, and review a new candidate.']],
   ['Repair/review the failed or interrupted candidate before another verification; no retry-to-green.', ['The current candidate has a failed or interrupted verification.', 'Repair and independently review the candidate before another verification.']],
-  ['Two independent green runs are already recorded.', ['This candidate already has two recorded scoped green runs.', 'Read the existing generation status and report rather than rerun verification.']]
+  ['Two independent green runs are already recorded.', ['This candidate already has two recorded scoped green runs.', 'Read the existing generation status and report rather than rerun verification.']],
+  ['UI knowledge needs bounded, sanitized browser evidence and explicit review.', ['UI knowledge lacks valid reviewed browser evidence.', 'Use the staged evidence IDs from the bound exploration and review the observations for sensitive details.']],
+  ['UI page map changed or contains conflicting reviewed facts.', ['A reviewed page map changed or contains conflicting facts.', 'Reconcile the facts from the current map and run evidence before retrying the write.']],
+  ['UI locator changes require a classified repair.', ['UI locator changes require a classified repair.', 'Register the repair with reviewed locator evidence.']]
 ]);
 const MAPPING = {
   MAPPING_STEPS: 'The candidate mapping does not cover every source step exactly once.',
   MAPPING_KEYS: 'The candidate mapping is missing or duplicates source expectations.',
   MAPPING_REFERENCES: 'The candidate mapping lacks valid business action or validation references.'
 };
-export const GENERATION_STAGES = Object.freeze(['SOURCE', 'REFINE', 'EXPLORE', 'PREPARE', 'AUTHOR', 'CANDIDATE', 'REVISE', 'REVIEW', 'VERIFY', 'STATUS', 'REPORT', 'PREPARATION', 'COLLECTION', 'EXECUTION', 'ASSERTION_COVERAGE', 'COMMAND']);
+export const GENERATION_STAGES = Object.freeze(['SOURCE', 'REFINE', 'EXPLORE', 'PREPARE', 'AUTHOR', 'CANDIDATE', 'REVISE', 'REVIEW', 'VERIFY', 'STATUS', 'REPORT', 'PREPARATION', 'COLLECTION', 'EXECUTION', 'ASSERTION_COVERAGE', 'UI-CANDIDATES', 'PAGE-MAPS', 'COMMAND']);
 
 /** Only known gate text is public; native errors and input values remain protected. */
 export function generationBlocker(error, stage = 'PREPARE') {

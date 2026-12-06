@@ -1,4 +1,4 @@
-import {mkdirSync, unlinkSync} from 'node:fs';
+import {existsSync, lstatSync, mkdirSync, unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {consumerPath} from '../consumer-paths.mjs';
@@ -21,30 +21,56 @@ export function lockPaths(roots, key = 'active') {
   protect(directory);
   return {directory, lock: join(directory, `${key}.lock`), mutex: join(directory, `${key}.lock.mutex`)};
 }
-/** Serialize short lock transitions. Absence is established by creation identity, never age. */
-export async function withTransition(roots, action, {inventory = processInventory, key = 'active', attempts = 100} = {}) {
-  const paths = lockPaths(roots, key), holder = {...await processIdentity(process.pid, inventory), nonce: randomUUID()};
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {publishExclusive(paths.mutex, JSON.stringify(holder)); break;}
+function pidAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return true;
+  try {process.kill(pid, 0); return true;} catch (error) {return error.code !== 'ESRCH';}
+}
+
+/** Recover an abandoned file lock only when its owner is gone. */
+export async function withFileLock(file, action, {inventory, attempts = 100, waitForOwner = true} = {}) {
+  const holder = {...(inventory ? await processIdentity(process.pid, inventory) : {pid: process.pid}), nonce: randomUUID()};
+  const base = file;
+  for (let attempt = 1; ; attempt++) {
+    try {publishExclusive(file, JSON.stringify(holder)); break;}
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
       let owner;
-      try {owner = readOptional(paths.mutex);} catch (error) {
-        if (!(error instanceof SyntaxError) && !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-        requireThat(attempt < attempts - 1, 'BUSY: execution mutex is not readable.'); continue;
+      try {owner = readOptional(file);} catch (readError) {
+        if (!(readError instanceof SyntaxError) && !['EPERM', 'EBUSY', 'EACCES'].includes(readError.code)) throw readError;
+        if (!waitForOwner) throw error;
+        requireThat(attempt < attempts, 'BUSY: execution mutex is not readable.'); continue;
       }
-      if (!owner) {requireThat(attempt < attempts - 1, 'BUSY: execution mutex changed.'); continue;}
-      const all = await inventory();
-      if (!same(all, owner)) {
-        if (fingerprint(readOptional(paths.mutex)) === fingerprint(owner)) try {unlinkSync(paths.mutex);} catch (error) {if (error.code !== 'ENOENT') throw error;}
-        if (attempt === attempts - 1) throw new Error('BUSY: stale ownership changed; retry the command.');
+      if (!owner) {requireThat(attempt < attempts, 'BUSY: execution mutex changed.'); continue;}
+      const ownerHash = fingerprint(owner);
+      const successor = inventory ? undefined : `${base}.after-${ownerHash}`;
+      const active = inventory ? same(await inventory(), owner) : !existsSync(successor) && pidAlive(owner.pid);
+      if (!active) {
+        if (fingerprint(readOptional(file)) === ownerHash) {
+          if (successor) {
+            // The directory records confirmed abandonment and gives contenders one successor slot.
+            mkdirSync(successor, {recursive: true, mode: 0o700});
+            requireThat(lstatSync(successor).isDirectory(), 'Invalid lock successor directory.');
+            file = join(successor, 'owner');
+            attempt = 0;
+            continue;
+          }
+          try {unlinkSync(file);} catch (error) {if (error.code !== 'ENOENT') throw error;}
+        }
+        if (attempt === attempts) throw new Error('BUSY: stale ownership changed; retry the command.');
         continue;
       }
-      requireThat(attempt < attempts - 1, 'BUSY: execution ownership transition is active.'); await new Promise(resolve => setTimeout(resolve, 50));
+      if (!waitForOwner) throw error;
+      requireThat(attempt < attempts, 'BUSY: execution ownership transition is active.'); await new Promise(resolve => setTimeout(resolve, 50));
     }
   }
-  try {return await action(paths, readOptional(paths.lock));}
-  finally {const owner = readOptional(paths.mutex); if (owner && fingerprint(owner) === fingerprint(holder)) try {unlinkSync(paths.mutex);} catch (error) {if (error.code !== 'ENOENT') throw error;}}
+  try {return await action();}
+  finally {const owner = readOptional(file); if (owner && fingerprint(owner) === fingerprint(holder)) try {unlinkSync(file);} catch (error) {if (error.code !== 'ENOENT') throw error;}}
+}
+
+/** Serialize short lock transitions. Absence is established by creation identity, never age. */
+export async function withTransition(roots, action, {inventory = processInventory, key = 'active', attempts = 100} = {}) {
+  const paths = lockPaths(roots, key);
+  return withFileLock(paths.mutex, () => action(paths, readOptional(paths.lock)), {inventory, attempts});
 }
 export async function acquireLauncher(roots, {executionId, runId}, options = {}) {
   return withTransition(roots, async (paths, current) => {
