@@ -31,7 +31,7 @@ cleanup/reporting errors separately; a cleanup error does not replace the origin
 
 Read retained assessments and generation/manual history before planning replay.
 Record the existing investigation scope, attempt/time bound and consumption, plus
-the cumulative repair count. If no investigation bound exists, establish a small
+the case and shared repair counts. If no investigation bound exists, establish a small
 case-scoped attempt/time limit before the first experiment, accounting for prior
 attempts. Unknown prior consumption is not zero. Read-only artifact review can
 continue while the remaining execution allowance is unresolved.

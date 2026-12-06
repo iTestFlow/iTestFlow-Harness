@@ -93,9 +93,11 @@ partial recovery leaves the case blocked. Apply the [recovery matrix](../../../d
   environment and case before resuming. Follow existing configuration and imported
   library ownership rules; never invent credentials or a replacement expectation.
 - Requirement: wait for an explicitly accepted expectation and record its source.
-- Exhausted repair budget: keep the case blocked and request an owner decision.
-  No new source ID, deleted state or automatic budget reset can authorize another
-  round. An owner decision does not itself bypass the existing generation gate.
+- Exhausted repair budget: keep the affected repair paused until the user explicitly
+  approves its next round. Scope the case-specific or shared fix, show prior attempts
+  and the evidence for the next fix, then follow the
+  [repair approval commands](../../../docs/PIPELINE.md#repair-budgets-and-user-approval).
+  Continue other eligible repairs while a decision is pending or declined.
 
 When conditions are met, resume the saved stage. Cases without a spec return to
 refinement, observed execution or authoring through the existing workflow. Clearing
@@ -107,6 +109,10 @@ Route edits through [pom-architecture](../pom-architecture/SKILL.md) and the own
 specialists. Repair diagnosed test/framework defects only. For genuine application
 failures, preserve assertions and failure results; resume after evidence of an
 external fix. Change expected outcomes only for an explicitly accepted revision.
+For existing generation history, read `generate status` and run `generate repair-plan`
+before starting any planned repair. Each case has three case-specific rounds and the
+source batch has three shared rounds. Record the user's explicit approval before round
+four or later on either budget. Include the matching approval IDs at registration.
 
 Use the [existing command routes](../../../docs/maintenance.md#resume-and-verify):
 
@@ -122,7 +128,7 @@ Use the [existing command routes](../../../docs/maintenance.md#resume-and-verify
   `generate revise` with the prior source fingerprint and acceptance artifact.
   For an external application fix with unchanged requirements, register an
   `application-change` candidate with deployment/retest evidence. Both consume the
-  existing repair budget. Artifacts record decisions/evidence; their mere presence
+  affected repair budgets. Artifacts record decisions/evidence; their mere presence
   does not authenticate acceptance or prove a fix.
 - Manual execution: use [execute-test](../execute-test/SKILL.md) recovery commands.
   Preserve its historical FAIL aggregation. Changed frozen inputs require a new

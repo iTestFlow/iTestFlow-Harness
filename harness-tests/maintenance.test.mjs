@@ -117,18 +117,46 @@ test('source acceptance stays bound after a subsequent ordinary repair', async t
   await assert.rejects(review(f, repaired.revision), /acceptance evidence/);
 });
 
-test('requirement changes, application fixes and normal repairs share one cumulative cap', async t => {
-  const f = await prepared(t);
-  await generation.registerCandidate(f.roots, 'maintenance', {...candidate(f.source), repair: 'script-defect'});
-  await generation.registerCandidate(f.roots, 'maintenance', {...candidate(f.source), repair: 'application-change', change: f.change});
-  await generation.reviseGeneration(f.roots, 'maintenance', handoff(f, f.revised), revisionInput(f));
+test('maintenance charges the affected case and resumes an approved requirement revision', async t => {
+  const f = await prepared(t), repairScope = {cases: ['case-1']};
+  await generation.registerCandidate(f.roots, 'maintenance', {...candidate(f.source), repair: 'script-defect', repairScope});
+  await generation.registerCandidate(f.roots, 'maintenance', {...candidate(f.source), repair: 'application-change', repairScope, change: f.change});
+  await generation.reviseGeneration(f.roots, 'maintenance', handoff(f, f.revised), {...revisionInput(f), repairScope});
   assert.equal((await stateOf(f)).rounds, 3); const before = history(f);
   f.change.previousSourceFingerprint = (await stateOf(f)).handoff.fingerprint;
-  await assert.rejects(generation.registerCandidate(f.roots, 'maintenance', {...candidate(f.revised), repair: 'application-change', change: f.change}), /Three cumulative/);
+  await assert.rejects(generation.registerCandidate(f.roots, 'maintenance', {...candidate(f.revised), repair: 'application-change', repairScope, change: f.change}), /user approval/i);
   const next = structuredClone(f.revised); next.title = 'Another accepted revision';
-  await assert.rejects(generation.reviseGeneration(f.roots, 'maintenance', handoff(f, next), revisionInput(f)), /Three cumulative/);
+  const repair = {...revisionInput(f), repairScope};
+  await assert.rejects(generation.reviseGeneration(f.roots, 'maintenance', handoff(f, next), repair), /user approval/i);
   await assert.rejects(generation.beginGeneration(f.roots, handoff(f, next), 'author'), /history/);
   assert.deepEqual(history(f), before);
+
+  const call = (command, input) => {
+    const path = `.harness/state/${command}.json`;
+    if (input) put(f.roots.projectRoot, path, input);
+    const args = [join(f.roots.packageRoot, 'scripts/generate-tests.mjs'), command, '--project-root', f.roots.projectRoot,
+      '--id', 'maintenance', ...(input ? ['--input', path] : [])];
+    const result = spawnSync(process.execPath, args, {encoding: 'utf8', windowsHide: true});
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const plan = call('repair-plan', {repair: 'requirement-change', repairScope, summary: 'Adopt the accepted source revision.'});
+  const request = plan.requests[0];
+  assert.equal(plan.status, 'APPROVAL_REQUIRED');
+  assert.equal(call('status').repairBudgets.requests[0].decision, 'pending');
+  const artifact = '.harness/state/maintenance/repair-approval.md';
+  put(f.roots.projectRoot, artifact, 'Synthetic explicit approval for maintenance round 4.');
+  const decision = {requestId: request.id, decision: 'approved', artifact};
+  assert.equal(call('repair-decision', decision).decision, 'approved');
+  assert.equal(call('repair-decision', decision).id, request.id);
+  assert.equal(call('status').repairBudgets.requests[0].decision, 'approved');
+  const result = await generation.reviseGeneration(f.roots, 'maintenance', handoff(f, next), {...repair, repairApprovals: [request.id]});
+  assert.deepEqual(result.repairCharges, [{caseId: 'case-1', round: 4, approvalId: request.id}]);
+  const {repairBudgets, greens} = call('status');
+  assert.equal(repairBudgets.cases['case-1'], 4);
+  assert.equal(repairBudgets.shared, 0);
+  assert.deepEqual(repairBudgets.requests, []);
+  assert.equal(greens, 0);
 });
 
 test('revise CLI reassesses the handoff and registers a reviewed-change candidate atomically', async t => {

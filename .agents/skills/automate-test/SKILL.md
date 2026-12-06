@@ -95,11 +95,17 @@ Source → refinement → observed execution → durable POM generation
   mapping. Generate ordinary validations without marker wrappers, source-key parameters
   or tracing-only JSON. The case-assertions gate uses completed native assertions;
   independent review establishes full scenario coverage and semantic equivalence.
-- Allow three cumulative repair rounds per source batch. Repairs reset review/greens;
-  they never reset history. Require two new, independent scoped green processes after
-  the last repair. The explicit one-time legacy migration preserves the repair count
-  but still requires fresh review and two v2 runs; unrelated repairs consume a round.
-  No skipped, flaky, empty or unscoped run earns a green.
+- Budget three rounds per case and three separate rounds for shared fixes in the
+  source batch. Classify and scope each fix, then run `generate repair-plan` before
+  editing. For round four or later on any budget, show the user the prior attempts
+  and proposed fix with evidence. Wait for explicit approval for that round and
+  record the decision before starting the affected repair. A pending or declined
+  decision pauses that repair. Continue other eligible repairs when possible.
+  Follow the [repair commands](../../../docs/PIPELINE.md#repair-budgets-and-user-approval).
+- Repairs reset review and greens while retaining history. Require two new,
+  independent scoped green processes after the last repair. The one-time legacy
+  migration preserves the repair counts and still requires fresh review and two v2
+  runs. No skipped, flaky, empty or unscoped run earns a green.
 - For a verified locator replacement, include the
   [locator repair evidence](references/page-map.md#verified-locator-repairs) as
   `uiRepairs` when registering the classified repair. Include the planned page-map
