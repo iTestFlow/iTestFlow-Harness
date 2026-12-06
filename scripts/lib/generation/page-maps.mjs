@@ -67,7 +67,7 @@ function validateFact(input) {
   return fact;
 }
 
-function observations(roots, executions, assessed, select = () => true) {
+function observations(executions, assessed, select = () => true, forRepair = false) {
   const records = [];
   for (const execution of executions) {
     const {run, roots: runRoots} = execution;
@@ -90,12 +90,18 @@ function observations(roots, executions, assessed, select = () => true) {
         requireThat(digest(bytes) === evidence.sha256, invalid);
         let parsed;
         try {parsed = JSON.parse(bytes.toString('utf8'));} catch {continue;}
-        if (!parsed?.pageMap) continue;
+        if (!parsed?.pageMap || Boolean(parsed.pageMapRepair) !== forRepair) continue;
         const fact = validateFact(parsed.pageMap);
         const content = {fact, target: owner.operation.target, environment: run.inputs.environment.name, runId: run.id, scenarioId: scenario.id,
           evidenceId: evidence.id, sha256: evidence.sha256, date: new Date(run.startedAt).toISOString().slice(0, 10)};
+        if (forRepair) {
+          const repair = data(parsed.pageMapRepair, 4096);
+          keys(repair, ['oldSelector', 'cause'], 'observed UI locator repair');
+          publicText(repair.oldSelector);
+          publicText(repair.cause);
+          content.repair = repair;
+        }
         records.push({id: fingerprint(content), ...content});
-        requireThat(records.length <= 50, invalid);
       }
     }
   }
@@ -106,7 +112,7 @@ const candidatePath = id => `${candidates}/${id}.json`;
 const mapPath = page => `${maps}/${page}.md`;
 
 export function stagePageMaps(roots, executions) {
-  return observations(roots, executions).map(record => {
+  return observations(executions).map(record => {
     const path = candidatePath(record.id), body = JSON.stringify(record, null, 2) + '\n', absolute = localFile(roots, path);
     mkdirSync(dirname(absolute), {recursive: true});
     try {publishExclusive(absolute, body);} catch (error) {
@@ -195,20 +201,24 @@ function planPages(roots, rows) {
   return [...plans.values()].map(({path, before, text}) => ({path, before: sha(before), after: sha(text), text}));
 }
 
-export async function promoteExplorationMaps(roots, executions, handoff, input) {
+export function selectExplorationMaps(roots, executions, handoff, input) {
   const review = data(input, 8192);
   keys(review, ['accepted'], 'UI observation review');
   requireThat(Array.isArray(review.accepted) && review.accepted.length <= 50, invalid);
   unique(review.accepted, 'reviewed UI observations');
   if (review.accepted.length === 0) return [];
-  const available = observations(roots, executions, handoff.observations,
+  const available = observations(executions, handoff.observations,
     (runId, scenarioId) => handoff.bindings.some(binding => binding.runId === runId && binding.scenarioId === scenarioId));
-  const rows = review.accepted.map(id => {
+  return review.accepted.map(id => {
     const record = available.find(row => row.id === id);
     requireThat(record && readOptional(roots, candidatePath(id)) === JSON.stringify(record, null, 2) + '\n', invalid);
     return {record};
   });
-  return withTransition(roots, ({directory}) => writePlans(roots, directory, planPages(roots, rows)), lockOptions);
+}
+
+export function promoteExplorationMaps(roots, directory, rows) {
+  if (rows.length === 0) return [];
+  return writePlans(roots, directory, planPages(roots, rows));
 }
 
 export function planLocatorRepairs(roots, handoff, input) {
@@ -219,10 +229,18 @@ export function planLocatorRepairs(roots, handoff, input) {
     publicText(repair.cause);
     const keysForCase = new Set(handoff.expectations.filter(e => e.scenarioId === repair.sourceScenarioId).map(e => e.key));
     const bindings = handoff.bindings.filter(binding => keysForCase.has(binding.key));
-    const environments = handoff.observations.filter(run => bindings.some(binding => binding.runId === run.runId)).map(run => run.environment);
-    const [record] = observations(roots, readObservedExecutions(roots, [repair.execution]), undefined,
-      (_runId, _scenarioId, evidenceId) => evidenceId === repair.evidenceId);
-    requireThat(record?.fact.kind === 'locator' && environments.includes(record.environment) && repair.oldSelector !== record.fact.selector, invalid);
+    const [record] = observations(readObservedExecutions(roots, [repair.execution]), undefined,
+      (_runId, _scenarioId, evidenceId) => evidenceId === repair.evidenceId, true);
+    requireThat(record?.fact.kind === 'locator' && record.repair.oldSelector === repair.oldSelector &&
+      record.repair.cause === repair.cause && repair.oldSelector !== record.fact.selector, invalid);
+    const sameSurface = bindings.some(binding => {
+      const run = handoff.observations.find(item => item.runId === binding.runId);
+      const scenario = run.scenarios.find(item => item.id === binding.scenarioId);
+      return scenario.id === record.scenarioId && run.environment === record.environment &&
+        scenario.attempts.some(attempt => ['EXERCISE', 'VERIFY'].includes(attempt.identity.phase) &&
+          run.operations.some(operation => operation.id === attempt.identity.operationId && operation.family === 'browser' && operation.target === record.target));
+    });
+    requireThat(sameSurface, invalid);
     return {record, repair};
   });
   unique(rows.map(({record}) => fingerprint([record.fact.page, record.fact.name])), 'locator repairs');
@@ -255,6 +273,14 @@ function writePlans(roots, directory, plans) {
 
 export function deliverPageMaps(roots, approvedPlan) {
   return withTransition(roots, async ({directory}) => writePlans(roots, directory, await approvedPlan()), lockOptions);
+}
+
+export function withPageMapLock(roots, action) {
+  return withTransition(roots, action, lockOptions);
+}
+
+export function pageMapsDelivered(roots, plans) {
+  return plans.every(plan => sha(readOptional(roots, plan.path)) === plan.after);
 }
 
 /** Compare against the original frozen inputs after undoing only exact approved postimages. */

@@ -21,14 +21,14 @@ const put = (root, path, content) => {
   writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
 };
 
-async function observe(f, pageMap, extra = []) {
+async function observe(f, pageMap, extra = [], pageMapRepair) {
   let evidenceId;
   const result = await runBrowserScenario(f.run, f.roots, {target: 'ui', nativeSession: fakeNative().factory}, browser =>
     browser.attempt({operation, invocationId: 'orders'}, async context => {
       await context.native(['tab-list']);
       context.rememberSensitive('synthetic-private-selector-value');
       assert.throws(() => context.evidence('observation', {pageMap: locator('#synthetic-private-selector-value')}), /Sensitive content/);
-      evidenceId = await context.evidence('observation', {pageMap});
+      evidenceId = await context.evidence('observation', {...(pageMapRepair ? {pageMapRepair} : {}), pageMap});
       for (const other of extra) await context.evidence('observation', {pageMap: other});
       context.assertion({id: 'visible', status: 'PASS', reliable: true, evidenceIds: [evidenceId]});
     }));
@@ -64,9 +64,9 @@ test('exploration stages browser evidence, prepare promotes reviewed facts, and 
   const f = await fixture(t, [{operation, phase: 'EXERCISE', checks: [{id: 'visible'}]}], {browser: true});
   const root = f.roots.projectRoot;
   const {execution} = await observe(f, locator('#orders-heading'), [{page: 'orders', kind: 'search', name: 'Order number', value: 'Exact search across accessible pages'},
-    {page: 'ignored', kind: 'note', name: 'Unreviewed finding', value: 'Do not promote'}]);
+    ...Array.from({length: 49}, (_, index) => ({page: 'ignored', kind: 'note', name: 'Unreviewed finding ' + index, value: 'Do not promote'}))]);
   const staged = stage(f, execution);
-  assert.equal(staged.length, 3);
+  assert.equal(staged.length, 51);
   assert.match(staged[0].path, /^\.harness\/knowledge-candidates\/ui\//);
   assert(!existsSync(join(root, mapPath)));
   for (const id of ['orders-first', 'orders-second']) {
@@ -103,10 +103,11 @@ test('overlapping suites preserve reviewed facts on the same page', async t => {
 test('only a reviewed repair with two native greens publishes drift, with replay and exact snapshot checks', {timeout: 90000}, async t => {
   const f = await fixture(t, [{operation, phase: 'EXERCISE', checks: [{id: 'visible'}]}], {browser: true});
   const root = f.roots.projectRoot, id = 'orders-repair', spec = 'tests/OrdersTests.spec.ts';
-  const initial = await observe(f, locator('#orders-heading'));
+  const name = 'Orders [heading]';
+  const initial = await observe(f, {...locator('#orders-heading'), name});
   const {key} = prepare(f, id, initial.execution, stage(f, initial.execution).map(row => row.id));
   const page = () => readFileSync(join(root, mapPath), 'utf8');
-  const olderRows = '| 2026-01-01 | Orders heading | #first | #second | First change |\n| 2026-01-02 | Orders heading | #second | #orders-heading | Second change |';
+  const olderRows = `| 2026-01-01 | ${name} | #first | #second | First change |\n| 2026-01-02 | ${name} | #second | #orders-heading | Second change |`;
   put(root, mapPath, page().replace(/(\| Date \| Element[^\n]*\n[^\n]*\n)/, '$1' + olderRows + '\n') + '\n## Consumer notes\n\nPreserve this.\n');
   const before = page();
   linkExampleDependencies(root, f.roots.packageRoot, ['@playwright/test', 'playwright', 'playwright-core']);
@@ -128,9 +129,18 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   await registerCandidate(f.roots, id, input);
   const replacement = {...f, run: createRun({...f.run.inputs, id: 'replacement'}),
     roots: {...f.roots, runRoot: join(root, '.harness/runs/replacement')}};
-  const observed = await observe(replacement, locator('#orders-title'));
+  const change = {oldSelector: '#orders-heading', cause: 'The heading ID changed.'};
+  const observed = await observe(replacement, {...locator('#orders-title'), name}, [], change);
   const repair = {...input, repair: 'script-defect', uiRepairs: [{sourceScenarioId: 'case', ...observed,
-    oldSelector: '#orders-heading', cause: 'The heading ID changed.'}]};
+    ...change}]};
+  const unsafe = structuredClone(repair);
+  unsafe.uiRepairs[0].cause = 'synthetic-private-selector-value';
+  await assert.rejects(registerCandidate(f.roots, id, unsafe), /sanitized browser evidence/);
+  const otherCase = {...replacement, run: createRun({...f.run.inputs, id: 'different-case-run',
+    scenarios: [{...f.run.inputs.scenarios[0], id: 'different-case'}]}),
+    roots: {...f.roots, runRoot: join(root, '.harness/runs/different-case')}};
+  const unrelated = await observe(otherCase, {...locator('#orders-title'), name}, [], change);
+  await assert.rejects(registerCandidate(f.roots, id, {...repair, uiRepairs: [{...repair.uiRepairs[0], ...unrelated}]}), /sanitized browser evidence/);
   writeSpec('#orders-title', 'Wrong text');
   await review(await registerCandidate(f.roots, id, repair));
   assert.equal((await verifyGeneration(f.roots, id)).status, 'FAIL');
@@ -143,7 +153,7 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   const second = await verifyGeneration(f.roots, id);
   assert.equal(second.status, 'PASS', JSON.stringify(second));
   assert.deepEqual(second.pageMaps, {status: 'SAVED', paths: [mapPath]});
-  assert.match(page(), /Orders heading \| #orders-title \| id/);
+  assert.match(page(), /Orders &#91;heading&#93; \| #orders-title \| id/);
   assert.match(page(), /#orders-heading \| #orders-title \| The heading ID changed/);
   assert.match(page(), /Preserve this/);
   const finalMap = page();
@@ -151,13 +161,14 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   assert.equal(page(), finalMap);
   // Replay from the exact preimage also models a stop before publication.
   put(root, mapPath, before);
+  assert.equal((await generationStatus(f.roots, id)).status, 'PAGE_MAPS_PENDING');
   assert.deepEqual(command(f, 'page-maps', '--id', id), {status: 'SAVED', paths: [mapPath]});
   assert.equal(page(), finalMap);
   const status = await generationStatus(f.roots, id);
   assert.equal(status.status, 'READY');
   assert.equal(status.rounds, 2);
   const metrics = spawnSync(process.execPath, [join(f.roots.packageRoot, 'scripts/harness-metrics.mjs'), '--project-root', root, '--json'], {encoding: 'utf8'});
-  assert.deepEqual(JSON.parse(metrics.stdout).drift.flagged, [{page: 'orders', element: 'Orders heading', entries: 3}]);
+  assert.deepEqual(JSON.parse(metrics.stdout).drift.flagged, [{page: 'orders', element: name, entries: 3}]);
   put(root, '.harness/knowledge/prerequisites.md', 'An unrelated edit.');
   assert.equal((await generationStatus(f.roots, id)).status, 'NEEDS_REVIEW');
 });

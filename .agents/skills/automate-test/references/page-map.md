@@ -63,8 +63,11 @@ Use an empty selection when the run has no reusable fact.
 ## Verified locator repairs
 
 Exercise the replacement locator against the intended element during scoped
-browser diagnosis. Record its fact and save the receipt as above. Include this
-descriptor in the classified generation candidate input.
+browser diagnosis. Use the same execution scenario ID, environment and browser
+target as the affected case. Record the new locator as `pageMap` and include
+`pageMapRepair: {oldSelector, cause}` in the same evidence object. Both values
+must be safe to publish. Include the same old selector and cause in the classified
+generation candidate input.
 
 ```json
 {
@@ -91,8 +94,9 @@ from the same revision.
 npx --no pom-harness generate page-maps --id <source-id>
 ```
 
-Replay recognizes already applied pages. An unrelated edit still invalidates the
-frozen candidate. Each page is updated atomically.
+Replay recognizes already applied pages. After the second green, status stays
+`PAGE_MAPS_PENDING` until every planned page is saved. An unrelated edit still
+invalidates the frozen candidate. Each page is updated atomically.
 
 Network rows link to reviewed API knowledge and its capture/verification provenance;
 they do not copy captured payload values or turn responses into expected outcomes.

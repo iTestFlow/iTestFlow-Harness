@@ -155,6 +155,7 @@ export async function verifyGeneration(roots, sourceId, {timeoutMs = 120000, all
   if (!verified.deliver) return verified.record;
   try {
     const paths = await finishVerifiedPageMaps(roots, sourceId, verified.record.revision);
+    requireThat(paths.length > 0, 'Verified page-map delivery is unavailable.');
     return {...verified.record, pageMaps: {status: 'SAVED', paths}};
   } catch {
     return {...verified.record, pageMaps: {status: 'PENDING', reason: 'Approved page-map delivery is pending. Check for a changed map or active write, then resume with generate page-maps.'}};

@@ -410,7 +410,8 @@ Details: [framework review procedure](../.agents/skills/framework-review/referen
 When a reviewed candidate includes a [locator repair](../.agents/skills/automate-test/references/page-map.md#verified-locator-repairs),
 the second green also attempts the exact planned page-map update. A pending
 write can resume through `generate page-maps --id <source-id>` using the existing
-verification receipts.
+verification receipts. Status shows `PAGE_MAPS_PENDING` until the planned
+page-map changes are present.
 
 Run the approved candidate in two fresh, independent Playwright processes. Both must
 pass the same reviewed candidate.

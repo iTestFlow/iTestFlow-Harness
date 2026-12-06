@@ -4,7 +4,7 @@ import {fingerprint, frozen, data, id, keys, requireThat, unique, integer} from 
 import {validateHandoff} from './handoff.mjs';
 import {transaction, snapshot, relativeFile, reviewArtifact} from './storage.mjs';
 import {reportingContext} from './reporting-context.mjs';
-import {promoteExplorationMaps, planLocatorRepairs, matchesPageMapPromotion, deliverPageMaps} from './page-maps.mjs';
+import {selectExplorationMaps, promoteExplorationMaps, planLocatorRepairs, matchesPageMapPromotion, deliverPageMaps, pageMapsDelivered, withPageMapLock} from './page-maps.mjs';
 export {createGenerationHandoff, sourceExpectations} from './handoff.mjs';
 export {createReportingAssessment} from './reporting-context.mjs';
 const CASE_GATE = 'case-assertions';
@@ -40,13 +40,34 @@ const nativeScope = candidate => fingerprint({config: candidate.config, tests: c
 
 export async function beginGeneration(roots, handoffInput, author, reporting, {uiReview, executions} = {}) {
   const handoff = validateHandoff(handoffInput); id(author);
-  return transaction(roots, handoff.source.id, async (state, save) => {
-    requireThat(!state, 'This source already has generation history; continue it instead of resetting the repair budget.');
-    const next = {version: 1, author, handoff, rounds: 0, candidates: [], reviews: [], runs: [], ...(reporting === undefined ? {} : {reporting: reportingContext(handoff.source, reporting)})};
-    if (uiReview !== undefined) next.explorationPageMaps = await promoteExplorationMaps(roots, executions, handoff, uiReview);
-    save(next);
-    return frozen(next);
-  });
+  const selection = uiReview === undefined ? undefined : data(uiReview, 8192);
+  const pageFacts = selection === undefined ? [] : selectExplorationMaps(roots, executions, handoff, selection);
+  const prepare = async directory => {
+    const initial = await transaction(roots, handoff.source.id, (state, save) => {
+      if (state) {
+        requireThat(state.uiReviewPending && selection && state.author === author && state.handoff.fingerprint === handoff.fingerprint,
+          'This source already has generation history; continue it instead of resetting the repair budget.');
+        if (fingerprint(state.uiReviewPending) !== fingerprint(selection)) {
+          state.uiReviewPending = selection;
+          save(state);
+        }
+        return state;
+      }
+      const next = {version: 1, author, handoff, rounds: 0, candidates: [], reviews: [], runs: [], ...(reporting === undefined ? {} : {reporting: reportingContext(handoff.source, reporting)})};
+      if (selection !== undefined) next.uiReviewPending = selection;
+      save(next);
+      return next;
+    });
+    if (!initial.uiReviewPending) return frozen(initial);
+    const paths = promoteExplorationMaps(roots, directory, pageFacts);
+    return transaction(roots, handoff.source.id, (state, save) => {
+      delete state.uiReviewPending;
+      state.explorationPageMaps = paths;
+      save(state);
+      return frozen(state);
+    });
+  };
+  return selection === undefined ? prepare() : withPageMapLock(roots, ({directory}) => prepare(directory));
 }
 
 /** Persist report-only scope/observations/notes without changing executable gates. */
@@ -91,6 +112,7 @@ function candidateInput(roots, state, input) {
 
 /** One legacy gate transition is free; all repairs/revisions share the same budget. */
 function appendCandidate(roots, state, input, previousHandoff) {
+  requireThat(!state.uiReviewPending, 'Finish reviewed UI promotion before registering a candidate.');
   requireThat((input.repair === 'requirement-change') === Boolean(previousHandoff), 'Use generate revise with an accepted source change.');
   const checked = candidateInput(roots, state, input), current = snapshot(roots);
   if (checked.change) requireThat(checked.change.previousSourceFingerprint === (previousHandoff ?? state.handoff).fingerprint, 'The source changed since maintenance was assessed.');
@@ -113,8 +135,18 @@ function appendCandidate(roots, state, input, previousHandoff) {
   state.candidates.push(candidate); return candidate;
 }
 
+const NEED_PAGE_MAP_LOCK = Symbol('page-map write in progress');
+
+/** Use a single lock order for candidate changes and delivery. A known repair
+ * plan pins the revision while its approved page files are being published. */
+async function changeCandidate(roots, sourceId, action) {
+  const result = await transaction(roots, sourceId, (state, save) =>
+    state?.candidates.at(-1)?.pageMapPlan ? NEED_PAGE_MAP_LOCK : action(state, save));
+  return result === NEED_PAGE_MAP_LOCK ? withPageMapLock(roots, () => transaction(roots, sourceId, action)) : result;
+}
+
 export async function registerCandidate(roots, sourceId, input) {
-  return transaction(roots, sourceId, (state, save) => {
+  return changeCandidate(roots, sourceId, (state, save) => {
     requireThat(state, 'Begin from a validated handoff.');
     const candidate = appendCandidate(roots, state, input); save(state); return frozen(candidate);
   });
@@ -125,7 +157,7 @@ export async function registerCandidate(roots, sourceId, input) {
  */
 export async function reviseGeneration(roots, sourceId, handoffInput, input, reporting) {
   const handoff = validateHandoff(handoffInput);
-  return transaction(roots, sourceId, (state, save) => {
+  return changeCandidate(roots, sourceId, (state, save) => {
     requireThat(state && handoff.source.id === sourceId, 'Revise the same source with existing generation history.');
     requireThat(fingerprint(state.handoff.source) !== fingerprint(handoff.source), 'Revision requires a changed source; use candidate for an unchanged requirement.');
     const previousHandoff = state.handoff; state.handoff = handoff;
@@ -159,7 +191,7 @@ export function currentCandidate(roots, state) {
 
 /** Reviewer identity is an auditable attestation, not authentication. Preserve the actual independent review. */
 export async function recordGenerationReview(roots, sourceId, input) {
-  return transaction(roots, sourceId, (state, save) => {
+  return changeCandidate(roots, sourceId, (state, save) => {
     const candidate = currentCandidate(roots, state), review = data(input);
     keys(review, ['revision', 'reviewer', 'verdict', 'findings', 'artifact'], 'generation review'); id(review.reviewer);
     requireThat(review.reviewer !== state.author && review.revision === candidate.revision, 'Independent review must cover this exact revision.');
@@ -207,11 +239,13 @@ export async function finishVerifiedPageMaps(roots, sourceId, revision) {
 
 export function generationStateStatus(roots, state) {
   requireThat(state, 'Generation has not started.');
+  if (state.uiReviewPending) return frozen({status: 'PAGE_MAPS_PENDING', rounds: state.rounds, greens: 0, sourceFingerprint: state.handoff.fingerprint});
   let candidate; try {candidate = approvedCandidate(roots, state);} catch {return frozen({status: 'NEEDS_REVIEW', rounds: state.rounds, greens: 0, sourceFingerprint: state.handoff.fingerprint});}
   const runs = state.runs.filter(r => r.revision === candidate.revision);
   const greens = greenRuns(roots, state, candidate);
   if (greens === null) return frozen({status: 'NEEDS_REVIEW', rounds: state.rounds, greens: 0});
-    return frozen({status: runs.at(-1)?.status === 'STARTED' ? 'NEEDS_REVIEW' : greens === 2 ? 'READY' : runs.at(-1)?.status ?? 'UNVERIFIED', rounds: state.rounds, greens,
+  const ready = !candidate.pageMapPlan || (greens === 2 && pageMapsDelivered(roots, candidate.pageMapPlan));
+  return frozen({status: runs.at(-1)?.status === 'STARTED' ? 'NEEDS_REVIEW' : greens === 2 ? (ready ? 'READY' : 'PAGE_MAPS_PENDING') : runs.at(-1)?.status ?? 'UNVERIFIED', rounds: state.rounds, greens,
       revision: candidate.revision, sourceFingerprint: state.handoff.fingerprint, runs: runs.map(r => ({id: r.id, status: r.status}))});
 }
 
