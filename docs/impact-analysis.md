@@ -80,11 +80,7 @@ histories or cohorts. Combined analysis-and-repair belongs to maintenance.
    For a bug fix, label the check that repeats the reported trigger and verifies
    the accepted result as **Fix confirmation**. Record missing reproduction details
    as a gap. Label additional checks **Regression** and link each to the affected
-   dependency. In the [worked cart example](../harness-tests/fixtures/impact-analysis/evidence.md#cart-change-and-current-callers),
-   CASE-22 changes quantity in checkout and checks the displayed total under
-   R-CART-2. Reuse it for confirmation if it matches the reported trigger. Reuse
-   CASE-21 for API regression because the cart PATCH also calls the changed
-   recalculation function. Both are recommendations until there is execution evidence.
+   dependency. See the [worked cart example](#bug-with-a-proposed-fix).
 
 6. **Identify affected comparison baselines.** Where supplied evidence includes an
    accepted plan or maintenance comparison cohort, name its reference and the changed
@@ -139,14 +135,15 @@ and performs no edits or test run. If rev 7 were only proposed, recommendations 
 ### Bug with a proposed fix
 
 Selected BUG-456 reports an old checkout total after a quantity change. Its proposed
-diff changes recalculation in `PATCH /cart/items/{id}`. The supplied map connects
+diff changes recalculation in `PATCH /cart/items/{id}`. The [supplied map](../harness-tests/fixtures/impact-analysis/evidence.md#cart-change-and-current-callers) connects
 CASE-21 directly to that operation and CASE-22's checkout summary to its returned
-total. Accepted calculation rules are unchanged; payment/receipt callers are unknown.
+total. The accepted calculation rule R-CART-2 still applies. Payment and receipt
+callers are unknown.
 
 | Finding | Evidence and impact | Recommended regression scope |
 | --- | --- | --- |
-| CASE-21 cart total | Confirmed direct dependency on the proposed endpoint change. | Reuse quantity/total checks against unchanged accepted expectations. |
-| CASE-22 checkout summary | Confirmed indirect dependency through the returned total. | Include existing summary checks; inspect shared consumers before recommending changes. |
+| CASE-21 cart total | The cart PATCH calls the changed recalculation function. | **API regression.** Reuse the quantity-change check for the returned total. |
+| CASE-22 checkout summary | Checkout displays the total returned by the cart PATCH. | **Fix confirmation.** Reuse if it matches the reported trigger. Change the quantity in checkout and verify the displayed total. |
 | Payment/receipt totals | Uncertain: dependency/contract evidence is missing. | Request selected caller evidence; do not promote a suspicion to confirmed impact. |
 
 The fix remains proposed and unverified. No failure diagnosis, reproduction or

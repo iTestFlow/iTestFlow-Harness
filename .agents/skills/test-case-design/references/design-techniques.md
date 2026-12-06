@@ -9,8 +9,9 @@ new checks to the accepted rule through the existing case and step mappings.
 Use when input groups are expected to behave alike within each group. A delivery
 reference requires exactly five ASCII digits. Rejection preserves the saved value.
 Save `12345` and verify it is stored. Start each invalid attempt with `12345` saved.
-Try `1234`, `123456` and `12A45` individually and verify each is rejected and leaves
-`12345` saved. A short-input check can pass while the system accepts a letter.
+Try `1234`, `123456`, `12A45` and the fullwidth digits `１２３４５` individually.
+Verify each is rejected and leaves `12345` saved. Length checks alone can miss
+acceptance of letters or non-ASCII digits.
 For grouped field checks, keep other fields valid and restore the starting state
 between checks.
 
