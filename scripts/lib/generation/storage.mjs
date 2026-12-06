@@ -1,6 +1,7 @@
 import {readdirSync, readFileSync, mkdirSync, lstatSync, chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join, relative} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {consumerRoots, consumerPath} from '../consumer-paths.mjs';
 import {within} from '../skill-roots.mjs';
 import {data, digest, fingerprint, id, requireThat} from '../execution-core/data.mjs';
@@ -60,32 +61,69 @@ export function protect(directory) {
   protectedDirectories.add(directory);
 }
 
-/** Append-only snapshots with a hash chain and an exclusive writer. */
+const historyLists = new Set(['candidates', 'reviews', 'runs', 'repairProposals']);
+
+function historyDelta(before, after) {
+  const fields = {}, rows = {};
+  for (const [key, value] of Object.entries(after)) {
+    if (!historyLists.has(key)) {
+      if (!isDeepStrictEqual(value, before[key])) fields[key] = value;
+      continue;
+    }
+    const prior = before[key] ?? [];
+    const changed = [];
+    for (let index = 0; index < value.length; index++) {
+      if (!isDeepStrictEqual(value[index], prior[index])) changed.push([index, value[index]]);
+    }
+    if (changed.length || value.length !== prior.length || !Object.hasOwn(before, key)) rows[key] = [value.length, changed];
+  }
+  const removed = Object.keys(before).filter(key => !Object.hasOwn(after, key));
+  return {version: 2, fields, rows, removed};
+}
+
+function applyHistoryDelta(state, {fields, rows, removed}) {
+  for (const key of removed) delete state[key];
+  Object.assign(state, fields);
+  for (const [key, [length, changes]] of Object.entries(rows)) {
+    state[key] ??= [];
+    for (const [index, value] of changes) state[key][index] = value;
+    state[key].length = length;
+  }
+  return state;
+}
+
+/** Append-only, hash-linked changes. Version 1 records remain readable as full snapshots. */
 export async function transaction(roots, sourceId, action) {
   const directory = location(roots, sourceId); mkdirSync(directory, {recursive: true, mode: 0o700});
   protect(directory);
   return withFileLock(join(directory, 'write.lock'), () => {
     const entries = readdirSync(directory).filter(name => /^\d{6}\.json$/.test(name)).sort();
-    requireThat(entries.length < 500, 'Generation history limit reached.');
     let state, previous = null;
     const history = {handoffs: new Map(), candidateHandoffs: new Map()};
     for (let index = 0; index < entries.length; index++) {
       requireThat(entries[index] === `${String(index + 1).padStart(6, '0')}.json`, 'Generation history has a gap.');
       const path = join(directory, entries[index]); requireThat(lstatSync(path).isFile() && lstatSync(path).size <= 2 * 1024 * 1024, 'Invalid generation history file.');
       const record = JSON.parse(readFileSync(path, 'utf8'));
-      requireThat(record.previous === previous && record.sha256 === fingerprint(record.state), 'Generation history integrity mismatch.');
-      state = record.state; previous = record.sha256;
+      const delta = record.state.version === 2;
+      requireThat(record.previous === previous &&
+        record.sha256 === fingerprint(delta ? {previous, state: record.state} : record.state), 'Generation history integrity mismatch.');
+      state = delta ? applyHistoryDelta(state ?? {}, record.state) : record.state;
+      previous = record.sha256;
       // A candidate's first appearance binds it to its original assessed source.
       // Later revisions must not reinterpret an old receipt against a new oracle.
       if (state.handoff) history.handoffs.set(state.handoff.fingerprint, state.handoff);
-      for (const candidate of state.candidates ?? []) if (!history.candidateHandoffs.has(candidate.revision)) history.candidateHandoffs.set(candidate.revision, state.handoff);
+      const candidates = delta ? (record.state.rows.candidates?.[1] ?? []).map(([, candidate]) => candidate) : state.candidates ?? [];
+      for (const candidate of candidates) if (!history.candidateHandoffs.has(candidate.revision)) history.candidateHandoffs.set(candidate.revision, state.handoff);
     }
     const save = next => {
-      const checked = data(next); const file = join(directory, `${String(entries.length + 1).padStart(6, '0')}.json`);
-      publishExclusive(file, JSON.stringify({previous, sha256: fingerprint(checked), state: checked}, null, 2));
-      entries.push(file); previous = fingerprint(checked);
+      requireThat(entries.length < 999999, 'Generation history limit reached.');
+      const checked = data(historyDelta(state ?? {}, next), 1024 * 1024, {maxNodes: 100000});
+      const sha256 = fingerprint({previous, state: checked}), file = join(directory, `${String(entries.length + 1).padStart(6, '0')}.json`);
+      publishExclusive(file, JSON.stringify({previous, sha256, state: checked}));
+      entries.push(file); previous = sha256;
+      state = applyHistoryDelta(state ?? {}, checked);
     };
-    return action(state, save, directory, history);
+    return action(structuredClone(state), save, directory, history);
   }, {waitForOwner: false});
 }
 

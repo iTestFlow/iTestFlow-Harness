@@ -91,7 +91,7 @@ export async function recordGenerationReporting(roots, sourceId, input) {
 }
 
 function candidateInput(roots, state, input) {
-  const checked = data(input); keys(checked, ['config', 'tests', 'repair', 'migration', 'change', 'uiRepairs', 'repairScope', 'repairApprovals'], 'generation candidate'); relativeFile(roots, checked.config);
+  const checked = data(input); keys(checked, ['config', 'tests', 'repair', 'migration', 'change', 'uiRepairs', 'repairProposalId'], 'generation candidate'); relativeFile(roots, checked.config);
   requireThat(Array.isArray(checked.tests) && checked.tests.length === state.handoff.source.scenarios.length, 'Candidate must cover exactly the source scenarios.');
   unique(checked.tests.map(t => t.scenarioId), 'candidate scenarios');
   unique(checked.tests.map(t => fingerprint([t.spec, t.project, t.titlePath])), 'candidate tests');
@@ -103,7 +103,7 @@ function candidateInput(roots, state, input) {
     validateMapping(test, state.handoff);
   }
   if (checked.repair !== undefined) validateRepair(checked.repair);
-  else requireThat(checked.repairScope === undefined && checked.repairApprovals === undefined, 'A repair scope or approval requires a classified repair.');
+  else requireThat(checked.repairProposalId === undefined, 'A repair proposal requires a classified repair.');
   if (['application-change', 'requirement-change'].includes(checked.repair)) {
     requireThat(checked.change && !checked.migration, 'A maintenance change needs evidence and cannot use the legacy migration.');
     keys(checked.change, ['previousSourceFingerprint', 'artifact'], 'maintenance change');
@@ -115,7 +115,7 @@ function candidateInput(roots, state, input) {
 }
 
 /** One legacy gate transition is free. Repairs and revisions use the affected budgets. */
-function appendCandidate(roots, state, input, previousHandoff) {
+function appendCandidate(roots, state, input, registrationFingerprint, previousHandoff) {
   requireThat(!state.uiReviewPending, 'Finish reviewed UI promotion before registering a candidate.');
   requireThat((input.repair === 'requirement-change') === Boolean(previousHandoff), 'Use generate revise with an accepted source change.');
   const checked = candidateInput(roots, state, input), current = snapshot(roots);
@@ -129,10 +129,10 @@ function appendCandidate(roots, state, input, previousHandoff) {
   let charges;
   if ((state.candidates.length || previousHandoff) && (!checked.migration || checked.repair)) {
     requireThat(checked.repair, 'Classify a repair before continuing.');
-    charges = chargeRepair(roots, state, checked, previousHandoff);
+    charges = {...chargeRepair(roots, state, checked, previousHandoff), registrationFingerprint};
     state.rounds++;
   } else if (!state.candidates.length) requireThat(!checked.repair && !checked.migration, 'Initial generation is not a repair or migration.');
-  const {uiRepairs, repairScope, repairApprovals, ...fields} = checked;
+  const {uiRepairs, repairProposalId, ...fields} = checked;
   const candidate = {...fields, ...charges, gate: CASE_GATE, revision: `revision-${randomUUID()}`, sourceFingerprint: state.handoff.fingerprint, snapshot: current, round: state.rounds};
   if (uiRepairs !== undefined) {
     requireThat(checked.repair, 'UI locator changes require a classified repair.');
@@ -142,10 +142,21 @@ function appendCandidate(roots, state, input, previousHandoff) {
   state.candidates.push(candidate); return candidate;
 }
 
+function repairRegistration(state, input, handoff, reporting) {
+  if (input.repairProposalId === undefined) return {};
+  id(input.repairProposalId);
+  const registrationFingerprint = fingerprint([data(input), handoff?.fingerprint ?? null, reporting ?? null]);
+  const existing = state.candidates.find(candidate => candidate.repairProposalId === input.repairProposalId);
+  requireThat(!existing || existing.registrationFingerprint === registrationFingerprint, 'This repair proposal already registered a different candidate.');
+  return {existing, registrationFingerprint};
+}
+
 export async function registerCandidate(roots, sourceId, input) {
   return transaction(roots, sourceId, (state, save) => {
     requireThat(state, 'Begin from a validated handoff.');
-    const candidate = appendCandidate(roots, state, input); save(state); return frozen(candidate);
+    const {existing, registrationFingerprint} = repairRegistration(state, input);
+    if (existing) return frozen(existing);
+    const candidate = appendCandidate(roots, state, input, registrationFingerprint); save(state); return frozen(candidate);
   });
 }
 
@@ -156,6 +167,8 @@ export async function reviseGeneration(roots, sourceId, handoffInput, input, rep
   const handoff = validateHandoff(handoffInput);
   return transaction(roots, sourceId, (state, save) => {
     requireThat(state && handoff.source.id === sourceId, 'Revise the same source with existing generation history.');
+    const {existing, registrationFingerprint} = repairRegistration(state, input, handoff, reporting);
+    if (existing) return frozen(existing);
     requireThat(fingerprint(state.handoff.source) !== fingerprint(handoff.source), 'Revision requires a changed source; use candidate for an unchanged requirement.');
     const previousHandoff = state.handoff; state.handoff = handoff;
     if (state.reporting || reporting !== undefined) {
@@ -169,7 +182,7 @@ export async function reviseGeneration(roots, sourceId, handoffInput, input, rep
       requireThat(!previous || (previous.source.id === next.source.id && fingerprint(previous.source.scenarios.map(row => row.id)) === fingerprint(next.source.scenarios.map(row => row.id))), 'A revision must retain the originally requested case inventory.');
       state.reporting = next;
     }
-    const candidate = appendCandidate(roots, state, input, previousHandoff);
+    const candidate = appendCandidate(roots, state, input, registrationFingerprint, previousHandoff);
     state.sourceChange = candidate.change; save(state); return frozen(candidate);
   });
 }

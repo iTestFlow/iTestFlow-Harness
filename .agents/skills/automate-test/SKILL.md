@@ -101,6 +101,7 @@ Source → refinement → observed execution → durable POM generation
   and proposed fix with evidence. Wait for explicit approval for that round and
   record the decision before starting the affected repair. A pending or declined
   decision pauses that repair. Continue other eligible repairs when possible.
+  Register the candidate with the plan's `repairProposalId`.
   Follow the [repair commands](../../../docs/PIPELINE.md#repair-budgets-and-user-approval).
 - Repairs reset review and greens while retaining history. Require two new,
   independent scoped green processes after the last repair. The one-time legacy

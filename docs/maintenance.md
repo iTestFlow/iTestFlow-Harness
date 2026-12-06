@@ -142,6 +142,7 @@ environment repairs and review findings retain `script-defect`, `environment` an
 ```json
 {
   "repair": "application-change",
+  "repairProposalId": "<ID from the repair plan for the affected cases>",
   "change": {
     "previousSourceFingerprint": "<current handoff fingerprint>",
     "artifact": ".harness/state/maintenance/orders/application-fix.md"
@@ -180,7 +181,7 @@ The candidate contains the complete revised `config`/`tests` mapping plus:
 ```json
 {
   "repair": "requirement-change",
-  "repairScope": {"cases": ["orders-1"]},
+  "repairProposalId": "<ID from the repair plan for the exact source revision>",
   "change": {
     "previousSourceFingerprint": "<handoff fingerprint before the revision>",
     "artifact": ".harness/state/maintenance/orders/accepted-revision.md"

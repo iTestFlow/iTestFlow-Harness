@@ -490,13 +490,13 @@ repairs still need a classification and available repair budget.
 #### Repair budgets and user approval
 
 Use stable source case IDs. Set `repairScope.cases` to the cases with independent
-fixes and `repairScope.shared` to the cases affected by a common fix. Omit an unused
+fixes and `repairScope.shared` to the two or more cases affected by a common fix. Omit an unused
 field. A candidate with both fields charges each listed case once and the shared
 budget once. A shared fix alone uses zero case rounds. Verification covers the
 complete candidate scope, including every affected case.
 
-Before editing or starting repair work, run `generate repair-plan` with the same
-`repair` and `repairScope` intended for the candidate and a sanitized `summary`
+Before editing or starting repair work, run `generate repair-plan` with the repair
+classification, an explicit `repairScope`, and a sanitized `summary`
 that describes the proposed fix and supporting evidence. For example:
 
 ```json
@@ -519,25 +519,27 @@ npx --no pom-harness generate status --id <source-id>
 `AVAILABLE` permits the planned repair. `APPROVAL_REQUIRED` means wait before starting
 the affected work. For **round 4 and every later round**, show the user each affected
 case or shared budget, the next round, prior attempts, and the evidence for the
-proposed fix. Wait for an explicit answer. A pending or declined request pauses that
+proposed fix. The plan returns `priorAttempts` with retained summaries and charges.
+Wait for an explicit answer. A pending or declined decision pauses that
 repair. Other eligible repairs can proceed independently. `DECLINED` indicates at
 least one recorded decline. Re-running the same plan returns its recorded decisions.
 
 Record each actual decision with `generate repair-decision --id <source-id> --input
-.harness/state/repair-decision.json`. Supply `requestId` from the plan, `decision`
-(`approved` or `declined`), and `artifact` pointing to the saved user decision in
-consumer state. The artifact records the decision and its provenance. Keep it intact
-through registration, review, and verification. Include approved request IDs in the candidate's
-`repairApprovals` array. Each ID authorizes one round on its named budget for the
-recorded source and scope. Use approvals from the same proposal for a mixed candidate.
-It must satisfy every affected budget before any charge is committed. Independent review and two fresh scoped green runs
-still apply after the final repair. Review the declared scope against the changes
-and confirm that any over-budget repair matches the approved proposal.
+.harness/state/repair-decision.json`. Supply `proposalId` from `proposal.id` in the plan,
+`caseId` for the budget (`null` for shared), `decision` (`approved` or `declined`),
+and `artifact` pointing to the saved user decision in consumer state. Keep the artifact
+intact through registration, review, and verification.
+
+After completing the planned fix, pass its ID as `repairProposalId` in the candidate
+or revision input. The proposal supplies the scope and every required decision.
+Registration commits all charges together. If registration is interrupted, retry
+with the same proposal ID and input to recover the original revision without
+another charge. Independent review and two fresh scoped green runs still apply.
+Review the declared scope against the changes and confirm the fix matches the proposal.
 
 `generate status` includes `repairBudgets` with case counts, the shared count,
-`legacyRounds`, and current decision requests. On upgrade, historical rounds with no
-case attribution count against the shared allowance. Older callers that omit
-`repairScope` charge the batch's shared budget. The top-level `rounds` field remains
+`legacyRounds`, and current proposals. On upgrade, historical rounds without case
+attribution count against the shared allowance. The top-level `rounds` field remains
 the total number of registered repair candidates.
 
 See [verification compatibility and integrity](#verification-compatibility-and-integrity).

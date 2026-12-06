@@ -112,7 +112,7 @@ external fix. Change expected outcomes only for an explicitly accepted revision.
 For existing generation history, read `generate status` and run `generate repair-plan`
 before starting any planned repair. Each case has three case-specific rounds and the
 source batch has three shared rounds. Record the user's explicit approval before round
-four or later on either budget. Include the matching approval IDs at registration.
+four or later on either budget. Include the plan's `repairProposalId` at registration.
 
 Use the [existing command routes](../../../docs/maintenance.md#resume-and-verify):
 

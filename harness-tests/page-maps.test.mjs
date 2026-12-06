@@ -10,6 +10,7 @@ import {createRun, defineOperation} from '../scripts/lib/execution-core/index.mj
 import {runBrowserScenario} from '../scripts/lib/browser/index.mjs';
 import {beginGeneration, createGenerationHandoff, generationStatus, recordGenerationReview, registerCandidate, sourceExpectations} from '../scripts/lib/generation/index.mjs';
 import {verifyGeneration} from '../scripts/lib/generation/verify.mjs';
+import {plannedRepair} from './fixtures/generation-report.mjs';
 import {linkExampleDependencies} from './fixtures/example-dependencies.mjs';
 
 const operation = defineOperation({id: 'orders', family: 'browser', target: 'ui', capability: 'browserReads',
@@ -144,7 +145,8 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   const replacement = additionalRun(f, 'replacement');
   const change = {oldSelector: '#orders-heading', cause: 'The heading ID changed.'};
   const observed = await observe(replacement, {...locator('#orders-title'), name}, [], change);
-  const repair = {...failedInput, repair: 'script-defect', uiRepairs: [{sourceScenarioId: 'case', ...observed}]};
+  const repair = await plannedRepair(f.roots, failedId,
+    {...failedInput, repair: 'script-defect', uiRepairs: [{sourceScenarioId: 'case', ...observed}]}, {cases: ['case']});
   const unsafe = structuredClone(repair);
   unsafe.uiRepairs[0].cause = 'synthetic-private-selector-value';
   await assert.rejects(registerCandidate(f.roots, failedId, unsafe), /sanitized browser evidence/);
@@ -178,7 +180,8 @@ test('only a reviewed repair with two native greens publishes drift, with replay
     assert.equal(uiRepairs.length, 1 + extra.length);
     const path = join(successor.roots.runRoot, artifact.path), original = readFileSync(path);
     writeSpec(selectors[step], 'Orders');
-    const candidate = await registerCandidate(f.roots, id, {...input, repair: 'script-defect', uiRepairs});
+    const candidate = await registerCandidate(f.roots, id,
+      await plannedRepair(f.roots, id, {...input, repair: 'script-defect', uiRepairs}, {cases: ['case']}));
     if (step === 1) {
       writeFileSync(path, 'altered evidence');
       await assert.rejects(review(id, candidate), /integrity mismatch/);

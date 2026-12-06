@@ -68,7 +68,8 @@ try {
         ...(state.explorationPageMaps ? {pageMaps: state.explorationPageMaps} : {})};
     } else {
       const candidate = await reviseGeneration(roots, options['--id'], handoff, input.candidate, reportContext);
-      result = {status: 'NEEDS_REVIEW', sourceId: source.id, revision: candidate.revision, sourceFingerprint: candidate.sourceFingerprint, repairCharges: candidate.repairCharges};
+      result = {status: 'NEEDS_REVIEW', sourceId: source.id, revision: candidate.revision, sourceFingerprint: candidate.sourceFingerprint,
+        repairProposalId: candidate.repairProposalId, repairCharges: candidate.repairCharges};
     }
   } else {
     requireThat(options['--id'], 'Generation command requires --id.');
@@ -82,7 +83,7 @@ try {
       const input = readJson(relativeFile(roots, options['--input']));
       result = command === 'candidate' ? await registerCandidate(roots, options['--id'], input) : await recordGenerationReview(roots, options['--id'], input);
       result = {status: command === 'candidate' ? 'NEEDS_REVIEW' : result.verdict, revision: result.revision,
-        ...(result.repairCharges ? {repairCharges: result.repairCharges} : {}),
+        ...(result.repairCharges ? {repairProposalId: result.repairProposalId, repairCharges: result.repairCharges} : {}),
         ...(result.pageMapPlan ? {plannedPageMaps: result.pageMapPlan.map(plan => plan.path)} : {})};
     } else {
       requireThat(!options['--input'], 'This command does not accept --input.');
@@ -90,7 +91,8 @@ try {
       else {requireThat(command === 'status', 'Unknown generation command.'); result = await generationStatus(roots, options['--id']);}
     }
   }
-  const reporting = repairCommands.has(command) || ['report', 'ui-candidates', 'page-maps'].includes(command) ? undefined : await writeAutomationReport(roots, {sourceId, source, ...(reportContext ? {reporting: reportContext} : {})});
+  const reporting = repairCommands.has(command) || ['report', 'ui-candidates', 'page-maps'].includes(command) ? undefined
+    : await writeAutomationReport(roots, command === 'revise' ? {sourceId} : {sourceId, source, ...(reportContext ? {reporting: reportContext} : {})});
   console.log(JSON.stringify({...result, ...(reporting ? {reporting} : {})}));
   if (result.status !== 'PASS' && command === 'verify' || command === 'report' && result.status === 'FAILED') process.exitCode = 1;
 } catch (error) {

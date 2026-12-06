@@ -5,7 +5,7 @@ import {join, dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {fixture} from './fixtures/execution-core.mjs';
-import {prepared as preparedBatch, source as batchSource} from './fixtures/generation-report.mjs';
+import {prepared as preparedBatch, plannedRepair, source as batchSource} from './fixtures/generation-report.mjs';
 import {sourceExpectations, createGenerationHandoff, beginGeneration, registerCandidate, reviseGeneration, recordGenerationReview, generationStatus} from '../scripts/lib/generation/index.mjs';
 import {verifyGeneration} from '../scripts/lib/generation/verify.mjs';
 import {packageRoot} from '../scripts/lib/consumer-paths.mjs';
@@ -49,6 +49,7 @@ test('a shared repair requires new review and two native greens covering every a
   const source = batchSource(['checkout', 'refunds']);
   const f = await preparedBatch(t, {source});
   const {config, tests} = f.candidate;
+  const repair = await plannedRepair(f.roots, source.id, {config, tests, repair: 'script-defect'}, {shared: ['checkout', 'refunds']});
   linkExampleDependencies(f.roots.projectRoot, f.roots.packageRoot);
   put(f.roots.projectRoot, config, "export default {testDir:'./tests', projects:[{name:'report'}]};");
   put(f.roots.projectRoot, tests[0].spec, `import {test, expect} from '@playwright/test';
@@ -58,7 +59,7 @@ test.describe('Observation', () => {
   test('refunds', verifySharedFixture);
   test('unselected', () => {throw new Error('must never execute');});
 });`);
-  const candidate = await registerCandidate(f.roots, source.id, {config, tests, repair: 'script-defect', repairScope: {shared: ['checkout', 'refunds']}});
+  const candidate = await registerCandidate(f.roots, source.id, repair);
   assert.deepEqual(candidate.repairCharges, [{caseId: null, round: 1}]);
   await assert.rejects(verifyGeneration(f.roots, source.id), /approval/);
   await recordGenerationReview(f.roots, source.id, {revision: candidate.revision, reviewer: 'report-reviewer', verdict: 'APPROVE', findings: [], artifact: '.harness/state/review.md'});
@@ -97,8 +98,8 @@ test('maintenance revalidates an application fix and an accepted requirement wit
   const old = await transaction(f.roots, f.source.id, state => state);
   put(f.roots.projectRoot, '.harness/state/application-value', '4');
   put(f.roots.projectRoot, '.harness/state/fix.md', 'Synthetic deployment and retest evidence: external response restored to four.');
-  const fixed = await registerCandidate(f.roots, f.source.id, {...f.input, repair: 'application-change', change: {
-    previousSourceFingerprint: old.handoff.fingerprint, artifact: '.harness/state/fix.md'}});
+  const fixed = await registerCandidate(f.roots, f.source.id, await plannedRepair(f.roots, f.source.id, {...f.input, repair: 'application-change', change: {
+    previousSourceFingerprint: old.handoff.fingerprint, artifact: '.harness/state/fix.md'}}, {cases: ['case-1']}));
   await assert.rejects(verifyGeneration(f.roots, f.source.id), /approval/);
   await recordGenerationReview(f.roots, f.source.id, {revision: fixed.revision, reviewer: 'maintenance-fixture-reviewer', verdict: 'APPROVE', findings: [], artifact: '.harness/state/review.md'});
   assert.equal((await verifyGeneration(f.roots, f.source.id)).status, 'PASS');
@@ -113,8 +114,8 @@ test('maintenance revalidates an application fix and an accepted requirement wit
   put(f.roots.projectRoot, '.harness/state/application-value', '5');
   const handoff = createGenerationHandoff(revised, [{run: f.run, roots: f.roots, observations: f.report}],
     [{key: sourceExpectations(revised)[0].key, runId: f.run.id, scenarioId: 'case-1', expectationId: 'visible'}]);
-  const changed = await reviseGeneration(f.roots, f.source.id, handoff, {...f.input, repair: 'requirement-change', change: {
-    previousSourceFingerprint: old.handoff.fingerprint, artifact: '.harness/state/acceptance.md'}});
+  const changed = await reviseGeneration(f.roots, f.source.id, handoff, await plannedRepair(f.roots, f.source.id, {...f.input, repair: 'requirement-change', change: {
+    previousSourceFingerprint: old.handoff.fingerprint, artifact: '.harness/state/acceptance.md'}}, {cases: ['case-1']}, revised));
   assert.equal((await generationStatus(f.roots, f.source.id)).greens, 0);
   await recordGenerationReview(f.roots, f.source.id, {revision: changed.revision, reviewer: 'revision-fixture-reviewer', verdict: 'APPROVE', findings: [], artifact: '.harness/state/review.md'});
   for (let count = 0; count < 2; count++) assert.equal((await verifyGeneration(f.roots, f.source.id)).status, 'PASS');
@@ -172,7 +173,7 @@ test('a repaired native candidate requires new review and two new green processe
   const f = await nativeFixture(t); assert.equal((await verifyGeneration(f.roots, f.source.id)).status, 'PASS');
   const spec = join(f.roots.projectRoot, f.input.tests[0].spec); writeFileSync(spec, readFileSync(spec, 'utf8') + '\n// A reviewed implementation repair.\n');
   assert.equal((await generationStatus(f.roots, f.source.id)).greens, 0);
-  f.candidate = await registerCandidate(f.roots, f.source.id, {...f.input, repair: 'script-defect'});
+  f.candidate = await registerCandidate(f.roots, f.source.id, await plannedRepair(f.roots, f.source.id, {...f.input, repair: 'script-defect'}, {cases: ['case-1']}));
   await assert.rejects(verifyGeneration(f.roots, f.source.id), /approval/);
   await recordGenerationReview(f.roots, f.source.id, {revision: f.candidate.revision, reviewer: 'contract-reviewer', verdict: 'APPROVE', findings: [], artifact: '.harness/state/review.md'});
   assert.equal((await verifyGeneration(f.roots, f.source.id)).status, 'PASS'); assert.equal((await generationStatus(f.roots, f.source.id)).greens, 1);

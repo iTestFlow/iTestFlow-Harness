@@ -5,6 +5,8 @@ import {reviewArtifact, transaction} from './storage.mjs';
 
 const LIMIT = 3;
 const APPROVAL_REQUIRED = 'Explicit user approval is required for the next repair round.';
+const STALE_PROPOSAL = 'The repair proposal is missing or stale.';
+const SCOPE_REQUIRED = 'Repair scope must name affected source cases.';
 
 export function validateRepair(repair) {
   requireThat(['script-defect', 'environment', 'review-findings', 'application-change', 'requirement-change'].includes(repair),
@@ -12,23 +14,20 @@ export function validateRepair(repair) {
 }
 
 function repairScope(input, source, revised) {
-  const known = new Set([...source.scenarios, ...(revised?.scenarios ?? [])].map(scenario => scenario.id));
-  // Older callers supplied only a category. Keep that work charged to the batch.
-  if (input === undefined) return {shared: [...known].sort()};
+  requireThat(input !== undefined, SCOPE_REQUIRED);
   keys(input, ['cases', 'shared'], 'repair scope');
+  const known = new Set([...source.scenarios, ...(revised?.scenarios ?? [])].map(scenario => scenario.id));
   const scope = {};
   for (const kind of ['cases', 'shared']) {
     if (!Object.hasOwn(input, kind)) continue;
     const ids = input[kind];
     unique(ids, 'repair case IDs');
-    ids.forEach(id);
-    requireThat(ids.length >= (kind === 'shared' && known.size > 1 ? 2 : 1) && ids.every(caseId => known.has(caseId)),
-      'Repair scope must name affected source cases.');
+    requireThat(ids.length >= (kind === 'shared' ? 2 : 1) && ids.every(caseId => known.has(caseId)), SCOPE_REQUIRED);
     scope[kind] = [...ids].sort();
   }
-  requireThat(scope.cases || scope.shared, 'Repair scope must name affected source cases.');
+  requireThat(scope.cases || scope.shared, SCOPE_REQUIRED);
   if (revised) {
-    const covered = new Set([...(scope.cases ?? []), ...(scope.shared ?? [])]);
+    const covered = coveredCases(scope);
     const before = new Map(source.scenarios.map(scenario => [scenario.id, fingerprint(scenario)]));
     const after = new Map(revised.scenarios.map(scenario => [scenario.id, fingerprint(scenario)]));
     requireThat([...known].every(caseId => before.get(caseId) === after.get(caseId) || covered.has(caseId)),
@@ -37,12 +36,10 @@ function repairScope(input, source, revised) {
   return scope;
 }
 
-function nextRound(budgets, caseId) {
-  if (caseId === null) return budgets.shared + 1;
-  return Object.hasOwn(budgets.cases, caseId) ? budgets.cases[caseId] + 1 : 1;
-}
+const coveredCases = scope => new Set([...(scope.cases ?? []), ...(scope.shared ?? [])]);
+const nextRound = (budgets, caseId) => (caseId === null ? budgets.shared : Object.hasOwn(budgets.cases, caseId) ? budgets.cases[caseId] : 0) + 1;
 
-export function repairBudgets(state) {
+function counters(state) {
   const recorded = state.candidates.filter(candidate => candidate.repairCharges);
   const legacyRounds = state.rounds - recorded.length;
   const cases = new Map(state.handoff.source.scenarios.map(({id}) => [id, 0]));
@@ -53,24 +50,39 @@ export function repairBudgets(state) {
       else cases.set(caseId, round);
     }
   }
-  const budgets = {limit: LIMIT, legacyRounds, shared, cases: Object.fromEntries(cases)};
-  const requests = (state.repairRequests ?? []).filter(request => request.sourceFingerprint === state.handoff.fingerprint &&
-    request.round === nextRound(budgets, request.caseId));
-  return {...budgets, requests};
+  return {limit: LIMIT, legacyRounds, shared, cases: Object.fromEntries(cases)};
 }
 
-function nextCharges(budgets, scope) {
-  const caseIds = [...(scope.shared ? [null] : []), ...(scope.cases ?? [])];
-  return caseIds.map(caseId => ({caseId, round: nextRound(budgets, caseId)}));
+function currentProposal(proposal, sourceFingerprint, budgets) {
+  return proposal.sourceFingerprint === sourceFingerprint &&
+    proposal.charges.every(({caseId, round}) => round === nextRound(budgets, caseId));
 }
 
-function requireApprovalEvidence(roots, request) {
+export function repairBudgets(state) {
+  const budgets = counters(state);
+  const proposals = (state.repairProposals ?? []).filter(proposal => currentProposal(proposal, state.handoff.fingerprint, budgets));
+  return {...budgets, proposals};
+}
+
+function requireApprovalEvidence(roots, charge) {
   let evidence;
-  try { evidence = reviewArtifact(roots, request.evidence.path); } catch { /* Missing or unreadable evidence is invalid. */ }
-  requireThat(evidence && fingerprint(evidence) === fingerprint(request.evidence), 'Repair approval evidence changed.');
+  try { evidence = reviewArtifact(roots, charge.evidence.path); } catch { /* Missing or unreadable evidence is invalid. */ }
+  requireThat(evidence && fingerprint(evidence) === fingerprint(charge.evidence), 'Repair approval evidence changed.');
+}
+
+function requireApprovals(roots, charges) {
+  for (const charge of charges.filter(({round}) => round > LIMIT)) {
+    requireThat(charge.decision === 'approved', APPROVAL_REQUIRED);
+    requireApprovalEvidence(roots, charge);
+  }
 }
 
 export function verifyRepairApprovals(roots, state, candidate) {
+  if (candidate.repairProposalId) {
+    const proposal = state.repairProposals?.find(item => item.id === candidate.repairProposalId);
+    requireThat(proposal, STALE_PROPOSAL);
+    requireApprovals(roots, proposal.charges);
+  }
   for (const {approvalId} of candidate.repairCharges ?? []) {
     if (!approvalId) continue;
     const request = state.repairRequests?.find(item => item.id === approvalId);
@@ -89,79 +101,71 @@ export async function planGenerationRepair(roots, sourceId, input) {
   requireThat(typeof checked.summary === 'string' && checked.summary.trim() && checked.summary.length <= 4000,
     'Summarize the proposed repair and supporting evidence.');
   return transaction(roots, sourceId, (state, save) => {
-    requireThat(state && (state.candidates.length || checked.repair === 'requirement-change'), 'A repair plan requires existing generation history.');
+    requireThat(state && (state.candidates.length || revised), 'A repair plan requires existing generation history.');
     if (revised) requireThat(revised.id === sourceId && fingerprint(revised) !== fingerprint(state.handoff.source),
       'A requirement repair plan needs a changed source with the same source ID.');
     const scope = repairScope(checked.repairScope, state.handoff.source, revised);
     const budgets = repairBudgets(state);
-    const charges = nextCharges(budgets, scope);
-    const scopeFingerprint = fingerprint(scope);
-    const sourceFingerprint = state.handoff.fingerprint;
     const targetFingerprint = revised ? fingerprint(revised) : null;
-    const requests = [];
-    for (const charge of charges.filter(({round}) => round > LIMIT)) {
-      const existing = budgets.requests.find(request => request.caseId === charge.caseId && request.repair === checked.repair &&
-        request.scopeFingerprint === scopeFingerprint && request.targetFingerprint === targetFingerprint && request.summary === checked.summary);
-      if (existing?.decision === 'approved') requireApprovalEvidence(roots, existing);
-      requests.push(existing ?? {...charge, id: `repair-${randomUUID()}`, sourceFingerprint, scopeFingerprint, targetFingerprint,
-        repair: checked.repair, summary: checked.summary, decision: 'pending'});
-    }
-    const fresh = requests.filter(request => !budgets.requests.includes(request));
-    if (fresh.length) {
-      state.repairRequests = [...(state.repairRequests ?? []), ...fresh];
+    const {repair, summary} = checked;
+    let proposal = budgets.proposals.find(item => item.repair === repair && item.summary === summary &&
+      item.targetFingerprint === targetFingerprint && fingerprint(item.scope) === fingerprint(scope));
+    if (!proposal) {
+      const caseIds = [...(scope.shared ? [null] : []), ...(scope.cases ?? [])];
+      const charges = caseIds.map(caseId => {
+        const round = nextRound(budgets, caseId);
+        return {caseId, round, ...(round > LIMIT ? {decision: 'pending'} : {})};
+      });
+      proposal = {id: randomUUID(), sourceFingerprint: state.handoff.fingerprint, targetFingerprint, repair, summary, scope, charges};
+      (state.repairProposals ??= []).push(proposal);
       save(state);
     }
-    const status = requests.some(request => request.decision === 'declined') ? 'DECLINED'
-      : requests.some(request => request.decision === 'pending') ? 'APPROVAL_REQUIRED' : 'AVAILABLE';
-    return frozen({status, charges, requests});
+    const {charges} = proposal;
+    for (const charge of charges.filter(item => item.decision === 'approved')) requireApprovalEvidence(roots, charge);
+    const status = charges.some(charge => charge.decision === 'declined') ? 'DECLINED'
+      : charges.some(charge => charge.decision === 'pending') ? 'APPROVAL_REQUIRED' : 'AVAILABLE';
+    const summaries = new Map(state.repairProposals.map(item => [item.id, item.summary]));
+    const legacySummaries = new Map((state.repairRequests ?? []).map(item => [item.id, item.summary]));
+    const priorAttempts = state.candidates.flatMap(candidate => {
+      const {repairCharges, revision, repair, repairProposalId} = candidate;
+      if (!repairCharges?.some(previous => charges.some(charge => charge.caseId === previous.caseId))) return [];
+      const summary = summaries.get(repairProposalId) ?? legacySummaries.get(repairCharges.find(charge => charge.approvalId)?.approvalId);
+      return [{revision, repair, charges: repairCharges, ...(summary ? {summary} : {})}];
+    });
+    return frozen({status, proposal, priorAttempts, legacyRounds: budgets.legacyRounds});
   });
 }
 
 export async function recordRepairDecision(roots, sourceId, input) {
   const checked = data(input, 4096);
-  keys(checked, ['requestId', 'decision', 'artifact'], 'repair decision');
-  id(checked.requestId);
+  keys(checked, ['proposalId', 'caseId', 'decision', 'artifact'], 'repair decision');
+  id(checked.proposalId);
+  if (checked.caseId !== null) id(checked.caseId);
   requireThat(['approved', 'declined'].includes(checked.decision), 'Record an explicit repair approval or decline.');
   return transaction(roots, sourceId, (state, save) => {
     requireThat(state, 'Begin from a validated handoff.');
-    const request = repairBudgets(state).requests.find(item => item.id === checked.requestId);
-    requireThat(request, 'The repair approval request is missing or stale.');
+    const proposal = repairBudgets(state).proposals.find(item => item.id === checked.proposalId);
+    const charge = proposal?.charges.find(item => item.caseId === checked.caseId && item.round > LIMIT);
+    requireThat(charge, STALE_PROPOSAL);
     const evidence = reviewArtifact(roots, checked.artifact);
-    if (request.decision === checked.decision && fingerprint(request.evidence) === fingerprint(evidence)) return frozen(request);
-    requireThat(request.decision === 'pending', 'The repair approval request already has a decision.');
-    Object.assign(request, {decision: checked.decision, evidence, decidedAt: new Date().toISOString()});
+    if (charge.decision === checked.decision && fingerprint(charge.evidence) === fingerprint(evidence)) return frozen(proposal);
+    requireThat(charge.decision === 'pending', 'The repair budget already has a decision.');
+    Object.assign(charge, {decision: checked.decision, evidence, decidedAt: new Date().toISOString()});
     save(state);
-    return frozen(request);
+    return frozen(proposal);
   });
 }
 
 export function chargeRepair(roots, state, input, previousHandoff) {
   const previous = previousHandoff ?? state.handoff;
-  const revised = previousHandoff ? state.handoff.source : undefined;
-  const scope = repairScope(input.repairScope, previous.source, revised);
-  const covered = new Set([...(scope.cases ?? []), ...(scope.shared ?? [])]);
+  const proposal = state.repairProposals?.find(item => item.id === input.repairProposalId);
+  const targetFingerprint = previousHandoff ? fingerprint(state.handoff.source) : null;
+  requireThat(proposal?.repair === input.repair && proposal.targetFingerprint === targetFingerprint &&
+    currentProposal(proposal, previous.fingerprint, counters(state)), STALE_PROPOSAL);
+  const covered = coveredCases(proposal.scope);
   if (Array.isArray(input.uiRepairs)) requireThat(input.uiRepairs.every(repair => covered.has(repair?.sourceScenarioId)),
     'Repair scope must include all locator repairs.');
-  const budgets = repairBudgets(state);
-  const charges = nextCharges(budgets, scope);
-  const approvals = input.repairApprovals === undefined ? [] : input.repairApprovals;
-  unique(approvals, 'repair approval IDs');
-  const required = charges.filter(({round}) => round > LIMIT);
-  requireThat(approvals.length === required.length, APPROVAL_REQUIRED);
-  // A requirement revision replaces the handoff in this transaction. The user approved against its predecessor.
-  const scopeFingerprint = fingerprint(scope);
-  const targetFingerprint = revised ? fingerprint(revised) : null;
-  const requests = required.map(charge => {
-    const request = (state.repairRequests ?? []).find(request => approvals.includes(request.id) && request.decision === 'approved' &&
-      request.sourceFingerprint === previous.fingerprint && request.caseId === charge.caseId && request.round === charge.round &&
-      request.repair === input.repair && request.scopeFingerprint === scopeFingerprint && request.targetFingerprint === targetFingerprint);
-    requireThat(request, APPROVAL_REQUIRED);
-    return request;
-  });
-  requireThat(new Set(requests.map(request => request.summary)).size <= 1, APPROVAL_REQUIRED);
-  for (const [index, request] of requests.entries()) {
-    requireApprovalEvidence(roots, request);
-    required[index].approvalId = request.id;
-  }
-  return {repairScope: scope, repairCharges: charges};
+  requireApprovals(roots, proposal.charges);
+  return {repairScope: proposal.scope, repairCharges: proposal.charges.map(({caseId, round}) => ({caseId, round})),
+    repairProposalId: proposal.id};
 }
