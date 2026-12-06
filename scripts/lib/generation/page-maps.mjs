@@ -1,13 +1,12 @@
-import {lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
+import {lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, resolve, join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {assessRun, verifyEvidence} from '../execution-core/index.mjs';
 import {data, digest, fingerprint, keys, requireThat, unique} from '../execution-core/data.mjs';
-import {withTransition} from '../execute/lock.mjs';
+import {lockPaths, withFileLock} from '../execute/lock.mjs';
 import {commitFile} from '../execute/storage.mjs';
 import {publishExclusive} from '../atomic-file.mjs';
 import {pageMapSection, pageMapRowCells} from '../page-map-markdown.mjs';
-import {processCall, processInventory} from '../browser/processes.mjs';
 import {readObservedExecutions} from './reporting-context.mjs';
 import {relativeFile} from './storage.mjs';
 
@@ -20,17 +19,6 @@ const factKinds = ['entry', 'search', 'landmark', 'text', 'note'];
 const invalid = 'UI knowledge needs bounded, sanitized browser evidence and explicit review.';
 const conflict = 'UI page map changed or contains conflicting reviewed facts.';
 const maxPageBytes = 64 * 1024;
-
-async function lockInventory() {
-  if (process.platform !== 'win32') return processInventory();
-  // The page-map lock only needs a liveness check. PID reuse is conservatively
-  // treated as still owned, and this check works without WMI privileges.
-  const listing = await processCall('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Process | Select-Object -ExpandProperty Id']);
-  requireThat(listing.exitCode === 0 && !listing.kind, 'UI page map write ownership could not be checked.');
-  return listing.stdout.trim().split(/\s+/).map(pid => ({pid: Number(pid), identity: pid}));
-}
-
-const lockOptions = {key: 'ui-page-maps', inventory: lockInventory};
 
 function localFile(roots, path) {
   const actual = relativeFile(roots, path);
@@ -232,7 +220,9 @@ export function promoteExplorationMaps(roots, directory, rows) {
 function repairObservations(roots, references) {
   const groups = new Map(), selected = new Map();
   for (const reference of references) {
-    const key = fingerprint(reference.execution);
+    const {execution} = reference;
+    keys(execution, ['snapshot', 'runRoot'], 'observed execution');
+    const key = JSON.stringify([execution.snapshot, execution.runRoot].map(path => realpathSync.native(relativeFile(roots, path))));
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(reference);
   }
@@ -299,7 +289,8 @@ export function deliverPageMaps(roots, directory, plans) {
 }
 
 export function withPageMapLock(roots, action) {
-  return withTransition(roots, action, lockOptions);
+  const paths = lockPaths(roots, 'ui-page-maps');
+  return withFileLock(paths.mutex, () => action(paths));
 }
 
 export function pageMapsDelivered(roots, plans) {

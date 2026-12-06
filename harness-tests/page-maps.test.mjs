@@ -162,7 +162,7 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   const selectors = ['#orders-heading', '#orders-title', '#orders-label', '#orders-name'];
   for (let step = 1; step < selectors.length; step++) {
     // Older consumer maps may use a literal display name instead of entities.
-    if (step === 3) put(root, mapPath, page().replace(/^## Drift ledger(?=\r?$)/m, '## Drift ledger  ')
+    if (step === 3) put(root, mapPath, page().replace(/^## Drift ledger(?=\r?$)/m, '## Drift  ledger  ')
       .replaceAll('Element &#91;heading&#93; &#124; title', name.replace('|', '\\|')));
     lastPreimage = page();
     const successor = additionalRun(f, 'verified-repair-' + step);
@@ -172,7 +172,9 @@ test('only a reviewed repair with two native greens publishes drift, with replay
     const artifacts = JSON.parse(readFileSync(join(successor.roots.runRoot, 'observations.json'), 'utf8')).evidence;
     const artifact = artifacts.find(row => row.id === evidence.evidenceId);
     const uiRepairs = artifacts.filter(row => row.kind === 'observation' && JSON.parse(readFileSync(join(successor.roots.runRoot, row.path), 'utf8')).pageMapRepair)
-      .map(row => ({sourceScenarioId: 'case', execution: evidence.execution, evidenceId: row.id}));
+      .map((row, index) => ({sourceScenarioId: 'case', evidenceId: row.id,
+        execution: index && process.platform === 'win32'
+          ? {snapshot: evidence.execution.snapshot.toUpperCase(), runRoot: evidence.execution.runRoot.toUpperCase()} : evidence.execution}));
     assert.equal(uiRepairs.length, 1 + extra.length);
     const path = join(successor.roots.runRoot, artifact.path), original = readFileSync(path);
     writeSpec(selectors[step], 'Orders');
@@ -193,7 +195,7 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   assert.match(page(), /Element &#91;heading&#93; &#124; title \| #orders-name \| id/);
   assert.match(page(), /#orders-label \| #orders-name \| The heading ID changed/);
   assert.match(page(), /Secondary heading \| #orders-heading \| #orders-secondary/);
-  assert.equal(page().match(/^## Drift ledger\s*$/gm).length, 1);
+  assert.equal(page().match(/^## Drift[ \t]+ledger[ \t]*\r?$/gm).length, 1);
   assert.match(page(), /Preserve this/);
   const finalMap = page();
   assert.deepEqual(command(f, 'page-maps', '--id', id), {status: 'SAVED', paths: [mapPath]});
@@ -207,9 +209,14 @@ test('only a reviewed repair with two native greens publishes drift, with replay
     await transaction(JSON.parse(process.argv[1]), process.argv[2], () => process.exit(72));
   `, JSON.stringify(f.roots), id]);
   assert.equal(stopped.status, 72);
+  const lock = join(root, '.harness/state/generation', id, 'write.lock');
+  const abandoned = readFileSync(lock, 'utf8');
   const pending = await generationStatus(f.roots, id);
+  assert.equal(readFileSync(lock, 'utf8'), abandoned);
   assert.equal(pending.status, 'PAGE_MAPS_PENDING');
   assert.equal(pending.greens, 2);
+  const {transaction} = await import(storage);
+  await transaction(f.roots, id, () => assert.rejects(generationStatus(f.roots, id), {code: 'EEXIST'}));
   assert.deepEqual(command(f, 'page-maps', '--id', id), {status: 'SAVED', paths: [mapPath]});
   assert.equal(page(), finalMap);
   const status = await generationStatus(f.roots, id);

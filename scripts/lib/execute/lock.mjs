@@ -1,4 +1,4 @@
-import {mkdirSync, unlinkSync} from 'node:fs';
+import {existsSync, lstatSync, mkdirSync, unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {consumerPath} from '../consumer-paths.mjs';
@@ -29,7 +29,8 @@ function pidAlive(pid) {
 /** Recover an abandoned file lock only when its owner is gone. */
 export async function withFileLock(file, action, {inventory, attempts = 100, waitForOwner = true} = {}) {
   const holder = {...(inventory ? await processIdentity(process.pid, inventory) : {pid: process.pid}), nonce: randomUUID()};
-  for (let attempt = 0; attempt < attempts; attempt++) {
+  const base = file;
+  for (let attempt = 1; ; attempt++) {
     try {publishExclusive(file, JSON.stringify(holder)); break;}
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
@@ -37,17 +38,29 @@ export async function withFileLock(file, action, {inventory, attempts = 100, wai
       try {owner = readOptional(file);} catch (readError) {
         if (!(readError instanceof SyntaxError) && !['EPERM', 'EBUSY', 'EACCES'].includes(readError.code)) throw readError;
         if (!waitForOwner) throw error;
-        requireThat(attempt < attempts - 1, 'BUSY: execution mutex is not readable.'); continue;
+        requireThat(attempt < attempts, 'BUSY: execution mutex is not readable.'); continue;
       }
-      if (!owner) {requireThat(attempt < attempts - 1, 'BUSY: execution mutex changed.'); continue;}
-      const active = inventory ? same(await inventory(), owner) : pidAlive(owner.pid);
+      if (!owner) {requireThat(attempt < attempts, 'BUSY: execution mutex changed.'); continue;}
+      const ownerHash = fingerprint(owner);
+      const successor = inventory ? undefined : `${base}.after-${ownerHash}`;
+      const active = inventory ? same(await inventory(), owner) : !existsSync(successor) && pidAlive(owner.pid);
       if (!active) {
-        if (fingerprint(readOptional(file)) === fingerprint(owner)) try {unlinkSync(file);} catch (error) {if (error.code !== 'ENOENT') throw error;}
-        if (attempt === attempts - 1) throw new Error('BUSY: stale ownership changed; retry the command.');
+        if (fingerprint(readOptional(file)) === ownerHash) {
+          if (successor) {
+            // The directory records confirmed abandonment and gives contenders one successor slot.
+            mkdirSync(successor, {recursive: true, mode: 0o700});
+            requireThat(lstatSync(successor).isDirectory(), 'Invalid lock successor directory.');
+            file = join(successor, 'owner');
+            attempt = 0;
+            continue;
+          }
+          try {unlinkSync(file);} catch (error) {if (error.code !== 'ENOENT') throw error;}
+        }
+        if (attempt === attempts) throw new Error('BUSY: stale ownership changed; retry the command.');
         continue;
       }
       if (!waitForOwner) throw error;
-      requireThat(attempt < attempts - 1, 'BUSY: execution ownership transition is active.'); await new Promise(resolve => setTimeout(resolve, 50));
+      requireThat(attempt < attempts, 'BUSY: execution ownership transition is active.'); await new Promise(resolve => setTimeout(resolve, 50));
     }
   }
   try {return await action();}

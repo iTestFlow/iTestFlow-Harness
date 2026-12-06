@@ -478,8 +478,8 @@ checks and register a new candidate with `repair` set to `script-defect`,
   assertions.
 - After an interruption, reconcile possible effects and required cleanup before
   replaying, and include that evidence in the new review. An abandoned process leaves
-  its `STARTED` record, reported as `NEEDS_REVIEW`. A stale writer lock needs an
-  operator to inspect it; there is no automatic takeover.
+  its `STARTED` record, reported as `NEEDS_REVIEW`. Generation can recover a lock
+  after its owner exits. A lock with an unknown owner requires operator inspection.
 
 A legacy candidate may use the [one-time migration](#legacy-candidate-migration)
 without charging a repair round, including at round three. It preserves scope and
