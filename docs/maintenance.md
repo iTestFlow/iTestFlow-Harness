@@ -190,6 +190,8 @@ The candidate contains the complete revised `config`/`tests` mapping plus:
 
 Source/case IDs retain identity. Changed, added or removed steps/cases require
 explicit acceptance and caller-impact review. A new ID is not a budget reset.
+The repair scope of a revision can include case IDs from either handoff. Verify the
+revised scope and keep removed cases' existing evidence in history.
 
 ```sh
 npx --no pom-harness generate revise --id <existing-source-id> --input .harness/state/revise.json

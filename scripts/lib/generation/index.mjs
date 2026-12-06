@@ -6,7 +6,7 @@ import {transaction, snapshot, relativeFile, reviewArtifact} from './storage.mjs
 import {reportingContext} from './reporting-context.mjs';
 import {selectExplorationMaps, promoteExplorationMaps, planLocatorRepairs, matchesPageMapPromotion, deliverPageMaps, pageMapsDelivered,
   verifyPageMapRepairEvidence, withPageMapLock} from './page-maps.mjs';
-import {chargeRepair, repairBudgets, validateRepair} from './repair-budgets.mjs';
+import {chargeRepair, repairBudgets, validateRepair, verifyRepairApprovals} from './repair-budgets.mjs';
 export {createGenerationHandoff, sourceExpectations} from './handoff.mjs';
 export {createReportingAssessment} from './reporting-context.mjs';
 export {planGenerationRepair, recordRepairDecision} from './repair-budgets.mjs';
@@ -178,6 +178,7 @@ export function currentCandidate(roots, state) {
   const candidate = state?.candidates.at(-1); requireThat(candidate, 'No generated candidate.');
   requireThat(candidate.gate === CASE_GATE, 'Register the legacy gate migration before new verification.');
   requireThat(candidate.sourceFingerprint === undefined || candidate.sourceFingerprint === state.handoff.fingerprint, 'Candidate source changed; register and review the revised candidate.');
+  verifyRepairApprovals(roots, state, candidate);
   if (state.sourceChange) requireThat(fingerprint(reviewArtifact(roots, state.sourceChange.artifact.path)) === fingerprint(state.sourceChange.artifact), 'Source acceptance evidence changed; reassess the accepted revision.');
   if (candidate.change) requireThat(fingerprint(reviewArtifact(roots, candidate.change.artifact.path)) === fingerprint(candidate.change.artifact), 'Maintenance change evidence changed; review a new candidate.');
   const current = snapshot(roots);

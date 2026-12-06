@@ -157,6 +157,11 @@ test('maintenance charges the affected case and resumes an approved requirement 
   assert.equal(repairBudgets.shared, 0);
   assert.deepEqual(repairBudgets.requests, []);
   assert.equal(greens, 0);
+  await review(f, result.revision);
+  put(f.roots.projectRoot, artifact, 'Changed decision evidence.');
+  await assert.rejects(review(f, result.revision), /approval evidence changed/i);
+  await assert.rejects(verifyGeneration(f.roots, 'maintenance'), /approval evidence changed/i);
+  assert.equal(call('status').status, 'NEEDS_REVIEW');
 });
 
 test('revise CLI reassesses the handoff and registers a reviewed-change candidate atomically', async t => {

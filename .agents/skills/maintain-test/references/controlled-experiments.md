@@ -102,8 +102,9 @@ deeper cause. Report confidence and residual risk against the selected condition
 do not infer test/framework fault from intermittency alone or accept new behavior
 from an observed build change. Inconclusive evidence at the bound remains inconclusive.
 
-Supported automation repair continues the same source/history and three cumulative
-repair rounds, with independent framework review and two fresh scoped green
+Supported automation repair continues the same source history and follows the
+[case and shared repair budgets](../../../../docs/PIPELINE.md#repair-budgets-and-user-approval),
+with independent framework review and two fresh scoped green
 processes after the final repair. Diagnostics award no greens and cannot bypass
 failed-candidate restrictions. The two greens meet the existing acceptance gate;
 they are not proof of statistical stability. Further stability experiments, if

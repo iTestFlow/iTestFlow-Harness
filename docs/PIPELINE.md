@@ -522,11 +522,11 @@ least one recorded decline. Re-running the same plan returns its recorded decisi
 Record each actual decision with `generate repair-decision --id <source-id> --input
 .harness/state/repair-decision.json`. Supply `requestId` from the plan, `decision`
 (`approved` or `declined`), and `artifact` pointing to the saved user decision in
-consumer state. The artifact records the decision and its provenance. The runtime
-checks its integrity. Include approved request IDs in the candidate's
+consumer state. The artifact records the decision and its provenance. Keep it intact
+through registration, review, and verification. Include approved request IDs in the candidate's
 `repairApprovals` array. Each ID authorizes one round on its named budget for the
-recorded source and scope. A mixed candidate must satisfy every affected budget
-before any charge is committed. Independent review and two fresh scoped green runs
+recorded source and scope. Use approvals from the same proposal for a mixed candidate.
+It must satisfy every affected budget before any charge is committed. Independent review and two fresh scoped green runs
 still apply after the final repair. Review the declared scope against the changes
 and confirm that any over-budget repair matches the approved proposal.
 

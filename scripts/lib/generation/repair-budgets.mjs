@@ -62,6 +62,15 @@ function requireApprovalEvidence(roots, request) {
   requireThat(evidence && fingerprint(evidence) === fingerprint(request.evidence), 'Repair approval evidence changed.');
 }
 
+export function verifyRepairApprovals(roots, state, candidate) {
+  for (const {approvalId} of candidate.repairCharges ?? []) {
+    if (!approvalId) continue;
+    const request = state.repairRequests?.find(item => item.id === approvalId);
+    requireThat(request?.decision === 'approved', APPROVAL_REQUIRED);
+    requireApprovalEvidence(roots, request);
+  }
+}
+
 export async function planGenerationRepair(roots, sourceId, input) {
   const checked = data(input, 64 * 1024);
   keys(checked, ['repair', 'repairScope', 'summary'], 'repair plan');
@@ -74,7 +83,7 @@ export async function planGenerationRepair(roots, sourceId, input) {
     const scope = repairScope(checked.repairScope, state.handoff.source.scenarios, checked.repair === 'requirement-change');
     const budgets = repairBudgets(state);
     const charges = nextCharges(budgets, scope);
-    const scopeFingerprint = fingerprint(scope);
+    const scopeFingerprint = fingerprint(checked.repairScope === undefined ? null : scope);
     const sourceFingerprint = state.handoff.fingerprint;
     const requests = [];
     for (const charge of charges.filter(({round}) => round > LIMIT)) {
@@ -114,7 +123,8 @@ export async function recordRepairDecision(roots, sourceId, input) {
 }
 
 export function chargeRepair(roots, state, input, previousHandoff) {
-  const scope = repairScope(input.repairScope, state.handoff.source.scenarios);
+  const scenarios = [...state.handoff.source.scenarios, ...(previousHandoff?.source.scenarios ?? [])];
+  const scope = repairScope(input.repairScope, scenarios);
   const covered = new Set([...(scope.cases ?? []), ...(scope.shared ?? [])]);
   if (Array.isArray(input.uiRepairs)) requireThat(input.uiRepairs.every(repair => covered.has(repair?.sourceScenarioId)),
     'Repair scope must include all locator repairs.');
@@ -124,15 +134,20 @@ export function chargeRepair(roots, state, input, previousHandoff) {
   unique(approvals, 'repair approval IDs');
   const required = charges.filter(({round}) => round > LIMIT);
   requireThat(approvals.length === required.length, APPROVAL_REQUIRED);
-  for (const charge of required) {
-    // A requirement revision replaces the handoff in this transaction. The user approved against its predecessor.
-    const sourceFingerprint = (previousHandoff ?? state.handoff).fingerprint;
+  // A requirement revision replaces the handoff in this transaction. The user approved against its predecessor.
+  const sourceFingerprint = (previousHandoff ?? state.handoff).fingerprint;
+  const scopeFingerprint = fingerprint(input.repairScope === undefined ? null : scope);
+  const requests = required.map(charge => {
     const request = (state.repairRequests ?? []).find(request => approvals.includes(request.id) && request.decision === 'approved' &&
       request.sourceFingerprint === sourceFingerprint && request.caseId === charge.caseId && request.round === charge.round &&
-      request.repair === input.repair && request.scopeFingerprint === fingerprint(scope));
+      request.repair === input.repair && request.scopeFingerprint === scopeFingerprint);
     requireThat(request, APPROVAL_REQUIRED);
+    return request;
+  });
+  requireThat(new Set(requests.map(request => request.summary)).size <= 1, APPROVAL_REQUIRED);
+  for (const [index, request] of requests.entries()) {
     requireApprovalEvidence(roots, request);
-    charge.approvalId = request.id;
+    required[index].approvalId = request.id;
   }
   return {repairScope: scope, repairCharges: charges};
 }
