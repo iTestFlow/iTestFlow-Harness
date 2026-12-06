@@ -1,4 +1,4 @@
-import {readdirSync, readFileSync, mkdirSync, lstatSync, openSync, closeSync, unlinkSync, chmodSync} from 'node:fs';
+import {readdirSync, readFileSync, writeFileSync, mkdirSync, lstatSync, openSync, closeSync, unlinkSync, chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join, relative} from 'node:path';
 import {consumerRoots, consumerPath} from '../consumer-paths.mjs';
@@ -59,6 +59,8 @@ export function protect(directory) {
   protectedDirectories.add(directory);
 }
 
+const pageMapOwner = () => JSON.stringify({purpose: 'ui-page-maps', pid: process.pid});
+
 function pageMapWriter(lock) {
   // Callers already hold the project page-map mutex. Keep ordinary generation
   // locks fail-closed and recover only a positively identified dead map writer.
@@ -70,7 +72,7 @@ function pageMapWriter(lock) {
   if (owner?.purpose === 'ui-page-maps' && Number.isSafeInteger(owner.pid) && owner.pid > 0) {
     try {process.kill(owner.pid, 0);} catch (error) {if (error.code === 'ESRCH') unlinkSync(lock);}
   }
-  publishExclusive(lock, JSON.stringify({purpose: 'ui-page-maps', pid: process.pid}));
+  publishExclusive(lock, pageMapOwner());
 }
 
 /** Append-only snapshots with a hash chain and an exclusive writer. */
@@ -102,7 +104,12 @@ export async function transaction(roots, sourceId, action, {pageMapLockHeld = fa
       publishExclusive(file, JSON.stringify({previous, sha256: fingerprint(checked), state: checked}, null, 2));
       entries.push(file); previous = fingerprint(checked);
     };
-    return await action(state, save, directory, history);
+    // A successful verifier can hand durable receipts to the page-map resumer
+    // even if it exits before releasing the source lock.
+    const markPageMapCompletion = () => {
+      if (fd !== undefined) writeFileSync(fd, pageMapOwner(), {flush: true});
+    };
+    return await action(state, save, directory, history, markPageMapCompletion);
   } finally {if (fd !== undefined) closeSync(fd); unlinkSync(lock);}
 }
 

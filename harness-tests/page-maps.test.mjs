@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
 import {fixture} from './fixtures/sequential.mjs';
 import {fakeNative} from './fixtures/fake-native.mjs';
 import {createRun, defineOperation} from '../scripts/lib/execution-core/index.mjs';
@@ -194,12 +195,14 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   // Replay from the exact preimage also models a stop before publication.
   put(root, mapPath, lastPreimage);
   assert.equal((await generationStatus(f.roots, id)).status, 'PAGE_MAPS_PENDING');
-  const stopped = spawnSync(process.execPath, ['-e', `
-    const {writeFileSync}=require('node:fs');
-    writeFileSync(process.argv[1], JSON.stringify({purpose:'ui-page-maps', pid:process.pid}));
-    writeFileSync(process.argv[1]+'.snapshot.tmp', '{');
-    process.exit(72);
-  `, join(root, '.harness/state/generation', id, 'write.lock')]);
+  const storage = pathToFileURL(join(f.roots.packageRoot, 'scripts/lib/generation/storage.mjs')).href;
+  const stopped = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import {transaction} from ${JSON.stringify(storage)};
+    await transaction(JSON.parse(process.argv[1]), process.argv[2], (_state, _save, _dir, _history, markPageMapCompletion) => {
+      markPageMapCompletion();
+      process.exit(72);
+    });
+  `, JSON.stringify(f.roots), id]);
   assert.equal(stopped.status, 72);
   assert.deepEqual(command(f, 'page-maps', '--id', id), {status: 'SAVED', paths: [mapPath]});
   assert.equal(page(), finalMap);
