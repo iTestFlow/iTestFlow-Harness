@@ -2,7 +2,8 @@ const heading = /^ {0,3}#{1,6}[ \t]+(.*)$/;
 
 export function pageMapSection(lines, section) {
   const name = section.toLowerCase();
-  const start = lines.findIndex(line => heading.exec(line)?.[1].trim().replace(/[ \t]+#+$/, '').replace(/[ \t]+/g, ' ').toLowerCase() === name);
+  const start = lines.findIndex(line => heading.exec(line)?.[1].replace(/<!--.*?-->/g, '')
+    .trim().replace(/[ \t]+#+$/, '').replace(/[ \t]+/g, ' ').toLowerCase() === name);
   if (start < 0) return null;
   const next = lines.findIndex((line, index) => index > start && heading.test(line));
   return {start, limit: next < 0 ? lines.length : next};

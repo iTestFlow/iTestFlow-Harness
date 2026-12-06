@@ -162,7 +162,7 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   const selectors = ['#orders-heading', '#orders-title', '#orders-label', '#orders-name'];
   for (let step = 1; step < selectors.length; step++) {
     // Older consumer maps may use a literal display name instead of entities.
-    if (step === 3) put(root, mapPath, page().replace(/^## Drift ledger(?=\r?$)/m, '## Drift  ledger  ')
+    if (step === 3) put(root, mapPath, page().replace(/^## Drift ledger(?=\r?$)/m, '## Drift  ledger <!-- Keep this heading -->  ')
       .replaceAll('Element &#91;heading&#93; &#124; title', name.replace('|', '\\|')));
     lastPreimage = page();
     const successor = additionalRun(f, 'verified-repair-' + step);
@@ -195,7 +195,8 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   assert.match(page(), /Element &#91;heading&#93; &#124; title \| #orders-name \| id/);
   assert.match(page(), /#orders-label \| #orders-name \| The heading ID changed/);
   assert.match(page(), /Secondary heading \| #orders-heading \| #orders-secondary/);
-  assert.equal(page().match(/^## Drift[ \t]+ledger[ \t]*\r?$/gm).length, 1);
+  assert.equal(page().match(/^## Drift[ \t]+ledger(?:[ \t]+<!--.*?-->)?[ \t]*\r?$/gm).length, 1);
+  assert.match(page(), /<!-- Keep this heading -->/);
   assert.match(page(), /Preserve this/);
   const finalMap = page();
   assert.deepEqual(command(f, 'page-maps', '--id', id), {status: 'SAVED', paths: [mapPath]});
