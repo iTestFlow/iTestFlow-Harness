@@ -114,6 +114,10 @@ Use the [existing command routes](../../../docs/maintenance.md#resume-and-verify
   Register the classified candidate, obtain fresh independent
   [framework review](../framework-review/SKILL.md), then require two independent
   scoped green processes after the final repair. Skips/flakes/retries are not greens.
+  For a replacement locator, include
+  [verified locator repair evidence](../automate-test/references/page-map.md#verified-locator-repairs)
+  in the candidate. The automation workflow updates the consumer page map after
+  both greens and can resume a pending page-map write.
 - Accepted source change: reassess observations, map revised expectations and use
   `generate revise` with the prior source fingerprint and acceptance artifact.
   For an external application fix with unchanged requirements, register an

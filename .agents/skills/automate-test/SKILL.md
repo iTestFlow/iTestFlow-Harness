@@ -60,6 +60,13 @@ Source → refinement → observed execution → durable POM generation
   knowledge are distinct. Never weaken assertions or silently promote runtime candidates.
 - Browser mechanics use the official Playwright CLI skill through the existing browser
   ownership/evidence boundary. API/DB operations use the shared deterministic runtimes.
+- In REFINE and AUTHOR, read the relevant reviewed files under `.harness/knowledge/ui/`.
+  Recheck a fact when the target, role, locale or application behavior differs.
+  During EXPLORE, register reusable UI facts as
+  [page-map evidence](references/page-map.md). For UI runs, stage that evidence with
+  `generate ui-candidates`, review the returned facts, and pass accepted IDs as
+  `uiReview.accepted` to `generate prepare`. Include the saved page-map paths in the
+  handoff. A run with no reusable UI facts needs no page file.
 - That browser boundary also saves bounded, sanitized API candidates and an
   `api-discovery.json` summary. Reuse business methods and applicable supplied
   collections first; review and verify missing operations through the configured API
@@ -93,6 +100,11 @@ Source → refinement → observed execution → durable POM generation
   the last repair. The explicit one-time legacy migration preserves the repair count
   but still requires fresh review and two v2 runs; unrelated repairs consume a round.
   No skipped, flaky, empty or unscoped run earns a green.
+- For a verified locator replacement, include the
+  [locator repair evidence](references/page-map.md#verified-locator-repairs) as
+  `uiRepairs` when registering the classified repair. Include the planned page-map
+  change in independent review. The second scoped green triggers the write.
+  Report pending page-map delivery and resume it with `generate page-maps --id <source-id>`.
 - Preserve existing application code and consumer customizations. Use the user's ongoing
   branch/delivery instructions; do not infer authorization for external writes from READY.
 

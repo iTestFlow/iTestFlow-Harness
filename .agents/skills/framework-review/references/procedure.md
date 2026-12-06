@@ -68,6 +68,9 @@ Apply §6, with these review procedures and additional harness checks:
   (orchestrator-written, drift ledger append-only), and any element with **three or
   more drift-ledger entries** becomes a finding — its selector strategy is wrong, not
   unlucky.
+  For a candidate with a page-map repair plan, check the before and replacement
+  selectors, the cited browser evidence, and whether the scoped tests exercise
+  the intended element. Match the planned ledger cause to the evidence.
 - The change is on a feature branch, not master (`git branch --show-current`).
 - **Every NEW public action/validation method** in the diff: search `pages/`, `apis/`,
   `dbs/` for an existing equivalent intent (case/suffix-tolerant, legacy `assert*`

@@ -194,6 +194,11 @@ filter/sort state, permission or virtualization limits and any justified fallbac
 A generic input or zero current-page matches is insufficient evidence. Keep frozen
 pagination, sorting and browsing steps and expectations unchanged.
 
+For UI explorations, record reusable facts through the browser evidence API and
+stage them with `generate ui-candidates`. The orchestrator reviews the candidate
+facts before selecting them for PREPARE. See the
+[consumer page map](../.agents/skills/automate-test/references/page-map.md#exploration-and-review).
+
 Standalone manual execution uses the [execute-test skill](../.agents/skills/execute-test/SKILL.md)
 and [manual execution](manual-execution.md), with no code generation. Automation exploration
 continues to use these library interfaces:
@@ -232,7 +237,8 @@ Bind every source expectation to an observed result and open the generation hist
   including cases outside the executable subset.
 - **Outputs:** append-only generation history under
   `.harness/state/generation/<source-id>/`. The command prints `PREPARED` with the
-  expectation count.
+  expectation count. With `uiReview.accepted`, it also writes the selected reviewed
+  UI facts under `.harness/knowledge/ui/` and returns their paths.
 - **Rules:** preparation rebuilds and fingerprints the inputs and reassesses the
   evidence bytes; it never trusts saved result JSON. It refuses a source ID that
   already has history. Run outputs and credentials are not copied into generated test
@@ -254,8 +260,8 @@ Details: [generation library interfaces](#generation-library-interfaces).
 Write durable POM code for the scenarios, reusing existing business methods before
 adding new ones.
 
-- **Inputs:** the handoff, the exploration observations and the consumer's existing
-  framework.
+- **Inputs:** the handoff, exploration observations, relevant reviewed page maps and
+  the consumer's existing framework.
 - **Outputs:** page and service classes, specs and test data in the consumer.
 - **How:** start with the [pom-architecture skill](../.agents/skills/pom-architecture/SKILL.md)
   and use only the layer skills the change touches (locators, actions, validations,
@@ -400,6 +406,11 @@ npx --no pom-harness generate review --id <source-id> --input .harness/state/<re
 Details: [framework review procedure](../.agents/skills/framework-review/references/procedure.md).
 
 ## 8. VERIFY
+
+When a reviewed candidate includes a [locator repair](../.agents/skills/automate-test/references/page-map.md#verified-locator-repairs),
+the second green also attempts the exact planned page-map update. A pending
+write can resume through `generate page-maps --id <source-id>` using the existing
+verification receipts.
 
 Run the approved candidate in two fresh, independent Playwright processes. Both must
 pass the same reviewed candidate.
