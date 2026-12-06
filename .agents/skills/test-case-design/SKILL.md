@@ -128,6 +128,9 @@ coverage. Preserve real ADO IDs; new cases retain stable `NEW-...` IDs until the
 server assigns one. Reuse suitable cases without copies or cosmetic rewrites.
 Keep one coherent objective and executable path per case. Use meaningful partitions,
 boundaries, decisions and state transitions where accepted behavior needs them.
+When an accepted rule has material input groups, limits, interacting conditions or
+state-dependent outcomes, read [test design techniques](references/design-techniques.md)
+to choose the checks and compare them with existing coverage.
 Consolidate overlap while retaining meaningful role/input/state/integration/outcome
 differences. No category or count quotas. Use consumer setup/data conventions and
 per-case/per-run ownership; include necessary cleanup in the actual ordered steps.
@@ -179,6 +182,8 @@ approval or valid unchanged cases with passing execution.
 
 Ask the reviewer to check field grouping, explicit source-backed variations and
 their step mappings, isolated uniqueness scenarios and reasons for any splits.
+When the techniques reference applies, give it to the reviewer and ask which
+supported input, condition or transition could still fail with all proposed checks passing.
 Use the existing verdicts for gaps, unsupported outcomes or unjustified grouping
 or splits. Unrun variations remain unverified in execution.
 

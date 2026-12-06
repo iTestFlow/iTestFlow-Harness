@@ -47,6 +47,18 @@ checks, source-required UI journeys, authorization and data integrity. Preserve 
 source's expected behavior and intended validation channel. Planning does not author
 the individual cases or replace their normal traceability/review/publication workflow.
 
+For example, a checkout rule requires the payable total to reflect quantity
+changes. The accepted pricing fixture has one item priced at 10 per unit with no
+fees or discounts. Changing the quantity from 1 to 2 should make the total 20.
+
+| Risk | Test level and evidence | Evidence owner |
+| --- | --- | --- |
+| The calculation uses stale line totals | Component test of recalculation. Change the quantity from 1 to 2 and assert that the line total and payable total both equal 20. | Pricing team if the component suite is outside QA's workspace |
+| Checkout displays a stale total | Browser system test. Change the quantity from 1 to 2 and verify that checkout displays a total of 20. | Checkout QA for the selected browser and build |
+
+If a team or specialist environment is needed, name who can supply the evidence.
+Record unknown ownership or access as a planning gap.
+
 Keep these views separate:
 
 - **Planned:** proposed or accepted testing work in this plan, with its basis.
