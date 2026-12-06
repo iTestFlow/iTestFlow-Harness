@@ -4,7 +4,7 @@ import {readFileSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fixture, resource} from './fixtures/execution-core.mjs';
-import {source, put, observed, prepared, recorded, productionBlockers} from './fixtures/generation-report.mjs';
+import {source, put, observed, prepared, recorded, productionBlockers, plannedRepair} from './fixtures/generation-report.mjs';
 import {fingerprint, digest} from '../scripts/lib/execution-core/data.mjs';
 import {createGenerationHandoff, createReportingAssessment, beginGeneration, reviseGeneration, recordGenerationReview, recordGenerationReporting, generationStatus} from '../scripts/lib/generation/index.mjs';
 import {transaction} from '../scripts/lib/generation/storage.mjs';
@@ -214,7 +214,9 @@ for (const context of ['implicit', 'explicit']) test(`a later assessed subset ex
   const before = await transaction(f.roots, selected.id, state => structuredClone(state));
   const expanded = {...selected, scenarios: original.scenarios.slice(0, 7)}, observation = await prepared(t, {source: expanded});
   put(f.roots.projectRoot, '.harness/state/accepted-expansion.md', 'Synthetic owner acceptance: the seventh case prerequisite is available; include its assessed execution.');
-  const changed = await reviseGeneration(f.roots, selected.id, observation.handoff, {config: f.candidate.config, tests: observation.candidate.tests, repair: 'requirement-change', change: {previousSourceFingerprint: before.handoff.fingerprint, artifact: '.harness/state/accepted-expansion.md'}}, context === 'explicit' ? {source: original} : undefined);
+  const repair = await plannedRepair(f.roots, selected.id, {config: f.candidate.config, tests: observation.candidate.tests, repair: 'requirement-change',
+    change: {previousSourceFingerprint: before.handoff.fingerprint, artifact: '.harness/state/accepted-expansion.md'}}, {cases: [expanded.scenarios.at(-1).id]}, expanded);
+  const changed = await reviseGeneration(f.roots, selected.id, observation.handoff, repair, context === 'explicit' ? {source: original} : undefined);
   const automatic = await automationReportView(f.roots, {sourceId: selected.id, reporting: {source: original}});
   assert.equal(automatic.coverage.blocked, 13); assert.equal(automatic.cases[7].reason, blockers.cases[1].reason);
   let view = await automationReportView(f.roots, {sourceId: selected.id});
@@ -370,7 +372,9 @@ async function contractScope(t, f, original = f.source) {
   const selected = {...f.source, scenarios: f.source.scenarios.slice(0, 1)}, exploration = observed(t, selected);
   const before = await transaction(f.roots, f.source.id, state => structuredClone(state));
   put(f.roots.projectRoot, '.harness/state/accepted-contraction.md', 'Synthetic owner acceptance: defer the remaining cases while retaining the original reporting inventory.');
-  const candidate = await reviseGeneration(f.roots, f.source.id, exploration.handoff, {config: f.candidate.config, tests: f.candidate.tests.slice(0, 1), repair: 'requirement-change', change: {previousSourceFingerprint: before.handoff.fingerprint, artifact: '.harness/state/accepted-contraction.md'}}, {source: original});
+  const repair = await plannedRepair(f.roots, f.source.id, {config: f.candidate.config, tests: f.candidate.tests.slice(0, 1), repair: 'requirement-change',
+    change: {previousSourceFingerprint: before.handoff.fingerprint, artifact: '.harness/state/accepted-contraction.md'}}, {cases: [f.source.scenarios[1].id]}, exploration.handoff.source);
+  const candidate = await reviseGeneration(f.roots, f.source.id, exploration.handoff, repair, {source: original});
   return {...f, source: selected, candidate};
 }
 

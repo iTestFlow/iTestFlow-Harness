@@ -143,8 +143,10 @@ scenarios and configured ADO suites or stories use the same workflow.
 | **VERIFY ×2 → READY** | Pass two separate scoped Playwright runs of the same reviewed candidate. |
 | **DELIVER (optional)** | With explicit authorization, deliver a PR or publish ADO outcomes. |
 
-Review or verification failures return to authoring, with three cumulative repair
-rounds per source batch. See the [automation workflow](docs/PIPELINE.md) for the
+Review or verification failures return to authoring. Each case has three repair
+rounds, and each source batch has three separate rounds for shared fixes. Ask the
+user before starting a fourth or later round on either budget. See the
+[automation workflow](docs/PIPELINE.md) for the
 full phase contracts. [Manual execution](docs/manual-execution.md) follows its own
 prepare, refine, freeze, execute and report flow without generating POM code.
 

@@ -74,7 +74,7 @@ verifier receipt. Include these facts, with `unknown` and a next action where mi
 | Diagnosis | Supported classification and causal evidence; mixed causes, confidence, impact, residual risk and next owner/action. Intermittency does not establish its root cause |
 | Source and caller impact | Old/new action and expectation, accepted revision reference, spec, page/service method, locator/data dependency, other callers/affected cases, and scoped regression selection |
 | Blockers | One row per blocker: reason, evidence, unblock condition, current verified observation, unresolved/resolved disposition, next action and known owner |
-| Resolution | Diagnosed repair or external fix, accepted expectation, resumption stage, prior repair count, new candidate/review/verification IDs, tracker transition and remaining action |
+| Resolution | Diagnosed repair or external fix, accepted expectation, resumption stage, affected repair budgets and user decisions, new candidate/review/verification IDs, tracker transition and remaining action |
 
 Retain source snapshots and all attempts, including irreproducible failures.
 Diagnostics never award generation greens. Before replay, reconcile uncertain
@@ -116,7 +116,7 @@ final repair; those greens satisfy acceptance, not a statistical stability claim
 | Environment/access | Readiness and the required target operation succeed for this case | Resume execution; failed/blocked generation candidates need an `environment` repair and fresh gates |
 | Missing fixture/collection | Required case data/operation exists and is usable; imported libraries remain derive-only | Continue refinement, execution or authoring where interrupted |
 | Unclear/changed requirement | Responsible owner explicitly accepted the expectation/revision | Compare impact; use accepted-source revision if generation history exists |
-| Exhausted budget | Owner decides the next action within the existing contract | Stay blocked while the gate refuses another round; never reset history or rename the source |
+| Exhausted case or shared budget | Explicit user approval for the next round on that budget | Record the decision with the [repair commands](PIPELINE.md#repair-budgets-and-user-approval), then resume the approved round in the same history |
 | Multiple/stale/unknown blockers | Fresh evidence verifies every prerequisite needed for resumption | Partial recovery remains blocked; record the next action |
 
 A case without a generated spec is valid maintenance input. Resume its saved stage;
@@ -142,6 +142,7 @@ environment repairs and review findings retain `script-defect`, `environment` an
 ```json
 {
   "repair": "application-change",
+  "repairProposalId": "<ID from the repair plan for the affected cases>",
   "change": {
     "previousSourceFingerprint": "<current handoff fingerprint>",
     "artifact": ".harness/state/maintenance/orders/application-fix.md"
@@ -165,8 +166,10 @@ npx --no pom-harness generate status --id <source-id>
 The review must come from a fresh independent reviewer under
 [REVIEW](PIPELINE.md#7-review). Failed/interrupted candidates cannot be retried until
 green. Register a supported change, reconcile effects and follow the existing gates.
-Application revalidation consumes one of the same three cumulative rounds; original
-failures and assertions remain intact.
+Before starting repair work, check `generate status` and follow the
+[repair planning and approval commands](PIPELINE.md#repair-budgets-and-user-approval).
+Application revalidation charges the affected case or shared budget and retains the
+original failure and assertions.
 
 ### Accepted source revision
 
@@ -178,6 +181,7 @@ The candidate contains the complete revised `config`/`tests` mapping plus:
 ```json
 {
   "repair": "requirement-change",
+  "repairProposalId": "<ID from the repair plan for the exact source revision>",
   "change": {
     "previousSourceFingerprint": "<handoff fingerprint before the revision>",
     "artifact": ".harness/state/maintenance/orders/accepted-revision.md"
@@ -187,6 +191,8 @@ The candidate contains the complete revised `config`/`tests` mapping plus:
 
 Source/case IDs retain identity. Changed, added or removed steps/cases require
 explicit acceptance and caller-impact review. A new ID is not a budget reset.
+The repair scope of a revision can include case IDs from either handoff. Verify the
+revised scope and keep removed cases' existing evidence in history.
 
 ```sh
 npx --no pom-harness generate revise --id <existing-source-id> --input .harness/state/revise.json
@@ -194,10 +200,11 @@ npx --no pom-harness generate revise --id <existing-source-id> --input .harness/
 
 `revise` reassesses evidence and atomically appends the changed handoff and candidate
 to the same history. It requires a changed source, matching prior fingerprint and
-acceptance artifact. Stale fingerprints, invalid mapping, missing evidence or
-exhausted budget leave history unchanged. Old snapshots, candidates, reviews and
-runs remain available. A source revision consumes one round even when the prior
-handoff had no candidate, and requires fresh review and two new scoped greens.
+acceptance artifact. Stale fingerprints, invalid mapping, missing evidence or missing
+approval for an exhausted budget leave history unchanged. Old snapshots, candidates,
+reviews and runs remain available. A source revision charges the applicable budgets
+even when the prior handoff had no candidate. It requires fresh review and two new
+scoped greens.
 The library equivalent is `reviseGeneration(roots, sourceId, handoff, candidate)`
 in `scripts/lib/generation/index.mjs`.
 

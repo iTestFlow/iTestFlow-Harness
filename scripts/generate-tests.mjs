@@ -3,7 +3,7 @@
 import {projectArgument} from './lib/consumer-paths.mjs';
 import {readJson} from './lib/project-config.mjs';
 import {requireThat, keys} from './lib/execution-core/data.mjs';
-import {createGenerationHandoff, beginGeneration, registerCandidate, reviseGeneration, recordGenerationReview, generationStatus, recordGenerationReporting, finishVerifiedPageMaps} from './lib/generation/index.mjs';
+import {createGenerationHandoff, beginGeneration, registerCandidate, reviseGeneration, recordGenerationReview, generationStatus, recordGenerationReporting, finishVerifiedPageMaps, planGenerationRepair, recordRepairDecision} from './lib/generation/index.mjs';
 import {readObservedExecutions, readReportingObservations} from './lib/generation/reporting-context.mjs';
 import {verifyGeneration} from './lib/generation/verify.mjs';
 import {relativeFile} from './lib/generation/storage.mjs';
@@ -12,6 +12,7 @@ import {generationBlocker} from './lib/generation/reasons.mjs';
 import {stagePageMaps} from './lib/generation/page-maps.mjs';
 
 let roots, source, sourceId, command, reportContext;
+const repairCommands = new Map([['repair-plan', planGenerationRepair], ['repair-decision', recordRepairDecision]]);
 
 function reportingObserved(path) {
   return readReportingObservations(roots, path).assessment;
@@ -67,15 +68,22 @@ try {
         ...(state.explorationPageMaps ? {pageMaps: state.explorationPageMaps} : {})};
     } else {
       const candidate = await reviseGeneration(roots, options['--id'], handoff, input.candidate, reportContext);
-      result = {status: 'NEEDS_REVIEW', sourceId: source.id, revision: candidate.revision, sourceFingerprint: candidate.sourceFingerprint};
+      result = {status: 'NEEDS_REVIEW', sourceId: source.id, revision: candidate.revision, sourceFingerprint: candidate.sourceFingerprint,
+        repairProposalId: candidate.repairProposalId, repairCharges: candidate.repairCharges};
     }
   } else {
     requireThat(options['--id'], 'Generation command requires --id.');
-    if (['candidate', 'review'].includes(command)) {
+    if (repairCommands.has(command)) {
+      requireThat(options['--input'], 'Repair planning and decisions require --input.');
+      const input = readJson(relativeFile(roots, options['--input']));
+      if (command === 'repair-plan' && input.targetSource !== undefined) input.targetSource = readJson(relativeFile(roots, input.targetSource));
+      result = await repairCommands.get(command)(roots, sourceId, input);
+    } else if (['candidate', 'review'].includes(command)) {
       requireThat(options['--input'], 'Candidate/review requires --input.');
       const input = readJson(relativeFile(roots, options['--input']));
       result = command === 'candidate' ? await registerCandidate(roots, options['--id'], input) : await recordGenerationReview(roots, options['--id'], input);
       result = {status: command === 'candidate' ? 'NEEDS_REVIEW' : result.verdict, revision: result.revision,
+        ...(result.repairCharges ? {repairProposalId: result.repairProposalId, repairCharges: result.repairCharges} : {}),
         ...(result.pageMapPlan ? {plannedPageMaps: result.pageMapPlan.map(plan => plan.path)} : {})};
     } else {
       requireThat(!options['--input'], 'This command does not accept --input.');
@@ -83,12 +91,13 @@ try {
       else {requireThat(command === 'status', 'Unknown generation command.'); result = await generationStatus(roots, options['--id']);}
     }
   }
-  const reporting = ['report', 'ui-candidates', 'page-maps'].includes(command) ? undefined : await writeAutomationReport(roots, {sourceId, source, ...(reportContext ? {reporting: reportContext} : {})});
+  const reporting = repairCommands.has(command) || ['report', 'ui-candidates', 'page-maps'].includes(command) ? undefined
+    : await writeAutomationReport(roots, command === 'revise' ? {sourceId} : {sourceId, source, ...(reportContext ? {reporting: reportContext} : {})});
   console.log(JSON.stringify({...result, ...(reporting ? {reporting} : {})}));
   if (result.status !== 'PASS' && command === 'verify' || command === 'report' && result.status === 'FAILED') process.exitCode = 1;
 } catch (error) {
   const code = ['MAPPING_STEPS', 'MAPPING_KEYS', 'MAPPING_REFERENCES'].includes(error.code) ? error.code : undefined;
   const blocker = generationBlocker(error, (command ?? 'PREPARE').toUpperCase());
-  const reporting = roots && (sourceId || source) ? await writeAutomationReport(roots, {sourceId, source, blocker, ...(reportContext ? {reporting: reportContext} : {})}) : undefined;
+  const reporting = roots && (sourceId || source) && !repairCommands.has(command) ? await writeAutomationReport(roots, {sourceId, source, blocker, ...(reportContext ? {reporting: reportContext} : {})}) : undefined;
   console.error(JSON.stringify({status: 'BLOCKED', ...(code ? {code} : {}), reason: blocker.reason, ...(reporting ? {reporting} : {})})); process.exitCode = 2;
 }

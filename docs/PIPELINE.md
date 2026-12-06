@@ -463,15 +463,16 @@ For failed, flaky, changed or blocked cases, start with
 verified unblock conditions before resuming these gates. An external application
 fix with unchanged requirements uses an evidence-backed `application-change`
 candidate. An accepted source revision uses `generate revise` with reassessed
-observations and acceptance evidence. Both preserve the source ID/history, consume
-the same cumulative repair budget, and require fresh review and two green runs.
+observations and acceptance evidence. Both preserve the source ID and history,
+charge the affected repair budgets, and require fresh review and two green runs.
 
-After a failed verification or a `CHANGES-REQUIRED` review, fix the code, rerun the
-checks and register a new candidate with `repair` set to `script-defect`,
-`environment` or `review-findings`. Then go through REVIEW and VERIFY again.
+After a failed verification or a `CHANGES-REQUIRED` review, classify the repair as
+`script-defect`, `environment` or `review-findings`. Check the budget before editing,
+then register the repair and go through REVIEW and VERIFY again.
 
-- Each source batch has **three cumulative repair rounds**, including environment-only
-  fixes.
+- Each case has **three case-specific repair rounds**. Each source batch has **three
+  separate shared repair rounds**. Include environment-only fixes in the applicable
+  budget. Initial generation, diagnosis, and verification use zero rounds.
 - A repair resets the review and the green count, never the history.
 - An unchanged failed or interrupted candidate cannot be rerun until it turns green.
 - Genuine application failures stay failures. Never repair them by weakening
@@ -486,7 +487,62 @@ without charging a repair round, including at round three. It preserves scope an
 history, requires fresh review and two v2 greens, and cannot be reused. Unrelated
 repairs still need a classification and available repair budget.
 
-Details: [verification compatibility and integrity](#verification-compatibility-and-integrity).
+#### Repair budgets and user approval
+
+Use stable source case IDs. Set `repairScope.cases` to the cases with independent
+fixes and `repairScope.shared` to the two or more cases affected by a common fix. Omit an unused
+field. A candidate with both fields charges each listed case once and the shared
+budget once. A shared fix alone uses zero case rounds. Verification covers the
+complete candidate scope, including every affected case.
+
+Before editing or starting repair work, run `generate repair-plan` with the repair
+classification, an explicit `repairScope`, and a sanitized `summary`
+that describes the proposed fix and supporting evidence. For example:
+
+```json
+{
+  "repair": "script-defect",
+  "repairScope": {"cases": ["checkout"], "shared": ["checkout", "refunds"]},
+  "summary": "Fix checkout fixture ownership and the login helper used by both cases."
+}
+```
+
+For `requirement-change`, also supply `targetSource` with the path to the exact
+revised source JSON. Approval binds to that revision. Include all changed, added,
+and removed case IDs in the planned scope.
+
+```sh
+npx --no pom-harness generate repair-plan --id <source-id> --input .harness/state/repair-plan.json
+npx --no pom-harness generate status --id <source-id>
+```
+
+`AVAILABLE` permits the planned repair. `APPROVAL_REQUIRED` means wait before starting
+the affected work. For **round 4 and every later round**, show the user each affected
+case or shared budget, the next round, prior attempts, and the evidence for the
+proposed fix. The plan returns `priorAttempts` with retained summaries and charges.
+Wait for an explicit answer. A pending or declined decision pauses that
+repair. Other eligible repairs can proceed independently. `DECLINED` indicates at
+least one recorded decline. Re-running the same plan returns its recorded decisions.
+
+Record each actual decision with `generate repair-decision --id <source-id> --input
+.harness/state/repair-decision.json`. Supply `proposalId` from `proposal.id` in the plan,
+`caseId` for the budget (`null` for shared), `decision` (`approved` or `declined`),
+and `artifact` pointing to the saved user decision in consumer state. Keep the artifact
+intact through registration, review, and verification.
+
+After completing the planned fix, pass its ID as `repairProposalId` in the candidate
+or revision input. The proposal supplies the scope and every required decision.
+Registration commits all charges together. If registration is interrupted, retry
+with the same proposal ID and input to recover the original revision without
+another charge. Independent review and two fresh scoped green runs still apply.
+Review the declared scope against the changes and confirm the fix matches the proposal.
+
+`generate status` includes `repairBudgets` with case counts, the shared count,
+`legacyRounds`, and current proposals. On upgrade, historical rounds without case
+attribution count against the shared allowance. The top-level `rounds` field remains
+the total number of registered repair candidates.
+
+See [verification compatibility and integrity](#verification-compatibility-and-integrity).
 
 ### Verification compatibility and integrity
 

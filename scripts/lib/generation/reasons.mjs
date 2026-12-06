@@ -8,6 +8,16 @@ const GATES = new Map([
   ['An intact independent approval is required.', ['Independent approval is missing, rejected, or its evidence has changed.', 'Obtain independent approval of this exact candidate revision.']],
   ['Consumer files changed; register and review a repair before verification.', ['Consumer files changed after candidate registration.', 'Register and independently review the updated candidate before verification.']],
   ['Three cumulative repair rounds maximum; classify a repair before continuing.', ['The repair classification is missing or the three-round repair budget is exhausted.', 'Check the recorded repair count; classify an available repair or request an owner decision at the limit.']],
+  ['Classify a repair before continuing.', ['This candidate needs a repair classification.', 'Classify the cause and affected cases before registering the repair.']],
+  ['Explicit user approval is required for the next repair round.', ['The next round on an affected repair budget requires explicit user approval.', 'Run generate repair-plan, ask the user about each exhausted budget, and record the decision before editing.']],
+  ['The repair proposal is missing or stale.', ['No matching repair proposal applies to the current source and round.', 'Run generate repair-plan and use the current proposal ID.']],
+  ['The repair budget already has a decision.', ['This budget already has a decision for the repair proposal.', 'Read the current repair plan before resuming.']],
+  ['This repair proposal already registered a different candidate.', ['This proposal was used to register a different candidate.', 'Inspect the recorded candidate and plan a separate repair if needed.']],
+  ['Repair approval evidence changed.', ['The recorded repair approval evidence changed.', 'Confirm the current evidence before resuming the repair.']],
+  ['Repair scope must name affected source cases.', ['The repair scope must identify valid affected cases.', 'Use stable IDs from the source and identify the cases affected by each fix.']],
+  ['Repair scope must include every changed, added, and removed case.', ['The repair scope omits cases affected by the source revision.', 'Include every changed, added, and removed case in the repair scope.']],
+  ['A requirement repair plan needs the exact revised source.', ['The repair plan needs the accepted revised source.', 'Pass the revised source JSON path as targetSource.']],
+  ['A requirement repair plan needs a changed source with the same source ID.', ['The planned revision must change the source and retain its ID.', 'Select the accepted source revision for this batch.']],
   ['Native test collection failed.', ['The native runner could not collect the scoped tests.', 'Check the configured test files, project and native runner before resuming.']],
   ['Native verification did not complete cleanly.', ['The scoped native verification did not finish cleanly.', 'Inspect the recorded native outcome and repair or resolve its cause before a new reviewed run.']],
   ['Native test failed or retried.', ['A scoped native test failed or retried.', 'Investigate its recorded failure and preserve the original failed attempt.']],
@@ -24,7 +34,7 @@ const MAPPING = {
   MAPPING_KEYS: 'The candidate mapping is missing or duplicates source expectations.',
   MAPPING_REFERENCES: 'The candidate mapping lacks valid business action or validation references.'
 };
-export const GENERATION_STAGES = Object.freeze(['SOURCE', 'REFINE', 'EXPLORE', 'PREPARE', 'AUTHOR', 'CANDIDATE', 'REVISE', 'REVIEW', 'VERIFY', 'STATUS', 'REPORT', 'PREPARATION', 'COLLECTION', 'EXECUTION', 'ASSERTION_COVERAGE', 'UI-CANDIDATES', 'PAGE-MAPS', 'COMMAND']);
+export const GENERATION_STAGES = Object.freeze(['SOURCE', 'REFINE', 'EXPLORE', 'PREPARE', 'AUTHOR', 'CANDIDATE', 'REVISE', 'REVIEW', 'VERIFY', 'STATUS', 'REPORT', 'PREPARATION', 'COLLECTION', 'EXECUTION', 'ASSERTION_COVERAGE', 'UI-CANDIDATES', 'PAGE-MAPS', 'REPAIR-PLAN', 'REPAIR-DECISION', 'COMMAND']);
 
 /** Only known gate text is public; native errors and input values remain protected. */
 export function generationBlocker(error, stage = 'PREPARE') {

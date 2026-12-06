@@ -218,5 +218,7 @@ Restoration replays previous files and link targets; it runs `npm ci` only when 
 lockfile existed before the setup run. For a deliberate version rollback, preserve
 your current work, detach managed links with `npx --no pom-harness unlink`, restore
 the reviewed dependency/lockfile/archive state, then run `npm ci` and readiness again.
+Keep the current generation history. Generation records written as version 2 changes
+require a harness release that reads that format.
 The [setup playbook](../.agents/skills/harness-setup/references/playbook.md) owns
 the detailed recovery procedure.

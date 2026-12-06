@@ -4,8 +4,9 @@ import {writeFileSync, mkdirSync, readFileSync, readdirSync, symlinkSync} from '
 import {dirname, join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {fixture, retry, resource} from './fixtures/execution-core.mjs';
+import {observed as observeBatch, prepared as preparedBatch, plannedRepair, source as batchSource} from './fixtures/generation-report.mjs';
 import {fingerprint} from '../scripts/lib/execution-core/data.mjs';
-import {createGenerationHandoff, sourceExpectations, beginGeneration, registerCandidate, recordGenerationReview, generationStatus, verificationRecord} from '../scripts/lib/generation/index.mjs';
+import {createGenerationHandoff, sourceExpectations, beginGeneration, registerCandidate, recordGenerationReview, generationStatus, verificationRecord, planGenerationRepair, recordRepairDecision, reviseGeneration} from '../scripts/lib/generation/index.mjs';
 import {snapshot, transaction, reviewArtifact} from '../scripts/lib/generation/storage.mjs';
 import {selectTests, assessVerification, verifyGeneration} from '../scripts/lib/generation/verify.mjs';
 import GenerationReporter from '../scripts/lib/generation/reporter.cjs';
@@ -50,12 +51,168 @@ test('blocking findings must be resolved or explicitly accepted', async t => {
 test('review evidence drift invalidates approval', async t => {const f = await prepared(t); await recordGenerationReview(f.roots, 'suite', f.review()); put(f.roots.projectRoot, '.harness/state/review.md', 'changed'); assert.equal((await generationStatus(f.roots, 'suite')).status, 'NEEDS_REVIEW');});
 test('new helper, changed data and deleted dependencies change snapshot', async t => {const f = await prepared(t), first = snapshot(f.roots); put(f.roots.projectRoot, 'src/utils/Shared.ts', 'export const value = 2;'); assert.notEqual(snapshot(f.roots).fingerprint, first.fingerprint); await assert.rejects(recordGenerationReview(f.roots, 'suite', f.review()), /changed/);});
 test('runtime state does not invalidate candidate and protected credentials are not snapshotted', async t => {const f = await prepared(t), first = snapshot(f.roots); put(f.roots.projectRoot, '.harness/runs/new/result.json', {}); put(f.roots.projectRoot, '.env', 'SYNTHETIC_REF=unused'); assert.equal(snapshot(f.roots).fingerprint, first.fingerprint);});
-test('repairs reset review and are capped at three cumulatively', async t => {
-  const f = await prepared(t);
-  for (let round = 1; round <= 3; round++) {put(f.roots.projectRoot, 'tests/ObservationTests.spec.ts', `// revision ${round}`); f.candidate = await registerCandidate(f.roots, 'suite', {...candidate(), repair: 'review-findings'}); assert.equal(f.candidate.round, round); assert.equal((await generationStatus(f.roots, 'suite')).status, 'NEEDS_REVIEW');}
-  await assert.rejects(registerCandidate(f.roots, 'suite', {...candidate(), repair: 'environment'}), /Three cumulative/);
+test('subsequent repair cannot be unclassified', async t => {const f = await prepared(t); await assert.rejects(registerCandidate(f.roots, 'suite', candidate()), /classify/i);});
+
+test('case and shared repairs spend separate rounds with one proposal for mixed decisions', async t => {
+  const input = batchSource(['checkout', 'refunds', 'search']);
+  const f = await preparedBatch(t, {source: input});
+  const {config, tests} = f.candidate;
+  const repair = 'script-defect';
+  const status = async () => (await generationStatus(f.roots, input.id)).repairBudgets;
+  const register = proposal => registerCandidate(f.roots, input.id, {config, tests, repair, repairProposalId: proposal.id});
+  const plan = (repairScope, summary) => planGenerationRepair(f.roots, input.id, {repair, ...(repairScope ? {repairScope} : {}), summary});
+  const artifact = '.harness/state/repair-decision.md';
+  put(f.roots.projectRoot, artifact, 'Synthetic user decision evidence.');
+  const decide = (proposal, caseId, decision) => recordRepairDecision(f.roots, input.id, {proposalId: proposal.id, caseId, decision, artifact});
+  const checkout = {cases: ['checkout']}, shared = {shared: ['refunds', 'checkout', 'search']};
+  const mixed = {...checkout, ...shared};
+  assert.deepEqual(await status(), {limit: 3, legacyRounds: 0, shared: 0, cases: {checkout: 0, refunds: 0, search: 0}, proposals: []});
+
+  const summaries = ['Fix checkout test data.', 'Repair checkout seed values.', 'Correct checkout fixture cleanup.'];
+  let firstReceipt;
+  for (const summary of summaries) {
+    const {status, proposal} = await plan(checkout, summary);
+    assert.equal(status, 'AVAILABLE');
+    put(f.roots.projectRoot, tests[0].spec, '// ' + summary);
+    const first = await register(proposal);
+    firstReceipt ??= {proposal, revision: first.revision};
+    assert.equal((await register(proposal)).revision, first.revision);
+    await assert.rejects(registerCandidate(f.roots, input.id, {config, tests, repair: 'environment', repairProposalId: proposal.id}), /different candidate/);
+  }
+  assert.equal((await register(firstReceipt.proposal)).revision, firstReceipt.revision);
+  assert.equal((await transaction(f.roots, input.id, state => state.candidates.at(-1))).round, 3);
+  const [first, duplicate] = await Promise.allSettled([
+    plan({cases: ['refunds']}, 'Repair refunds fixture.'), plan({cases: ['refunds']}, 'Repair refunds fixture.')
+  ]);
+  const refunds = (first.status === 'fulfilled' ? first : duplicate).value.proposal;
+  assert.equal((await plan({cases: ['refunds']}, 'Repair refunds fixture.')).proposal.id, refunds.id);
+  await register(refunds);
+  assert.equal((await status()).shared, 0);
+  const checkoutFourth = await plan(checkout, 'Repair checkout configuration.');
+  assert.equal(checkoutFourth.status, 'APPROVAL_REQUIRED');
+  assert.deepEqual(checkoutFourth.priorAttempts.map(row => row.summary), summaries);
+  await decide(checkoutFourth.proposal, 'checkout', 'declined');
+  await assert.rejects(plan(undefined, 'Repair checkout configuration.'), /affected source cases/);
+  await assert.rejects(plan({shared: ['checkout']}, 'Repair checkout configuration.'), /affected source cases/);
+  await assert.rejects(registerCandidate(f.roots, input.id, {config, tests, repair}), /proposal.*missing/i);
+  await assert.rejects(register(checkoutFourth.proposal), /user approval/i);
+
+  for (let round = 1; round <= 3; round++) await register((await plan(shared, 'Repair shared login.')).proposal);
+  assert.deepEqual((await status()).cases, {checkout: 3, refunds: 1, search: 0});
+  assert.equal((await status()).shared, 3);
+  const pending = await plan(mixed, 'Fix shared login and checkout data.');
+  assert.equal(pending.status, 'APPROVAL_REQUIRED');
+  const {proposal} = pending;
+  assert.deepEqual(proposal.charges, [{caseId: null, round: 4, decision: 'pending'}, {caseId: 'checkout', round: 4, decision: 'pending'}]);
+  assert.equal((await plan(mixed, proposal.summary)).proposal.id, proposal.id);
+  await decide(proposal, 'checkout', 'declined');
+  await assert.rejects(register(proposal), /user approval/i);
+  await decide(proposal, null, 'approved');
+  assert.equal((await plan(mixed, proposal.summary)).status, 'DECLINED');
+  const alternate = (await plan(mixed, 'Use separate login credentials and reset checkout data.')).proposal;
+  await decide(alternate, 'checkout', 'approved');
+  await assert.rejects(register(alternate), /user approval/i);
+  assert.equal((await status()).shared, 3);
+  assert.equal((await status()).cases.checkout, 3);
+  await register((await plan({cases: ['search']}, 'Repair the search fixture.')).proposal);
+
+  const approved = (await plan(mixed, 'Replace the login helper and isolate the checkout fixture.')).proposal;
+  await decide(approved, null, 'approved');
+  await decide(approved, 'checkout', 'approved');
+  const attempts = await Promise.allSettled([register(approved), register(approved)]);
+  const registered = attempts.find(result => result.status === 'fulfilled').value;
+  assert.equal((await register(approved)).revision, registered.revision);
+  assert.deepEqual((await status()).cases, {checkout: 4, refunds: 1, search: 1});
+  assert.equal((await status()).shared, 4);
+  const cleanup = 'Fix the newly exposed cleanup failures.';
+  const fifth = (await plan(mixed, cleanup)).proposal;
+  assert.deepEqual(fifth.charges.map(charge => charge.round), [5, 5]);
+  await assert.rejects(register(fifth), /user approval/i);
+  await decide(fifth, null, 'approved');
+  await decide(fifth, 'checkout', 'approved');
+  put(f.roots.projectRoot, artifact, 'Changed evidence.');
+  await assert.rejects(plan(mixed, cleanup), /approval evidence changed/i);
+  await assert.rejects(register(fifth), /approval evidence changed/i);
+  put(f.roots.projectRoot, artifact, 'Synthetic user decision evidence.');
+  assert.equal((await plan(mixed, cleanup)).status, 'AVAILABLE');
+  assert.deepEqual((await register(fifth)).repairCharges.map(charge => charge.round), [5, 5]);
 });
-test('subsequent repair cannot be unclassified', async t => {const f = await prepared(t); await assert.rejects(registerCandidate(f.roots, 'suite', candidate()), /classify/);});
+
+test('a large batch retains every case repair allowance past the old snapshot limit', async t => {
+  const input = batchSource(Array.from({length: 32}, (_, index) => 'case-' + (index + 1)));
+  const f = await preparedBatch(t, {source: input});
+  const {config, tests} = f.candidate;
+  for (const {id} of input.scenarios) {
+    const repairScope = {cases: [id]}, repair = 'script-defect';
+    const {status, proposal} = await planGenerationRepair(f.roots, input.id, {repair, repairScope, summary: 'Fix the fixture for ' + id});
+    assert.equal(status, 'AVAILABLE');
+    put(f.roots.projectRoot, tests[0].spec, '// Synthetic fixture repair for ' + id);
+    const result = await registerCandidate(f.roots, input.id, {config, tests, repair, repairProposalId: proposal.id});
+    assert.deepEqual(result.repairCharges, [{caseId: id, round: 1}]);
+  }
+  await transaction(f.roots, input.id, (state, save) => {
+    const review = state.reviews[0];
+    for (let index = 0; index < 500; index++) {
+      state.reviews.push({...review, verdict: index % 2 ? 'APPROVE' : 'CHANGES-REQUIRED'});
+      save(state);
+    }
+  });
+  const last = input.scenarios.at(-1).id;
+  const repair = await plannedRepair(f.roots, input.id, {config, tests, repair: 'script-defect'}, {cases: [last]});
+  assert.deepEqual((await registerCandidate(f.roots, input.id, repair)).repairCharges, [{caseId: last, round: 2}]);
+  const {repairBudgets, rounds} = await generationStatus(f.roots, input.id);
+  assert.equal(rounds, 33);
+  assert.equal(repairBudgets.shared, 0);
+  assert.deepEqual(Object.values(repairBudgets.cases), [...Array(31).fill(1), 2]);
+});
+
+test('prior attempts retain summaries from a recorded version 1 approval', async t => {
+  const f = fixture(t);
+  const state = structuredClone(await beginGeneration(f.roots, handoff(f), 'author'));
+  state.rounds = 4;
+  state.repairRequests = [{id: 'legacy-approval', decision: 'approved', summary: 'Restore the checkout fixture.'}];
+  for (let round = 1; round <= 4; round++) {
+    state.candidates.push({...candidate(), revision: 'legacy-repair-' + round, repair: 'environment', round,
+      repairCharges: [{caseId: 'case-1', round, ...(round === 4 ? {approvalId: 'legacy-approval'} : {})}]});
+  }
+  put(f.roots.projectRoot, '.harness/state/generation/suite/000001.json', {previous: null, sha256: fingerprint(state), state});
+  const result = await planGenerationRepair(f.roots, 'suite', {repair: 'environment', repairScope: {cases: ['case-1']}, summary: 'Correct the fixture time zone.'});
+  assert.equal(result.priorAttempts.at(-1).summary, state.repairRequests[0].summary);
+  assert.equal(result.proposal.charges[0].round, 5);
+});
+
+for (const [name, repairScope, caseId] of [['case-specific', {cases: ['retired']}, 'retired'], ['shared', {shared: ['active', 'retired']}, null]]) {
+  test('an approved ' + name + ' revision can retire a case while retaining its budget history', async t => {
+    const source = batchSource(['active', 'retired']);
+    const f = await preparedBatch(t, {source});
+    const {config, tests} = f.candidate;
+    for (let n = 0; n < 3; n++) {
+      const repair = await plannedRepair(f.roots, source.id, {config, tests, repair: 'script-defect'}, repairScope);
+      await registerCandidate(f.roots, source.id, repair);
+    }
+    const targetSource = {...source, scenarios: source.scenarios.slice(0, 1)};
+    const summary = 'Apply the accepted retirement of the second case.';
+    const repair = 'requirement-change';
+    const plan = await planGenerationRepair(f.roots, source.id, {repair, repairScope, targetSource, summary});
+    assert.equal(plan.status, 'APPROVAL_REQUIRED');
+    const {proposal} = plan;
+    assert.deepEqual(proposal.charges, [{caseId, round: 4, decision: 'pending'}]);
+    const artifact = '.harness/state/retirement-approval.md';
+    put(f.roots.projectRoot, artifact, 'Synthetic approval for the accepted test scope revision.');
+    await recordRepairDecision(f.roots, source.id, {proposalId: proposal.id, caseId, decision: 'approved', artifact});
+    const revised = observeBatch(t, targetSource).handoff;
+    const other = observeBatch(t, {...targetSource, title: 'Different target revision'}).handoff;
+    const candidateInput = {config, tests: tests.slice(0, 1), repair, repairProposalId: proposal.id,
+      change: {previousSourceFingerprint: f.handoff.fingerprint, artifact}};
+    await assert.rejects(planGenerationRepair(f.roots, source.id, {repair, targetSource, summary,
+      repairScope: {cases: ['active']}}), /changed, added, and removed case/);
+    await assert.rejects(reviseGeneration(f.roots, source.id, other, candidateInput), /proposal.*stale/i);
+    const candidate = await reviseGeneration(f.roots, source.id, revised, candidateInput);
+    assert.deepEqual(candidate.repairCharges, [{caseId, round: 4}]);
+    assert.deepEqual(candidate.tests.map(test => test.scenarioId), ['active']);
+    assert.equal((await reviseGeneration(f.roots, source.id, revised, candidateInput)).revision, candidate.revision);
+  });
+}
 test('snapshot rejects linked behavior escaping project', async t => {const f = await prepared(t); symlinkSync(f.roots.packageRoot, join(f.roots.projectRoot, 'linked-code'), process.platform === 'win32' ? 'junction' : 'dir'); assert.throws(() => snapshot(f.roots), /link/);});
 test('exclusive writer refuses overlapping ledger mutation', async t => {const f = await prepared(t); await transaction(f.roots, 'suite', async () => {await assert.rejects(registerCandidate(f.roots, 'suite', candidate()), /EEXIST/);});});
 test('history tampering or gaps never count as valid state', async t => {const f = await prepared(t), dir = join(f.roots.projectRoot, '.harness/state/generation/suite'), file = join(dir, readdirSync(dir).sort()[0]); const json = JSON.parse(readFileSync(file)); json.state.rounds = 0.5; writeFileSync(file, JSON.stringify(json)); await assert.rejects(generationStatus(f.roots, 'suite'), /integrity/);});
@@ -167,7 +324,8 @@ async function legacy(t, rounds = 3, statuses = ['PASS', 'FAIL', 'STARTED']) {
   const f = fixture(t), input = candidate();
   put(f.roots.projectRoot, input.config, 'export default {};'); put(f.roots.projectRoot, input.tests[0].spec, '// Legacy consumer');
   put(f.roots.projectRoot, '.harness/state/legacy-review.md', 'Synthetic historical review.');
-  await beginGeneration(f.roots, handoff(f), 'author');
+  const initial = await beginGeneration(f.roots, handoff(f), 'author');
+  put(f.roots.projectRoot, '.harness/state/generation/suite/000001.json', {previous: null, sha256: fingerprint(initial), state: initial});
   await transaction(f.roots, 'suite', (state, save) => {
     state.rounds = rounds;
     const old = structuredClone(input); delete old.tests[0].mapping;
@@ -194,19 +352,27 @@ for (const rounds of [0, 3]) test(`legacy migration preserves history and repair
 test('migration cannot change native scope or bypass a combined repair at the budget limit', async t => {
   const f = await legacy(t), changed = structuredClone(f.input); changed.tests[0].titlePath[1] = 'different';
   await assert.rejects(registerCandidate(f.roots, 'suite', {...changed, migration: 'case-assertions'}), /preserve/);
-  await assert.rejects(registerCandidate(f.roots, 'suite', {...f.input, migration: 'case-assertions', repair: 'script-defect'}), /Three cumulative/);
+  await assert.rejects(registerCandidate(f.roots, 'suite', {...f.input, migration: 'case-assertions', repair: 'script-defect'}), /proposal.*missing/i);
+  const status = await generationStatus(f.roots, 'suite');
+  assert.equal(status.repairBudgets.shared, 3);
+  assert.equal(status.repairBudgets.cases['case-1'], 0);
   assert.deepEqual(await transaction(f.roots, 'suite', state => state), f.before);
 });
 test('mixed migration charges a repair and ordinary v2 registration permanently closes the exemption', async t => {
-  const mixed = await legacy(t, 1); const migrated = await registerCandidate(mixed.roots, 'suite', {...mixed.input, migration: 'case-assertions', repair: 'script-defect'});
+  const mixed = await legacy(t, 1);
+  const repair = await plannedRepair(mixed.roots, 'suite', {...mixed.input, migration: 'case-assertions', repair: 'script-defect'}, {cases: [mixed.input.tests[0].scenarioId]});
+  const migrated = await registerCandidate(mixed.roots, 'suite', repair);
   assert.equal(migrated.round, 2);
-  const ordinary = await legacy(t, 1); const repaired = await registerCandidate(ordinary.roots, 'suite', {...ordinary.input, repair: 'review-findings'});
+  const ordinary = await legacy(t, 1);
+  const ordinaryRepair = await plannedRepair(ordinary.roots, 'suite', {...ordinary.input, repair: 'review-findings'}, {cases: [ordinary.input.tests[0].scenarioId]});
+  const repaired = await registerCandidate(ordinary.roots, 'suite', ordinaryRepair);
   assert.equal(repaired.round, 2);
   await assert.rejects(registerCandidate(ordinary.roots, 'suite', {...ordinary.input, migration: 'case-assertions'}), /only once/);
 });
 test('migration does not grant later free repairs or apply to a new source', async t => {
   const f = await legacy(t); await registerCandidate(f.roots, 'suite', {...f.input, migration: 'case-assertions'});
-  await assert.rejects(registerCandidate(f.roots, 'suite', {...f.input, repair: 'script-defect'}), /Three cumulative/);
+  const plan = await planGenerationRepair(f.roots, 'suite', {repair: 'script-defect', repairScope: {cases: [f.input.tests[0].scenarioId]}, summary: 'Fix the case after migration.'});
+  assert.deepEqual(plan.proposal.charges, [{caseId: f.input.tests[0].scenarioId, round: 1}]);
   const fresh = fixture(t); await beginGeneration(fresh.roots, handoff(fresh), 'author');
   put(fresh.roots.projectRoot, 'playwright.config.mjs', 'export default {};'); put(fresh.roots.projectRoot, 'tests/ObservationTests.spec.ts', '// Initial candidate');
   await assert.rejects(registerCandidate(fresh.roots, 'suite', {...candidate(), migration: 'case-assertions'}), /only once/);
