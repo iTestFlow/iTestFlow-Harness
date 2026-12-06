@@ -22,6 +22,7 @@ import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {projectArgument,consumerPath} from './lib/consumer-paths.mjs';
+import {pageMapRowCells, pageMapSection} from './lib/page-map-markdown.mjs';
 
 const {roots}=projectArgument();
 const ROOT = roots.projectRoot;
@@ -126,15 +127,14 @@ function collectDrift() {
     let lines;
     try { lines = readFileSync(join(PAGE_MAP_DIR, name), 'utf8').split(/\r?\n/); }
     catch (e) { warn(`skipped ${name}: ${e.message}`); continue; }
-    const start = lines.findIndex((l) => /^#{1,6}\s+Drift ledger\b/i.test(l));
-    if (start < 0) continue;
+    const section = pageMapSection(lines, 'Drift ledger');
+    if (!section) continue;
     const elements = {};
     let entries = 0;
-    for (let i = start + 1; i < lines.length && !/^#/.test(lines[i]); i++) {
+    for (let i = section.start + 1; i < section.limit; i++) {
       const l = lines[i].trim();
       if (!l.startsWith('|') || isTableSeparator(l)) continue;
-      const [date, label = ''] = rowCells(l);
-      const element = label.replace(/\\\|/g, '|').replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+      const [date, element] = pageMapRowCells(l);
       if (!element || /^Date$/i.test(date)) continue;                     // header or placeholder row
       elements[element] = (elements[element] || 0) + 1;
       entries += 1;

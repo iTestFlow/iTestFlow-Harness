@@ -9,7 +9,6 @@ import {selectExplorationMaps, promoteExplorationMaps, planLocatorRepairs, match
 export {createGenerationHandoff, sourceExpectations} from './handoff.mjs';
 export {createReportingAssessment} from './reporting-context.mjs';
 const CASE_GATE = 'case-assertions';
-const MAP_WRITER = {pageMapLockHeld: true};
 
 function mappingThat(condition, code) {
   if (!condition) throw Object.assign(new Error(code), {code});
@@ -59,7 +58,7 @@ export async function beginGeneration(roots, handoffInput, author, reporting, {u
       if (selection !== undefined) next.uiReviewPending = selection;
       save(next);
       return next;
-    }, directory ? MAP_WRITER : undefined);
+    });
     if (!initial.uiReviewPending) return frozen(initial);
     const paths = promoteExplorationMaps(roots, directory, pageFacts);
     return transaction(roots, handoff.source.id, (state, save) => {
@@ -67,7 +66,7 @@ export async function beginGeneration(roots, handoffInput, author, reporting, {u
       state.explorationPageMaps = paths;
       save(state);
       return frozen(state);
-    }, MAP_WRITER);
+    });
   };
   return selection === undefined ? prepare() : withPageMapLock(roots, ({directory}) => prepare(directory));
 }
@@ -137,18 +136,8 @@ function appendCandidate(roots, state, input, previousHandoff) {
   state.candidates.push(candidate); return candidate;
 }
 
-const NEED_PAGE_MAP_LOCK = Symbol('page-map write in progress');
-
-/** Use a single lock order for candidate changes and delivery. A known repair
- * plan pins the revision while its approved page files are being published. */
-async function changeCandidate(roots, sourceId, action) {
-  const result = await transaction(roots, sourceId, (state, save) =>
-    state?.candidates.at(-1)?.pageMapPlan ? NEED_PAGE_MAP_LOCK : action(state, save));
-  return result === NEED_PAGE_MAP_LOCK ? withPageMapLock(roots, () => transaction(roots, sourceId, action, MAP_WRITER)) : result;
-}
-
 export async function registerCandidate(roots, sourceId, input) {
-  return changeCandidate(roots, sourceId, (state, save) => {
+  return transaction(roots, sourceId, (state, save) => {
     requireThat(state, 'Begin from a validated handoff.');
     const candidate = appendCandidate(roots, state, input); save(state); return frozen(candidate);
   });
@@ -159,7 +148,7 @@ export async function registerCandidate(roots, sourceId, input) {
  */
 export async function reviseGeneration(roots, sourceId, handoffInput, input, reporting) {
   const handoff = validateHandoff(handoffInput);
-  return changeCandidate(roots, sourceId, (state, save) => {
+  return transaction(roots, sourceId, (state, save) => {
     requireThat(state && handoff.source.id === sourceId, 'Revise the same source with existing generation history.');
     requireThat(fingerprint(state.handoff.source) !== fingerprint(handoff.source), 'Revision requires a changed source; use candidate for an unchanged requirement.');
     const previousHandoff = state.handoff; state.handoff = handoff;
@@ -193,7 +182,7 @@ export function currentCandidate(roots, state) {
 
 /** Reviewer identity is an auditable attestation, not authentication. Preserve the actual independent review. */
 export async function recordGenerationReview(roots, sourceId, input) {
-  return changeCandidate(roots, sourceId, (state, save) => {
+  return transaction(roots, sourceId, (state, save) => {
     const candidate = currentCandidate(roots, state), review = data(input);
     keys(review, ['revision', 'reviewer', 'verdict', 'findings', 'artifact'], 'generation review'); id(review.reviewer);
     requireThat(review.reviewer !== state.author && review.revision === candidate.revision, 'Independent review must cover this exact revision.');
@@ -229,16 +218,14 @@ function greenRuns(roots, state, candidate) {
 }
 
 export async function finishVerifiedPageMaps(roots, sourceId, revision) {
-  // Keep the delivery lock outside generation state so the committed receipts can
-  // be reused if delivery stops between writes.
-  return deliverPageMaps(roots, () => transaction(roots, sourceId, state => {
+  return withPageMapLock(roots, ({directory}) => transaction(roots, sourceId, state => {
     if (!state?.candidates.at(-1)?.pageMapPlan) return [];
     const candidate = approvedCandidate(roots, state);
     requireThat(!revision || revision === candidate.revision, 'UI locator repair candidate changed.');
     if (!candidate.pageMapPlan || greenRuns(roots, state, candidate) !== 2) return [];
     if (!pageMapsDelivered(roots, candidate.pageMapPlan)) verifyPageMapRepairEvidence(roots, candidate.pageMapPlan);
-    return candidate.pageMapPlan;
-  }, MAP_WRITER));
+    return deliverPageMaps(roots, directory, candidate.pageMapPlan);
+  }));
 }
 
 export function generationStateStatus(roots, state) {

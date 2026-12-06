@@ -68,8 +68,8 @@ Exercise the replacement locator against the intended element during scoped
 browser diagnosis. Use the same execution scenario ID, environment and browser
 target as the affected case. Record the new locator as `pageMap` and include
 `pageMapRepair: {oldSelector, cause}` in the same evidence object. Both values
-must be safe to publish. Include the same old selector and cause in the classified
-generation candidate input.
+must be safe to publish. Reference that evidence in the classified generation
+candidate input.
 
 ```json
 {
@@ -79,9 +79,7 @@ generation candidate input.
       "snapshot": ".harness/runs/repair/inputs.json",
       "runRoot": ".harness/runs/repair"
     },
-    "evidenceId": "artifact-replacement-locator",
-    "oldSelector": "#orders-heading",
-    "cause": "The heading ID changed."
+    "evidenceId": "artifact-replacement-locator"
   }]
 }
 ```

@@ -1,10 +1,11 @@
-import {readdirSync, readFileSync, writeFileSync, mkdirSync, lstatSync, openSync, closeSync, unlinkSync, chmodSync} from 'node:fs';
+import {readdirSync, readFileSync, mkdirSync, lstatSync, chmodSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {join, relative} from 'node:path';
 import {consumerRoots, consumerPath} from '../consumer-paths.mjs';
 import {within} from '../skill-roots.mjs';
 import {data, digest, fingerprint, id, requireThat} from '../execution-core/data.mjs';
 import {publishExclusive} from '../atomic-file.mjs';
+import {withFileLock} from '../execute/lock.mjs';
 
 export function rootsFor(roots) {return consumerRoots(roots.projectRoot, roots.packageRoot);}
 export function location(roots, sourceId) {id(sourceId); return consumerPath(rootsFor(roots), `.harness/state/generation/${sourceId}`);}
@@ -59,31 +60,11 @@ export function protect(directory) {
   protectedDirectories.add(directory);
 }
 
-const pageMapOwner = () => JSON.stringify({purpose: 'ui-page-maps', pid: process.pid});
-
-function pageMapWriter(lock) {
-  // Callers already hold the project page-map mutex. Keep ordinary generation
-  // locks fail-closed and recover only a positively identified dead map writer.
-  let owner;
-  try {
-    const stat = lstatSync(lock);
-    if (stat.isFile() && stat.size > 0 && stat.size <= 256) owner = JSON.parse(readFileSync(lock, 'utf8'));
-  } catch (error) {if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;}
-  if (owner?.purpose === 'ui-page-maps' && Number.isSafeInteger(owner.pid) && owner.pid > 0) {
-    try {process.kill(owner.pid, 0);} catch (error) {if (error.code === 'ESRCH') unlinkSync(lock);}
-  }
-  publishExclusive(lock, pageMapOwner());
-}
-
 /** Append-only snapshots with a hash chain and an exclusive writer. */
-export async function transaction(roots, sourceId, action, {pageMapLockHeld = false} = {}) {
+export async function transaction(roots, sourceId, action) {
   const directory = location(roots, sourceId); mkdirSync(directory, {recursive: true, mode: 0o700});
   protect(directory);
-  const lock = join(directory, 'write.lock');
-  let fd;
-  if (pageMapLockHeld) pageMapWriter(lock);
-  else fd = openSync(lock, 'wx', 0o600);
-  try {
+  return withFileLock(join(directory, 'write.lock'), () => {
     const entries = readdirSync(directory).filter(name => /^\d{6}\.json$/.test(name)).sort();
     requireThat(entries.length < 500, 'Generation history limit reached.');
     let state, previous = null;
@@ -104,13 +85,8 @@ export async function transaction(roots, sourceId, action, {pageMapLockHeld = fa
       publishExclusive(file, JSON.stringify({previous, sha256: fingerprint(checked), state: checked}, null, 2));
       entries.push(file); previous = fingerprint(checked);
     };
-    // A successful verifier can hand durable receipts to the page-map resumer
-    // even if it exits before releasing the source lock.
-    const markPageMapCompletion = () => {
-      if (fd !== undefined) writeFileSync(fd, pageMapOwner(), {flush: true});
-    };
-    return await action(state, save, directory, history, markPageMapCompletion);
-  } finally {if (fd !== undefined) closeSync(fd); unlinkSync(lock);}
+    return action(state, save, directory, history);
+  }, {waitForOwner: false});
 }
 
 export function reviewArtifact(roots, file) {

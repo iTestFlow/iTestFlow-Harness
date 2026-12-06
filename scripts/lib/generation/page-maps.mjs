@@ -6,6 +6,7 @@ import {data, digest, fingerprint, keys, requireThat, unique} from '../execution
 import {withTransition} from '../execute/lock.mjs';
 import {commitFile} from '../execute/storage.mjs';
 import {publishExclusive} from '../atomic-file.mjs';
+import {pageMapSection, pageMapRowCells} from '../page-map-markdown.mjs';
 import {processCall, processInventory} from '../browser/processes.mjs';
 import {readObservedExecutions} from './reporting-context.mjs';
 import {relativeFile} from './storage.mjs';
@@ -134,28 +135,26 @@ export function stagePageMaps(roots, executions) {
 
 // Encode cells so selectors containing pipes stay readable by the existing drift counter.
 const escapeCell = value => value.replace(/[&<>|`*_\\[\]]/g, match => `&#${match.charCodeAt(0)};`);
-const cellValue = cell => cell.trim().replace(/^`([^`]+)`$/, '$1').replace(/\\\|/g, '|').replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
 const tableLine = cells => '| ' + cells.map(escapeCell).join(' | ') + ' |';
-const rowCells = line => line.trim().startsWith('|') ? line.trim().slice(1).replace(/\|$/, '').split(/(?<!\\)\|/).map(cellValue) : [];
 
 function table(lines, section, headers) {
-  let start = lines.indexOf('## ' + section);
-  if (start < 0) {
-    start = lines.length + 1;
+  let bounds = pageMapSection(lines, section);
+  if (!bounds) {
+    const start = lines.length + 1;
     lines.push('', '## ' + section, '', tableLine(headers), tableLine(headers.map(() => '---')));
+    bounds = {start, limit: lines.length};
   }
-  const next = lines.findIndex((line, index) => index > start && /^#{1,2} /.test(line));
-  const limit = next < 0 ? lines.length : next;
-  const heading = lines.findIndex((line, index) => index > start && index < limit && rowCells(line)[0] === headers[0]);
-  requireThat(heading > start && rowCells(lines[heading]).length === headers.length &&
-    rowCells(lines[heading + 1] ?? '').every(cell => /^:?-{3,}:?$/.test(cell)) &&
-    rowCells(lines[heading + 1] ?? '').length === headers.length, conflict);
+  const {start, limit} = bounds;
+  const heading = lines.findIndex((line, index) => index > start && index < limit && pageMapRowCells(line)[0] === headers[0]);
+  const separator = pageMapRowCells(lines[heading + 1] ?? '');
+  requireThat(heading > start && pageMapRowCells(lines[heading]).length === headers.length &&
+    separator.length === headers.length && separator.every(cell => /^:?-{3,}:?$/.test(cell)), conflict);
   let end = heading + 2;
   while (end < limit && lines[end].trim().startsWith('|')) {
-    requireThat(rowCells(lines[end]).length === headers.length, conflict);
+    requireThat(pageMapRowCells(lines[end]).length === headers.length, conflict);
     end++;
   }
-  return {end, rows: lines.slice(heading + 2, end).map(rowCells), first: heading + 2};
+  return {end, rows: lines.slice(heading + 2, end).map(pageMapRowCells), first: heading + 2};
 }
 
 function mergePage(current, record, repair, template) {
@@ -170,7 +169,7 @@ function mergePage(current, record, repair, template) {
   if (fact.kind === 'locator') {
     // Accept the older short "Element" header and preserve it as written.
     const headers = ['Element (business name)', 'Selector', 'Strategy', 'Verified'];
-    if (lines.some(line => rowCells(line).join('|') === 'Element|Selector|Strategy|Verified')) headers[0] = 'Element';
+    if (lines.some(line => pageMapRowCells(line).join('|') === 'Element|Selector|Strategy|Verified')) headers[0] = 'Element';
     const elements = table(lines, 'Elements', headers);
     const matches = elements.rows.map((row, index) => ({row, index})).filter(({row}) => row[0] === fact.name);
     requireThat(matches.length <= 1, conflict);
@@ -227,21 +226,40 @@ export function selectExplorationMaps(roots, executions, handoff, input) {
 
 export function promoteExplorationMaps(roots, directory, rows) {
   if (rows.length === 0) return [];
-  return writePlans(roots, directory, planPages(roots, rows));
+  return deliverPageMaps(roots, directory, planPages(roots, rows));
+}
+
+function repairObservations(roots, references) {
+  const groups = new Map(), selected = new Map();
+  for (const reference of references) {
+    const key = fingerprint(reference.execution);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(reference);
+  }
+  for (const group of groups.values()) {
+    const evidenceIds = new Set(group.map(reference => reference.evidenceId));
+    const {records} = observations(readObservedExecutions(roots, [group[0].execution]), undefined,
+      (_runId, _scenarioId, evidenceId) => evidenceIds.has(evidenceId), true);
+    const byEvidenceId = new Map(records.map(record => [record.evidenceId, record]));
+    for (const reference of group) selected.set(reference, byEvidenceId.get(reference.evidenceId));
+  }
+  return selected;
 }
 
 export function planLocatorRepairs(roots, handoff, input) {
   requireThat(Array.isArray(input) && input.length > 0 && input.length <= 20, invalid);
-  const rows = input.map(repair => {
+  for (const repair of input) {
     keys(repair, ['sourceScenarioId', 'execution', 'evidenceId', 'oldSelector', 'cause'], 'UI locator repair');
-    publicText(repair.oldSelector);
-    publicText(repair.cause);
+    requireThat(repair.execution && typeof repair.evidenceId === 'string', invalid);
+  }
+  const observed = repairObservations(roots, input);
+  const rows = input.map(repair => {
     const keysForCase = new Set(handoff.expectations.filter(e => e.scenarioId === repair.sourceScenarioId).map(e => e.key));
     const bindings = handoff.bindings.filter(binding => keysForCase.has(binding.key));
-    const {records: [record]} = observations(readObservedExecutions(roots, [repair.execution]), undefined,
-      (_runId, _scenarioId, evidenceId) => evidenceId === repair.evidenceId, true);
-    requireThat(record?.fact.kind === 'locator' && record.repair.oldSelector === repair.oldSelector &&
-      record.repair.cause === repair.cause && repair.oldSelector !== record.fact.selector, invalid);
+    const record = observed.get(repair);
+    requireThat(record?.fact.kind === 'locator' && record.repair.oldSelector !== record.fact.selector &&
+      (repair.oldSelector === undefined || repair.oldSelector === record.repair.oldSelector) &&
+      (repair.cause === undefined || repair.cause === record.repair.cause), invalid);
     const sameSurface = bindings.some(binding => {
       const run = handoff.observations.find(item => item.runId === binding.runId);
       const scenario = run.scenarios.find(item => item.id === binding.scenarioId);
@@ -250,18 +268,18 @@ export function planLocatorRepairs(roots, handoff, input) {
           run.operations.some(operation => operation.id === attempt.identity.operationId && operation.family === 'browser' && operation.target === record.target));
     });
     requireThat(sameSurface, invalid);
-    return {record, repair};
+    return {record, repair: record.repair, reference: repair};
   });
   unique(rows.map(({record}) => fingerprint([record.fact.page, record.fact.name])), 'locator repairs');
   const plans = planPages(roots, rows).map(plan => ({...plan, evidence: rows
     .filter(({record}) => mapPath(record.fact.page) === plan.path)
-    .map(({record, repair}) => ({sourceScenarioId: repair.sourceScenarioId, execution: repair.execution,
+    .map(({record, reference}) => ({sourceScenarioId: reference.sourceScenarioId, execution: reference.execution,
       evidenceId: record.evidenceId, observationId: record.id, sha256: record.sha256}))}));
   requireThat(plans.reduce((bytes, plan) => bytes + Buffer.byteLength(plan.text), 0) <= maxPageBytes, invalid);
   return plans;
 }
 
-function writePlans(roots, directory, plans) {
+export function deliverPageMaps(roots, directory, plans) {
   const changes = plans.filter(plan => {
     const actual = sha(readOptional(roots, plan.path));
     requireThat(actual === plan.before || actual === plan.after, conflict);
@@ -280,10 +298,6 @@ function writePlans(roots, directory, plans) {
   return plans.map(plan => plan.path);
 }
 
-export function deliverPageMaps(roots, approvedPlan) {
-  return withTransition(roots, async ({directory}) => writePlans(roots, directory, await approvedPlan()), lockOptions);
-}
-
 export function withPageMapLock(roots, action) {
   return withTransition(roots, action, lockOptions);
 }
@@ -293,12 +307,11 @@ export function pageMapsDelivered(roots, plans) {
 }
 
 export function verifyPageMapRepairEvidence(roots, plans) {
-  for (const plan of plans) {
-    for (const proof of plan.evidence) {
-      const {records: [record]} = observations(readObservedExecutions(roots, [proof.execution]), undefined,
-        (_runId, _scenarioId, evidenceId) => evidenceId === proof.evidenceId, true);
-      requireThat(record?.id === proof.observationId && record.sha256 === proof.sha256, invalid);
-    }
+  const proofs = plans.flatMap(plan => plan.evidence);
+  const observed = repairObservations(roots, proofs);
+  for (const proof of proofs) {
+    const record = observed.get(proof);
+    requireThat(record?.id === proof.observationId && record.sha256 === proof.sha256, invalid);
   }
 }
 

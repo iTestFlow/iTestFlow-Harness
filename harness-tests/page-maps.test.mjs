@@ -35,7 +35,7 @@ async function observe(f, pageMap, extra = [], pageMapRepair) {
       context.rememberSensitive('synthetic-private-selector-value');
       assert.throws(() => context.evidence('observation', {pageMap: locator('#synthetic-private-selector-value')}), /Sensitive content/);
       evidenceId = await context.evidence('observation', {...(pageMapRepair ? {pageMapRepair} : {}), pageMap});
-      for (const other of extra) await context.evidence('observation', {pageMap: other});
+      for (const other of extra) await context.evidence('observation', {...(pageMapRepair ? {pageMapRepair} : {}), pageMap: other});
       context.assertion({id: 'visible', status: 'PASS', reliable: true, evidenceIds: [evidenceId]});
     }));
   assert.equal(result.status, 'PASS');
@@ -144,8 +144,7 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   const replacement = additionalRun(f, 'replacement');
   const change = {oldSelector: '#orders-heading', cause: 'The heading ID changed.'};
   const observed = await observe(replacement, {...locator('#orders-title'), name}, [], change);
-  const repair = {...failedInput, repair: 'script-defect', uiRepairs: [{sourceScenarioId: 'case', ...observed,
-    ...change}]};
+  const repair = {...failedInput, repair: 'script-defect', uiRepairs: [{sourceScenarioId: 'case', ...observed}]};
   const unsafe = structuredClone(repair);
   unsafe.uiRepairs[0].cause = 'synthetic-private-selector-value';
   await assert.rejects(registerCandidate(f.roots, failedId, unsafe), /sanitized browser evidence/);
@@ -163,16 +162,21 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   const selectors = ['#orders-heading', '#orders-title', '#orders-label', '#orders-name'];
   for (let step = 1; step < selectors.length; step++) {
     // Older consumer maps may use a literal display name instead of entities.
-    if (step === 3) put(root, mapPath, page().replaceAll('Element &#91;heading&#93; &#124; title', name.replace('|', '\\|')));
+    if (step === 3) put(root, mapPath, page().replace(/^## Drift ledger(?=\r?$)/m, '## Drift ledger  ')
+      .replaceAll('Element &#91;heading&#93; &#124; title', name.replace('|', '\\|')));
     lastPreimage = page();
     const successor = additionalRun(f, 'verified-repair-' + step);
     const change = {oldSelector: selectors[step - 1], cause: 'The heading ID changed.'};
-    const evidence = await observe(successor, {...locator(selectors[step]), name}, [], change);
-    const artifact = JSON.parse(readFileSync(join(successor.roots.runRoot, 'observations.json'), 'utf8')).evidence.find(row => row.id === evidence.evidenceId);
+    const extra = step === 1 ? [{...locator('#orders-secondary'), name: 'Secondary heading'}] : [];
+    const evidence = await observe(successor, {...locator(selectors[step]), name}, extra, change);
+    const artifacts = JSON.parse(readFileSync(join(successor.roots.runRoot, 'observations.json'), 'utf8')).evidence;
+    const artifact = artifacts.find(row => row.id === evidence.evidenceId);
+    const uiRepairs = artifacts.filter(row => row.kind === 'observation' && JSON.parse(readFileSync(join(successor.roots.runRoot, row.path), 'utf8')).pageMapRepair)
+      .map(row => ({sourceScenarioId: 'case', execution: evidence.execution, evidenceId: row.id}));
+    assert.equal(uiRepairs.length, 1 + extra.length);
     const path = join(successor.roots.runRoot, artifact.path), original = readFileSync(path);
     writeSpec(selectors[step], 'Orders');
-    const candidate = await registerCandidate(f.roots, id, {...input, repair: 'script-defect',
-      uiRepairs: [{sourceScenarioId: 'case', ...evidence, ...change}]});
+    const candidate = await registerCandidate(f.roots, id, {...input, repair: 'script-defect', uiRepairs});
     if (step === 1) {
       writeFileSync(path, 'altered evidence');
       await assert.rejects(review(id, candidate), /integrity mismatch/);
@@ -188,6 +192,8 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   }
   assert.match(page(), /Element &#91;heading&#93; &#124; title \| #orders-name \| id/);
   assert.match(page(), /#orders-label \| #orders-name \| The heading ID changed/);
+  assert.match(page(), /Secondary heading \| #orders-heading \| #orders-secondary/);
+  assert.equal(page().match(/^## Drift ledger\s*$/gm).length, 1);
   assert.match(page(), /Preserve this/);
   const finalMap = page();
   assert.deepEqual(command(f, 'page-maps', '--id', id), {status: 'SAVED', paths: [mapPath]});
@@ -198,12 +204,12 @@ test('only a reviewed repair with two native greens publishes drift, with replay
   const storage = pathToFileURL(join(f.roots.packageRoot, 'scripts/lib/generation/storage.mjs')).href;
   const stopped = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import {transaction} from ${JSON.stringify(storage)};
-    await transaction(JSON.parse(process.argv[1]), process.argv[2], (_state, _save, _dir, _history, markPageMapCompletion) => {
-      markPageMapCompletion();
-      process.exit(72);
-    });
+    await transaction(JSON.parse(process.argv[1]), process.argv[2], () => process.exit(72));
   `, JSON.stringify(f.roots), id]);
   assert.equal(stopped.status, 72);
+  const pending = await generationStatus(f.roots, id);
+  assert.equal(pending.status, 'PAGE_MAPS_PENDING');
+  assert.equal(pending.greens, 2);
   assert.deepEqual(command(f, 'page-maps', '--id', id), {status: 'SAVED', paths: [mapPath]});
   assert.equal(page(), finalMap);
   const status = await generationStatus(f.roots, id);

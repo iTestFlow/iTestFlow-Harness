@@ -87,7 +87,7 @@ export async function verifyGeneration(roots, sourceId, {timeoutMs = 120000, all
   requireThat(integer(timeoutMs, 5000, 600000), 'Verification timeout must be bounded.');
   requireThat(typeof allure === 'boolean', 'Allure capture is an explicit boolean option.');
   // Persist invocation intent before dispatch. A crash never turns into an absent attempt.
-  const verified = await transaction(roots, sourceId, async (state, save, directory, _history, markPageMapCompletion) => {
+  const verified = await transaction(roots, sourceId, async (state, save, directory) => {
     const candidate = approvedCandidate(roots, state), prior = state.runs.filter(r => r.revision === candidate.revision);
     requireThat(!prior.some(r => r.status !== 'PASS'), 'Repair/review the failed or interrupted candidate before another verification; no retry-to-green.');
     requireThat(prior.length < 2, 'Two independent green runs are already recorded.');
@@ -150,7 +150,6 @@ export async function verifyGeneration(roots, sourceId, {timeoutMs = 120000, all
       } catch {record.reporting = {status: 'FAILED', links: links.state, reason: 'Optional Allure capture unavailable; verification verdict unchanged.'};}
     }
     const deliver = Boolean(candidate.pageMapPlan && prior.length === 1 && record.status === 'PASS');
-    if (deliver) markPageMapCompletion();
     record.endedAt = Date.now(); save(state);
     return {record: frozen(record), deliver};
   });
