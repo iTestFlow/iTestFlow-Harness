@@ -7,7 +7,7 @@
 ### Upgrade actions
 
 - Download the 4.7.0 archive and checksum from the same release, verify SHA-256, and rerun setup in each consumer project.
-- Before resuming a repair, run `generate status` to see the remaining rounds. Historical rounds without case attribution count toward the shared budget. Run `generate repair-plan` before editing and pass its proposal ID when registering the repair.
+- Before resuming a repair, run `generate status` to check the rounds used for each budget. Historical rounds without case attribution count toward the shared budget. Run `generate repair-plan` before editing and pass its proposal ID when registering the repair.
 
 ### Changes
 
