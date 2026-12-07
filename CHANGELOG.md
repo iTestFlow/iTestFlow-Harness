@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 4.7.0 — Reviewed page maps, test design and repair budgets
+
+### Upgrade actions
+
+- Download the 4.7.0 archive and checksum from the same release, verify SHA-256, and rerun setup in each consumer project.
+- Before resuming a repair, run `generate status` to check the rounds used for each budget. Historical rounds without case attribution count toward the shared budget. Run `generate repair-plan` before editing and pass its proposal ID when registering the repair.
+
+### Changes
+
+- Reuse reviewed UI observations in consumer page maps when generating tests. Verified locator repairs update the map after the second passing run. (#195)
+- Use worked examples of equivalence partitioning, boundary values, decision tables and state transitions to design tests and review coverage. Planning and impact analysis now show how to carry evidence into those decisions. (#196)
+- Track three repair rounds for each case and three for shared fixes in each source batch. Further rounds require explicit approval for the affected budget. Interrupted registration can resume with the same proposal without charging another round. (#198)
+
 ## 4.6.2 — Azure DevOps write recovery
 
 ### Upgrade actions
