@@ -177,14 +177,17 @@ function evidence(t) {
     }
     save(join(installedRoot, 'harness-timeout/timeout-proof.json'), {...common, kind: platform === 'linux' ? 'mixed' : 'browser', sentinelCleanup: true, records: ['cooperative', 'forced', 'lost-open-receipt'].map(name => ({name, status: 'PASS', deadlineRemainedFailure: true, ownedBrowserStopped: true, protectedStorageRemoved: true, unrelatedBrowserSurvived: true, recovery: {complete: true}}))});
     const consumer = {...common, npm: '11.0.0', flows: requiredConsumerFlows.map(id => ({id, status: 'PASS'}))};
-    save(join(installedRoot, 'harness-consumers/consumer-flow.json'), consumer);
+    const npm11Summary = platform === 'win32'
+      ? join(root, `npm11-consumer-flow-${os}`, 'consumer-flow.json')
+      : join(installedRoot, 'harness-consumers', 'consumer-flow.json');
+    save(npm11Summary, consumer);
     save(join(root, `npm12-consumer-flow-${os}/consumer-flow.json`), {...consumer, npm: '12.0.0'});
   }
   return root;
 }
 function edit(file, transform) {save(file, transform(JSON.parse(readFileSync(file, 'utf8'))));}
-test('release evidence requires all four jobs and the complete native and consumer scopes', t => {
-  assert.deepEqual(verifyReleaseEvidence(evidence(t), candidate), {status: 'PASS', matrixJobs: 4, archiveSha256: candidate.archive.sha256});
+test('release evidence requires all five matrix jobs and the complete native and consumer scopes', t => {
+  assert.deepEqual(verifyReleaseEvidence(evidence(t), candidate), {status: 'PASS', matrixJobs: 5, archiveSha256: candidate.archive.sha256});
   const changes = [
     ['installed-summary-windows-2025/harness-installed/installed.json', data => ({...data, status: 'SKIPPED'})],
     ['installed-summary-ubuntu-24.04/harness-installed/installed.json', data => ({...data, checks: {...data.checks, checks: []}})],
@@ -193,12 +196,15 @@ test('release evidence requires all four jobs and the complete native and consum
     ['installed-summary-ubuntu-24.04/harness-installed/native-parallel.json', data => ({...data, cleanup: {ownedDatabasesRemoved: false, fixtureServersClosed: true}})],
     ['installed-summary-windows-2025/harness-timeout/timeout-proof.json', data => ({...data, records: []})],
     ['installed-summary-ubuntu-24.04/harness-consumers/consumer-flow.json', data => ({...data, archive: {...data.archive, sha256: '0'.repeat(64)}})],
+    ['npm11-consumer-flow-windows-2025/consumer-flow.json', data => ({...data, archive: {...data.archive, sha256: '0'.repeat(64)}})],
     ['npm12-consumer-flow-windows-2025/consumer-flow.json', data => ({...data, flows: data.flows.slice(1)})],
     ['npm12-consumer-flow-ubuntu-24.04/consumer-flow.json', data => ({...data, npm: '11.0.0'})]
   ];
   for (const [file, transform] of changes) {const root = evidence(t); edit(join(root, file), transform); assert.throws(() => verifyReleaseEvidence(root, candidate));}
-  const missing = evidence(t); rmSync(join(missing, 'npm12-consumer-flow-windows-2025/consumer-flow.json'));
-  assert.throws(() => verifyReleaseEvidence(missing, candidate));
+  for (const npm of [11, 12]) {
+    const missing = evidence(t); rmSync(join(missing, `npm${npm}-consumer-flow-windows-2025/consumer-flow.json`));
+    assert.throws(() => verifyReleaseEvidence(missing, candidate));
+  }
 });
 
 function fakeGithub() {
