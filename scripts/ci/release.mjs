@@ -133,10 +133,13 @@ export function verifyReleaseEvidence(directory, candidate) {
     const timeout = json(join(root, 'harness-timeout', 'timeout-proof.json'));
     passing(timeout, platform, 'Timeout');
     assert(timeout.kind === (platform === 'linux' ? 'mixed' : 'browser') && timeout.sentinelCleanup === true && Array.isArray(timeout.records) && timeout.records.length === 3 && ['cooperative', 'forced', 'lost-open-receipt'].every(name => timeout.records.some(record => record.name === name && record.status === 'PASS' && record.deadlineRemainedFailure === true && record.ownedBrowserStopped === true && record.protectedStorageRemoved === true && record.unrelatedBrowserSurvived === true && (record.recovery?.complete === true || record.ownerReconciliation?.complete === true))), 'Timeout scope is incomplete.');
-    consumerEvidence(json(join(root, 'harness-consumers', 'consumer-flow.json')), platform, '11', candidate);
+    const npm11Summary = platform === 'win32'
+      ? join(directory, `npm11-consumer-flow-${os}`, 'consumer-flow.json')
+      : join(root, 'harness-consumers', 'consumer-flow.json');
+    consumerEvidence(json(npm11Summary), platform, '11', candidate);
     consumerEvidence(json(join(directory, `npm12-consumer-flow-${os}`, 'consumer-flow.json')), platform, '12', candidate);
   }
-  return {status: 'PASS', matrixJobs: 4, archiveSha256: candidate.archive.sha256};
+  return {status: 'PASS', matrixJobs: 5, archiveSha256: candidate.archive.sha256};
 }
 
 export function ensureDraft(candidate, directory, notes, client = githubClient) {

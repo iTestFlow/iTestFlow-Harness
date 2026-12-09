@@ -87,7 +87,9 @@ uses the same candidate archive.
 
 The `release-candidate` artifact and sanitized summaries are retained for seven days.
 A candidate from a failed run is not a validated release. The draft job requires all
-four matrix jobs plus complete, matching evidence before it creates a tag or draft.
+five matrix jobs plus complete, matching evidence before it creates a tag or draft.
+Windows npm 11 consumer flows run alongside the installed-package proofs. The
+`Installed package (windows-2025)` check requires both to pass.
 It creates the draft before the tag, so a rejected draft request leaves no new tag.
 Raw logs, credentials, native transcripts and traces are not uploaded.
 
