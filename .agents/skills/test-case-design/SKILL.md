@@ -318,8 +318,10 @@ per-write status. Use real ADO IDs in subsequent proposals.
 ## Handoff
 
 Use `handoff` to write validated local scenarios and adjacent source/impact mappings
-for [automate-test](../automate-test/SKILL.md); published ADO cases use existing
-story/suite [execute-test](../execute-test/SKILL.md) intake. Preserve setup, explicit
+for [automate-test](../automate-test/SKILL.md) and [execute-test](../execute-test/SKILL.md).
+Both accept the [current local review Markdown](../../../docs/configuration.md#markdown-test-cases)
+directly and run the same assessment, selection and freshness checks. The copy
+alone grants no approval. Published ADO cases also support story/suite intake. Preserve setup, explicit
 inputs/variations, every ordered action/expectation and necessary cleanup. Accepted revisions affecting existing
 automation go to [maintain-test](../maintain-test/SKILL.md). Preserve failure history,
 cumulative repair budgets, independent review and two fresh scoped green runs.

@@ -177,7 +177,7 @@ export function adoStoryToSource(story) { return neutralSource(`ado-story-${adoI
 
 /** Two concrete sources, no discovery registry and no ADO access for local loading. */
 export async function loadTestSource(roots, selection, adoSource) {
-  if (selection.kind === 'local') return loadLocalSource(roots, selection.path);
+  if (selection.kind === 'local') return loadLocalSource(roots, selection.path, {selected: selection.selected});
   requireValue(selection.kind === 'ado' && adoSource, 'An explicitly configured ADO source adapter is required.');
   if (selection.storyId === undefined) return adoSuiteToSource(await adoSource.fetchSuite(selection.planId, selection.suiteId));
   requireValue(selection.planId === undefined && selection.suiteId === undefined, 'Choose an ADO suite or story selection, not both.');

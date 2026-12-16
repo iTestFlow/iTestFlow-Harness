@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {projectArgument, consumerPath} from './lib/consumer-paths.mjs';
 import {adoId} from './lib/integrations/config.mjs';
 import {requireThat, fingerprint} from './lib/execution-core/data.mjs';
-import {prepareExecution, prepareFrozenRerun} from './lib/execute/prepare.mjs';
+import {prepareExecution, prepareFrozenRerun, prepareLocalExecution} from './lib/execute/prepare.mjs';
 import {freezeExecution, scopedReadiness} from './lib/execute/refinement.mjs';
 import {readExecution, readFrozen, readBounded, readOptional, ownedFile, publishExclusive} from './lib/execute/storage.mjs';
 import {startScenario, runHostedScenario, deleteLogin, importLogin} from './lib/execute/host.mjs';
@@ -29,9 +29,14 @@ export async function executeMain(roots, args, dependencies = {}) {
   const [command, ...rest] = args;
   if (command === '_host') {await runHostedScenario(roots, ...rest); return undefined;}
   if (command === 'prepare') {
-    const {positional, opt} = options(rest, ['plan', 'environment', 'diagnostics', 'from-snapshot'], ['checkpoint']);
+    const {positional, opt} = options(rest, ['plan', 'environment', 'diagnostics', 'from-snapshot', 'selected'], ['checkpoint']);
     const [kind, selected] = positional;
-    requireThat(positional.length === 2 && ['suite', 'story'].includes(kind) && ['end', 'per-step', 'off'].includes(opt.diagnostics ?? 'end'), 'prepare suite|story <id> [--plan <id>] [--environment <name>] [--checkpoint] [--diagnostics end|per-step|off] [--from-snapshot <exec>]');
+    requireThat(positional.length === 2 && ['suite', 'story', 'local'].includes(kind) && ['end', 'per-step', 'off'].includes(opt.diagnostics ?? 'end'), 'prepare suite|story <id> [--plan <id>] or prepare local <path> [--selected <ids>] [--environment <name>] [--checkpoint] [--diagnostics end|per-step|off] [--from-snapshot <exec>]');
+    if (kind === 'local') {
+      requireThat(!opt.plan, 'Local sources do not select a remote plan.');
+      return opt['from-snapshot'] ? prepareFrozenRerun(roots, kind, selected, opt) : prepareLocalExecution(roots, selected, opt);
+    }
+    requireThat(!opt.selected, '--selected requires local scope.');
     if (opt['from-snapshot']) return prepareFrozenRerun(roots, kind, adoId(selected), opt);
     return prepareExecution(roots, kind, adoId(selected), opt, dependencies);
   }

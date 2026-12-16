@@ -1,5 +1,5 @@
 import {readdirSync} from 'node:fs';
-import {join} from 'node:path';
+import {join, relative, resolve} from 'node:path';
 import {consumerPath} from '../consumer-paths.mjs';
 import {loadEnvironment} from '../project-config.mjs';
 import {secretFindings} from '../package-validation.mjs';
@@ -8,12 +8,15 @@ import {createAdoClient} from '../integrations/ado-client.mjs';
 import {createAdoTestSource} from '../integrations/ado-source.mjs';
 import {manifestSource, writeFetched} from '../integrations/compatibility.mjs';
 import {fingerprint, requireThat} from '../execution-core/data.mjs';
-import {prepareSource} from './source.mjs';
+import {prepareNeutralSource, prepareSource} from './source.mjs';
+import {loadLocalSource, selectedIds, selectionSummary} from '../local-source.mjs';
 import {draftRefinement, scopedReadiness} from './refinement.mjs';
 import {createExecution, EXECUTION_DOCUMENT, readExecution, readFrozen, readOptional} from './storage.mjs';
 import {withTransition} from './lock.mjs';
 
 function matches(source, scope, config) {
+  if (scope.kind === 'local') return source.scope.kind === 'local' && source.scope.path === scope.path
+    && source.scope.sourceId === scope.sourceId && fingerprint(source.scope.requested ?? null) === fingerprint(scope.requested ?? null);
   return fingerprint(source.scope) === fingerprint(scope) && source.organizationUrl === config.organizationUrl && source.project === config.project;
 }
 
@@ -33,7 +36,7 @@ function findPrevious(roots, scope, config, executionId) {
     if (!entry.isDirectory() || !/^execute-[a-f0-9-]{36}$/.test(entry.name)) continue;
     try {
       const record = readOptional(consumerPath(roots, join(runs, entry.name, 'execution.json')));
-      if (!record || (latest && record.createdAt <= latest.execution.createdAt)) continue;
+      if (!record || (scope.kind === 'local' && record.fromSnapshot) || (latest && record.createdAt <= latest.execution.createdAt)) continue;
       const saved = readExecution(roots, entry.name);
       if (matches(saved.source, scope, config)) latest = saved;
     } catch { /* An incomplete run is not a preparation baseline. */ }
@@ -54,8 +57,23 @@ function exportCases(source) {
 }
 
 function reuseRefinement(roots, previous, environment, draft, source, reused) {
-  if (!previous?.execution.freezeFingerprint || !reused.size) return [];
+  if (!previous || !reused.size) return [];
   try {
+    // Compare against the latest preparation, but only inherit reviewed work from a freeze.
+    // A change or removal anywhere between that freeze and this draft breaks continuity.
+    if (source.scope.kind === 'local') {
+      const seen = new Set(), hashes = new Map(source.cases.map(row => [row.id, row.contentSha256]));
+      while (!previous.execution.freezeFingerprint) {
+        const parent = previous.execution.parentExecutionId;
+        if (!parent || seen.has(parent)) return [];
+        seen.add(parent);
+        previous = readExecution(roots, parent);
+        if (!matches(previous.source, source.scope)) return [];
+        reused = new Set(previous.source.cases.filter(row => reused.has(row.id) && hashes.get(row.id) === row.contentSha256).map(row => row.id));
+        if (!reused.size) return [];
+      }
+    }
+    if (!previous.execution.freezeFingerprint) return [];
     const {freeze, refinement: saved} = readFrozen(roots, previous.execution.id);
     if (freeze.environmentFingerprint !== fingerprint(environment)) return [];
     const byId = new Map(saved.scenarios.map(scenario => [scenario.id, scenario]));
@@ -66,6 +84,30 @@ function reuseRefinement(roots, previous, environment, draft, source, reused) {
     if (saved.limits) draft.limits = saved.limits;
     return [...reusedIds];
   } catch {return [];}
+}
+
+export async function prepareLocalExecution(roots, path, options) {
+  const environment = loadEnvironment(roots, options.environment);
+  const input = await loadLocalSource(roots, path, {selected: options.selected});
+  const scope = {...input.source, sourceId: input.id};
+  const source = prepareNeutralSource(input, scope), previous = findPrevious(roots, scope);
+  const old = new Map(previous?.source.cases.map(row => [row.id, row.contentSha256]));
+  const changes = {added: [], updated: [], removed: [], reused: 0}, reused = new Set();
+  for (const row of source.cases) {
+    if (!old.has(row.id)) changes.added.push(row.id);
+    else if (old.get(row.id) !== row.contentSha256) changes.updated.push(row.id);
+    else reused.add(row.id);
+    old.delete(row.id);
+  }
+  changes.removed = [...old.keys()];
+  changes.reused = reused.size;
+  const refinement = draftRefinement(source, environment);
+  const reusedRefinement = reuseRefinement(roots, previous, environment, refinement, source, reused);
+  const readiness = scopedReadiness(roots, {environment, scenarios: refinement.scenarios});
+  const parentExecutionId = previous?.execution.id;
+  const result = createExecution(roots, source, refinement, {...options, parentExecutionId});
+  return {...result, status: 'PREPARED', changes, reusedRefinement, parentExecutionId, readiness,
+    refinement: join(result.directory, 'refinement.json'), selection: selectionSummary(scope), sourceId: input.id};
 }
 
 export async function prepareExecution(roots, kind, selected, options, dependencies) {
@@ -123,9 +165,14 @@ export async function prepareExecution(roots, kind, selected, options, dependenc
 
 export function prepareFrozenRerun(roots, kind, selected, options) {
   const parentExecutionId = options['from-snapshot'], saved = readFrozen(roots, parentExecutionId), scope = saved.source.scope;
-  requireThat(scope.kind === kind && (kind === 'story' ? scope.storyId === selected : scope.suiteId === selected && (!options.plan || scope.planId === adoId(options.plan))), 'Frozen execution does not match the requested story or suite.');
+  if (kind === 'local') {
+    const path = relative(roots.projectRoot, resolve(roots.projectRoot, selected)).replaceAll('\\', '/');
+    requireThat(scope.kind === kind && path === scope.path && !selected.split(/[\\/]/).includes('..'), 'Frozen execution does not match the requested local path.');
+    requireThat(!options.selected || fingerprint(selectedIds(options.selected)) === fingerprint(saved.source.cases.map(row => row.id)), 'Frozen reruns use the captured case selection.');
+  } else requireThat(scope.kind === kind && (kind === 'story' ? scope.storyId === selected : scope.suiteId === selected && (!options.plan || scope.planId === adoId(options.plan))), 'Frozen execution does not match the requested story or suite.');
   requireThat(!options.environment || options.environment === saved.freeze.environment.name, 'Frozen reruns use the captured environment.');
   const result = createExecution(roots, saved.source, saved.refinement, {parentExecutionId, freeze: saved.freeze, guardRefs: saved.execution.guardRefs,
     checkpoint: options.checkpoint ?? saved.execution.checkpoint, diagnostics: options.diagnostics ?? saved.execution.diagnostics});
-  return {...result, status: 'FROZEN', parentExecutionId, readiness: scopedReadiness(roots, saved.freeze)};
+  return {...result, status: 'FROZEN', parentExecutionId, readiness: scopedReadiness(roots, saved.freeze),
+    ...(kind === 'local' ? {selection: selectionSummary(scope), sourceId: scope.sourceId} : {})};
 }

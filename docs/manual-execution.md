@@ -1,13 +1,37 @@
 # Execute manual test cases
 
 Use the [execute-test skill](../.agents/skills/execute-test/SKILL.md) to run captured
-Azure DevOps cases through browser, API and database runtimes, retaining evidence,
+local or Azure DevOps cases through browser, API and database runtimes, retaining evidence,
 reports and defects. This workflow generates no POM code. Use
 [automation](PIPELINE.md) when you want durable tests.
 
-Manual execution currently accepts ADO suites/stories and runs sequentially.
-API/DB-only cases start no browser. Configure the selected
-[environment](configuration.md) and [ADO connection](azure-devops.md) first.
+Manual execution runs sequentially. API/DB-only cases start no browser.
+Configure the selected [environment](configuration.md). Only ADO suites and
+stories need an [ADO connection](azure-devops.md).
+
+## Run local cases
+
+Ask “Execute the test cases in login-tests.md on QA” or “Run only TC-001 and
+TC-003 from checkout.md”. Select a directory explicitly for a suite. Use the
+[Markdown format](configuration.md#markdown-test-cases) or local scenario JSON.
+
+```sh
+npx --no pom-harness execute prepare local login-tests.md --environment qa
+npx --no pom-harness execute prepare local checkout.md --selected TC-001,TC-003 --environment qa
+npx --no pom-harness execute prepare local tests/smoke/ --environment qa
+npx --no pom-harness execute prepare local checkout.md --from-snapshot <previous-exec>
+```
+
+Check the returned selection and exclusions. Refine and freeze the returned
+execution as usual. Repeat the same preparation to see added, updated and removed
+case IDs. Only unchanged cases with compatible frozen refinement and environment
+can be reused. A changed setup, reference, action or expectation needs a new review.
+
+For “Rerun the previous frozen Markdown test selection”, supply the saved path
+and execution ID. The new execution keeps the frozen selection and environment
+even if the files have changed or disappeared. Continue with `next` and `report`.
+Local execution never publishes suite results. For a defect, use the separate
+[bug preview and approval workflow](bug-reporting.md).
 
 An optional accepted [testing plan](test-planning.md#baseline-and-criteria-contract)
 can identify selected scope, risk/criterion links and its source/version baseline.

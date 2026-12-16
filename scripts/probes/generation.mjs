@@ -22,12 +22,17 @@ import {writeReports} from '../lib/reporting/index.mjs';
 import {generateAllure} from '../lib/reporting/allure.mjs';
 import {hostDatabases} from '../../harness-tests/fixtures/host-databases.mjs';
 import {generationCases} from '../../harness-tests/fixtures/generation.mjs';
+import {renderDesign} from '../lib/test-case-design/review.mjs';
+import {generationSource} from '../lib/generation/reporting-context.mjs';
+import {sourceExpectations} from '../lib/generation/handoff.mjs';
 
 const args = process.argv.slice(2), reporting = args.includes('--reports');
 if (reporting) args.splice(args.indexOf('--reports'), 1);
+const markdown = args.includes('--markdown');
+if (markdown) args.splice(args.indexOf('--markdown'), 1);
 const repairRoot = args.length === 3 && args[0] === '--repair-consumer' ? resolve(args[1]) : undefined;
 const repairProposalId = repairRoot ? args[2] : undefined;
-if (args.length && !repairRoot) throw new Error('Use --reports optionally, or --repair-consumer <root> <repair-proposal-id> for a reviewed repair.');
+if (args.length && !repairRoot) throw new Error('Use --markdown and --reports optionally, or --repair-consumer <root> <repair-proposal-id> for a reviewed repair.');
 const projectRoot = repairRoot ?? mkdtempSync(join(tmpdir(), `harness-${reporting ? 'm14' : 'm13'}-consumer-`)), roots = consumerRoots(projectRoot), proofId = `proof-${randomUUID()}`;
 const fixture = generationCases();
 const audit = join(packageRoot, reporting ? '.validation/m14' : '.validation/m13', proofId); mkdirSync(audit, {recursive: true});
@@ -42,6 +47,17 @@ const server = createServer((request, response) => {
 });
 let databases, success = false;
 try {
+  let provenance;
+  if (markdown) {
+    const cases = fixture.source.scenarios.map(row => ({...row, prerequisites: 'Use the isolated observation fixture.',
+      testData: row.id === 'ui' ? 'Observed fixture' : 'Observation value 42', testType: 'Functional', scenarioType: 'Positive',
+      coverageReferences: [{requirementId: row.id, label: row.title}], steps: row.steps.map(step => ({action: step.action, expected: step.expected[0]}))}));
+    const mappings = cases.map(row => ({caseId: row.id, checks: [{step: 1}]}));
+    if (!repairRoot) put('observations.md', renderDesign({cases, mappings}).details.join('\n\n'));
+    ({source: fixture.source, provenance} = await generationSource(roots, 'observations.md'));
+    const expectations = sourceExpectations(fixture.source);
+    for (const item of fixture.cases) item.key = expectations.find(row => row.scenarioId === item.id).key;
+  }
   if (repairRoot) await transaction(roots, fixture.source.id, state => {
     assert.equal(state?.author, 'm13-author', 'Repair only this probe\'s consumer.');
     assert.equal(fingerprint(state.handoff.source), fingerprint(fixture.source), 'Keep the original source intent.');
@@ -53,7 +69,7 @@ try {
       assert.equal(run.inputFingerprint, saved.inputFingerprint);
       return {run, roots: {...roots, runRoot}, observations: JSON.parse(readFileSync(join(runRoot, 'observations.json'), 'utf8'))};
     });
-    assert.equal(createGenerationHandoff(fixture.source, original, state.handoff.bindings).fingerprint, state.handoff.fingerprint, 'Original evidence must still reassess identically.');
+    assert.equal(createGenerationHandoff(fixture.source, original, state.handoff.bindings, provenance).fingerprint, state.handoff.fingerprint, 'Original evidence must still reassess identically.');
   });
   if (repairRoot) {
     const {repairBudgets} = await generationStatus(roots, fixture.source.id);
@@ -125,11 +141,13 @@ try {
     executions.push({run, roots: runRoots, observations: JSON.parse(readFileSync(join(runRoots.runRoot, 'observations.json'), 'utf8'))});
     bindings.push({key: item.key, runId: run.id, scenarioId: item.id, expectationId: 'expected'});
   }
-  if (!repairRoot) {const handoff = createGenerationHandoff(fixture.source, executions, bindings); await beginGeneration(roots, handoff, 'm13-author');}
+  if (!repairRoot) {const handoff = createGenerationHandoff(fixture.source, executions, bindings, provenance); await beginGeneration(roots, handoff, 'm13-author');}
   const candidate = await registerCandidate(roots, fixture.source.id, {config: 'playwright.config.ts', tests: fixture.cases.map(c => {
     const owner = c.id === 'ui' ? 'ObservationPage' : c.definition.family === 'api' ? 'ApisObservations' : 'DbsObservations';
+    const actions = [`${owner}.${c.id === 'ui' ? 'navigate' : 'observe'}`];
     return {scenarioId: c.id, spec: 'tests/ObservationTests.spec.ts', project: 'proof', titlePath: ['Observations', c.title],
-      mapping: [{step: 1, actions: [`${owner}.${c.id === 'ui' ? 'navigate' : 'observe'}`], expectations: [{key: c.key, validations: [`${owner}.verifyObservation`]}]}]};
+      mapping: [...(markdown ? [{step: 1, actions, expectations: []}] : []),
+        {step: markdown ? 2 : 1, actions, expectations: [{key: c.key, validations: [`${owner}.verifyObservation`]}]}]};
   }), ...(repairRoot ? {repair: 'review-findings', repairProposalId} : {})});
   check('conventions', [join(packageRoot, 'scripts/check-conventions.mjs'), '--root', projectRoot, '--fail-on-warn']);
   check('typecheck', [join(packageRoot, 'examples/node_modules/typescript/bin/tsc'), '--project', join(projectRoot, 'tsconfig.json'), '--noEmit']);
