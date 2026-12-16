@@ -892,11 +892,13 @@ The handoff writes an ordinary validated local scenario source under
 `.harness/sources/test-case-design/` and adjacent source/coverage/impact references.
 Its mapping check numbers address the emitted source steps, including preparation;
 the saved proposal keeps its original business-step numbers.
-Use local sources through existing [automation](PIPELINE.md) intake; published ADO
-cases use existing [execution](manual-execution.md) story/suite intake. Preserve
+Pass a local design's [review Markdown](configuration.md#markdown-test-cases)
+directly to [automation](PIPELINE.md) or [execution](manual-execution.md).
+Both check the saved design and perform the reviewed handoff for the selected
+main cases. Published ADO cases also support story/suite intake. Preserve
 preparation, exact inputs and explicit variations, every ordered action/expectation
 and necessary cleanup through parsing and refinement. An omitted action or result is
-a handoff defect, not permission to invent one. No new intake route is introduced.
+a handoff defect that needs clarification.
 Confirmed ADO IDs become external references; proposed cases never receive invented
 numeric identities. Accepted revisions affecting existing automation belong to
 [maintain-test](maintenance.md). Preserve failure history, cumulative repair budgets,

@@ -28,6 +28,10 @@ test('execution report omits obsolete navigation, counting instructions and empt
   assert.match(populated, /Cases excluded from execution · 2/);
   assert.match(populated, /901/); assert.match(populated, /Parameter values are missing/);
   assert.match(populated, /&lt;img src=x/); assert.doesNotMatch(populated, /<img src=x/);
+  view.source.excluded = [{path: 'suite/a&b.txt', reason: 'not-markdown'}, {path: 'suite/login.md', line: 11, id: 'TC-1', reason: 'not-selected'}];
+  const local = renderExecutionHtml(view);
+  assert.match(local, /suite\/a&amp;b.txt/); assert.match(local, /Case TC-1 · suite\/login.md:11/);
+  assert.doesNotMatch(local, /Case undefined/);
 });
 
 test('execution writes one case report with evidence and no per-attempt report directories', async t => {

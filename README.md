@@ -3,7 +3,7 @@
 Conventions, skills and tools that help Claude Code and Codex write and maintain
 Playwright/TypeScript Page Object Model test automation in your project. Start
 from local scenarios or Azure DevOps cases, explore the application, then obtain
-reviewed code and two scoped green runs. You can also execute ADO manual cases
+reviewed code and two scoped green runs. You can also execute local or ADO cases
 and produce verified reports without generating automation.
 
 The harness fits teams starting a test project or extending an existing one. It
@@ -175,6 +175,7 @@ Generate durable automation from local scenarios or configured ADO cases:
 
 ```text
 /automate-test local .harness/sources/<name>.json on qa
+/automate-test local payment-tests.md on qa
 /automate-test suite <id> [plan <id>] on qa
 /automate-test story <id> on qa
 ```
@@ -183,9 +184,14 @@ Required cleanup follows scenario intent and ownership. The
 [automation workflow](docs/PIPELINE.md) covers the commands and gates behind
 the phases above.
 
-For live manual execution of ADO cases:
+For live manual execution, select a [Markdown file or directory](docs/configuration.md#markdown-test-cases),
+a local JSON source, or an ADO suite or story. Copy the
+[Markdown template](docs/templates/test-cases.md) to write your own cases.
 
 ```text
+/execute-test local login-tests.md on qa
+/execute-test local checkout.md selected TC-001,TC-003 on qa
+/execute-test local tests/smoke/ on qa
 /execute-test suite <id> [plan <id>] [on qa]
 /execute-test story <id> [on qa]
 ```

@@ -256,7 +256,10 @@ export function renderPublication(plan, state) {
 }
 
 export const proposalFingerprint = (source, draft, requirements) => fingerprint({source, draft, inventory: requirements.inventory});
+export function preparationAction(row) {
+  return `Preparation\nPrerequisites: ${row.prerequisites}\nTest data: ${row.testData}`;
+}
 export function preparationSteps(row, preparation) {
-  const setup = `Preparation\nPrerequisites: ${row.prerequisites}\nTest data: ${row.testData}`;
+  const setup = preparationAction(row);
   return preparation.steps ? preparation.steps.map((step, index) => ({action: index ? `Preparation ${index + 1}\n${step.action}` : `${setup}\n${step.action}`, expected: step.expected})) : [{action: setup, expected: preparation.expected}];
 }

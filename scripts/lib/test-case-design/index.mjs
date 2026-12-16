@@ -5,6 +5,7 @@ import {fingerprint, id, requireThat} from '../execution-core/data.mjs';
 import {contextData} from '../context/model.mjs';
 import {readBounded, writeJson} from '../execute/storage.mjs';
 import {validateLocalSource} from '../local-source.mjs';
+import {checkReviewedSteps} from '../markdown-source.mjs';
 import {readRequirements} from '../requirements/index.mjs';
 import {consumerIdentity} from '../requirements/sources.mjs';
 import {captureDesign, requireFreshDesign} from './sources.mjs';
@@ -140,6 +141,10 @@ export async function designHandoff(roots, designId, options = {}) {
   const release = lockDesign(roots, designId);
   try {
   const state = readDesign(roots, designId), ids = requireReviewed(state, options.selected, roots);
+  if (options.reviewMarkdown !== undefined) {
+    requireThat(renderDesign(state.draft, state).markdown === options.reviewMarkdown.markdown, 'Markdown differs from the current design. Refresh the review before handoff.');
+    requireThat(!state.evidence.requirements.origin || options.client, 'Tracker-backed designs need an explicitly configured online design handoff to check freshness.');
+  }
   requireThat(readRequirements(roots, state.analysisId)?.head === state.requirements.head, 'Requirements changed; revalidate before handoff.');
   await requireFreshDesign(roots, state, {...options, selected: ids});
   const source = validateLocalSource({version: 1, id: designId, title: `Reviewed cases: ${designId}`, scenarios: ids.map(id => {
@@ -147,6 +152,7 @@ export async function designHandoff(roots, designId, options = {}) {
     return {id, title: row.title, steps: [...preparationSteps(row, state.draft.preparations.find(row => row.caseId === id)), ...row.steps].map(step => ({action: step.action, expected: [step.expected]})),
       ...(receipt?.adoId ? {externalReferences: [{system: 'ado', id: String(receipt.adoId)}]} : {})};
   })});
+  if (options.reviewMarkdown) checkReviewedSteps(source, options.reviewMarkdown.locations);
   const mappings = state.draft.mappings.filter(row => ids.includes(row.caseId)).map(mapping => {
     const stepOffset = source.scenarios.find(row => row.id === mapping.caseId).steps.length - state.draft.cases.find(row => row.id === mapping.caseId).steps.length;
     return {...mapping, checks: mapping.checks.map(check => ({...check, step: check.step + stepOffset}))};

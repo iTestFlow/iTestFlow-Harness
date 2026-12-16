@@ -3,7 +3,7 @@ import {data, fingerprint, keys, requireThat} from '../execution-core/data.mjs';
 import {readBounded} from '../execute/storage.mjs';
 import {collectExecution, executionDefects, deliverableDefects} from '../execute/report.mjs';
 import {automationReportView} from '../generation/report.mjs';
-import {readReportingObservations} from '../generation/reporting-context.mjs';
+import {generationSource, readReportingObservations} from '../generation/reporting-context.mjs';
 import {adoStoryToSource, adoSuiteToSource} from '../integrations/ado-source.mjs';
 
 function adoReference(scenario, snapshot) {
@@ -56,10 +56,11 @@ export async function reviewRunFailures(roots, input) {
     }
   } else {
     requireThat(run.workflow === 'automate-test', 'Select execute-test or automate-test for failure review.');
-    keys(run, ['workflow', 'sourceId', 'source', 'notes', 'observed', 'adoSnapshot'], 'automation bug review');
-    const observed = run.observed ? readReportingObservations(roots, run.observed) : null;
+    keys(run, ['workflow', 'sourceId', 'source', 'selected', 'notes', 'observed', 'adoSnapshot'], 'automation bug review');
+    requireThat(run.selected === undefined || run.source, 'Case selection requires a source.');
+    const observed = run.observed ? await readReportingObservations(roots, run.observed) : null;
     const view = await automationReportView(roots, {...(run.sourceId ? {sourceId: run.sourceId} : {}),
-      ...(run.source ? {source: readBounded(consumerPath(roots, run.source))} : {}),
+      ...(run.source ? {source: (await generationSource(roots, run.source, run.selected)).source} : {}),
       ...(run.notes ? {notes: readBounded(consumerPath(roots, run.notes))} : {}),
       ...(observed ? {reporting: {source: observed.assessment.source, observed: observed.assessment}} : {})});
     source = view.source;

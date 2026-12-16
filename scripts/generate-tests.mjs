@@ -4,19 +4,16 @@ import {projectArgument} from './lib/consumer-paths.mjs';
 import {readJson} from './lib/project-config.mjs';
 import {requireThat, keys} from './lib/execution-core/data.mjs';
 import {createGenerationHandoff, beginGeneration, registerCandidate, reviseGeneration, recordGenerationReview, generationStatus, recordGenerationReporting, finishVerifiedPageMaps, planGenerationRepair, recordRepairDecision} from './lib/generation/index.mjs';
-import {readObservedExecutions, readReportingObservations} from './lib/generation/reporting-context.mjs';
+import {generationSource, readObservedExecutions, readReportingObservations} from './lib/generation/reporting-context.mjs';
 import {verifyGeneration} from './lib/generation/verify.mjs';
 import {relativeFile} from './lib/generation/storage.mjs';
 import {writeAutomationReport} from './lib/generation/report.mjs';
 import {generationBlocker} from './lib/generation/reasons.mjs';
+import {SourceError} from './lib/markdown-source.mjs';
 import {stagePageMaps} from './lib/generation/page-maps.mjs';
 
 let roots, source, sourceId, command, reportContext;
 const repairCommands = new Map([['repair-plan', planGenerationRepair], ['repair-decision', recordRepairDecision]]);
-
-function reportingObserved(path) {
-  return readReportingObservations(roots, path).assessment;
-}
 
 try {
   const parsed = projectArgument(); roots = parsed.roots;
@@ -24,7 +21,7 @@ try {
   const options = {};
   for (let i = 0; i < rest.length;) {
     if (rest[i] === '--allure') {requireThat(command === 'verify' && !options['--allure'], 'Allure capture is available once on verify.'); options['--allure'] = true; i++; continue;}
-    requireThat((command === 'report' ? ['--input', '--id', '--source', '--scope', '--observed'] : ['--input', '--id']).includes(rest[i]) && rest[i + 1] && !options[rest[i]], 'Use the command-specific input, source and/or id options once.'); options[rest[i]] = rest[i + 1];
+    requireThat((command === 'report' ? ['--input', '--id', '--source', '--selected', '--scope', '--observed'] : ['--input', '--id']).includes(rest[i]) && rest[i + 1] && !options[rest[i]], 'Use the command-specific input, source and/or id options once.'); options[rest[i]] = rest[i + 1];
     i += 2;
   }
   let result;
@@ -41,27 +38,29 @@ try {
   } else if (command === 'report') {
     requireThat(sourceId || options['--source'], 'Report requires --id or --source.');
     requireThat(!options['--observed'] || (sourceId && options['--scope']), 'Reporting observations require --id and --scope.');
-    if (options['--source']) source = readJson(relativeFile(roots, options['--source']));
+    requireThat(!options['--selected'] || options['--source'], '--selected requires a source.');
+    if (options['--source']) ({source} = await generationSource(roots, options['--source'], options['--selected']));
     if (options['--scope']) {
       requireThat(sourceId, 'Associating requested scope requires the generation --id.');
-      reportContext = {source: readJson(relativeFile(roots, options['--scope']))};
+      reportContext = {source: (await generationSource(roots, options['--scope'])).source};
       if (options['--input']) reportContext.notes = readJson(relativeFile(roots, options['--input']));
-      if (options['--observed']) reportContext.observed = reportingObserved(options['--observed']);
+      if (options['--observed']) reportContext.observed = (await readReportingObservations(roots, options['--observed'])).assessment;
       await recordGenerationReporting(roots, sourceId, reportContext);
     }
     result = await writeAutomationReport(roots, {sourceId, source, ...(options['--input'] ? {notes: readJson(relativeFile(roots, options['--input']))} : {})});
   } else if (['prepare', 'revise'].includes(command)) {
     requireThat(options['--input'] && (command === 'revise' ? options['--id'] : !options['--id']), 'Prepare requires --input; revise also requires the existing --id.');
-    const input = readJson(relativeFile(roots, options['--input'])); keys(input, ['source', 'executions', 'bindings', 'reporting', ...(command === 'prepare' ? ['author', 'uiReview'] : ['candidate'])], 'generation preparation');
-    source = readJson(relativeFile(roots, input.source)); sourceId ??= source.id;
+    const input = readJson(relativeFile(roots, options['--input'])); keys(input, ['source', 'selected', 'executions', 'bindings', 'reporting', ...(command === 'prepare' ? ['author', 'uiReview'] : ['candidate'])], 'generation preparation');
+    const loaded = await generationSource(roots, input.source, input.selected);
+    source = loaded.source; sourceId ??= source.id;
     if (input.reporting !== undefined) {
       keys(input.reporting, ['source', 'notes', 'observed'], 'generation reporting paths');
-      reportContext = {source: readJson(relativeFile(roots, input.reporting.source))};
+      reportContext = {source: (await generationSource(roots, input.reporting.source)).source};
       if (input.reporting.notes !== undefined) reportContext.notes = readJson(relativeFile(roots, input.reporting.notes));
-      if (input.reporting.observed !== undefined) reportContext.observed = reportingObserved(input.reporting.observed);
+      if (input.reporting.observed !== undefined) reportContext.observed = (await readReportingObservations(roots, input.reporting.observed)).assessment;
     }
     const executions = readObservedExecutions(roots, input.executions);
-    const handoff = createGenerationHandoff(source, executions, input.bindings);
+    const handoff = createGenerationHandoff(source, executions, input.bindings, loaded.provenance);
     if (command === 'prepare') {
       const state = await beginGeneration(roots, handoff, input.author, reportContext, {uiReview: input.uiReview, executions});
       result = {status: 'PREPARED', sourceId: source.id, expectations: handoff.expectations.length,
@@ -76,7 +75,10 @@ try {
     if (repairCommands.has(command)) {
       requireThat(options['--input'], 'Repair planning and decisions require --input.');
       const input = readJson(relativeFile(roots, options['--input']));
-      if (command === 'repair-plan' && input.targetSource !== undefined) input.targetSource = readJson(relativeFile(roots, input.targetSource));
+      if (command === 'repair-plan' && input.targetSource !== undefined) {
+        input.targetSource = (await generationSource(roots, input.targetSource, input.selected)).source;
+        delete input.selected;
+      }
       result = await repairCommands.get(command)(roots, sourceId, input);
     } else if (['candidate', 'review'].includes(command)) {
       requireThat(options['--input'], 'Candidate/review requires --input.');
@@ -99,5 +101,5 @@ try {
   const code = ['MAPPING_STEPS', 'MAPPING_KEYS', 'MAPPING_REFERENCES'].includes(error.code) ? error.code : undefined;
   const blocker = generationBlocker(error, (command ?? 'PREPARE').toUpperCase());
   const reporting = roots && (sourceId || source) && !repairCommands.has(command) ? await writeAutomationReport(roots, {sourceId, source, blocker, ...(reportContext ? {reporting: reportContext} : {})}) : undefined;
-  console.error(JSON.stringify({status: 'BLOCKED', ...(code ? {code} : {}), reason: blocker.reason, ...(reporting ? {reporting} : {})})); process.exitCode = 2;
+  console.error(JSON.stringify({status: 'BLOCKED', ...(code ? {code} : {}), reason: error instanceof SourceError ? error.message : blocker.reason, ...(reporting ? {reporting} : {})})); process.exitCode = 2;
 }

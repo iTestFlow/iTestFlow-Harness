@@ -16,10 +16,11 @@ Agents run the pipeline through the
 /automate-test story <id> on <environment>
 /automate-test suite <id> [plan <id>] on <environment>
 /automate-test local <source.json> on <environment>
+/automate-test local payment-tests.md on qa
 ```
 
-All three source routes follow the same workflow. Standalone
-[manual execution](manual-execution.md) is a separate ADO-only workflow that
+All source routes follow the same workflow. Standalone
+[manual execution](manual-execution.md) accepts the same sources and
 produces reports without generating POM code. Dated native-host proof and limits
 are retained in the [validation archive](archive/milestones/M15-VALIDATION.md).
 
@@ -84,8 +85,20 @@ file snapshot.
 
 ## 1. SOURCE
 
-Load the scenarios to automate without changing them. A source is a neutral local JSON
-file, or an ADO plan/suite or user story exported to that format.
+Load the scenarios to automate without changing them. Choose a
+[Markdown file or suite](configuration.md#markdown-test-cases), neutral local JSON,
+or an ADO plan/suite or user story exported to the neutral format.
+
+For “Generate Playwright automation from payment-tests.md”, run
+`load-source --source payment-tests.md --environment qa` and review the scope.
+Set `source` in the generation input to that same relative Markdown path.
+For a subset, pass `--selected TC-001,TC-003` during loading and reporting and
+`"selected": ["TC-001", "TC-003"]` in preparation, revision and repair-plan
+inputs. Use the returned step positions, including setup, for all observation
+bindings and candidate mappings. Generation retains the Markdown provenance
+beside the validated source. Run the verified specs in ordinary Playwright CI
+without an AI session. For later reports, `generate report --id <source-id>`
+uses the retained history.
 
 - **Inputs:** a local source file, for example `.harness/sources/<name>.json` (format in
   [local source format](configuration.md)), or an ADO plan/suite or story ID with

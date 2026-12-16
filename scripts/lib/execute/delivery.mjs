@@ -462,6 +462,7 @@ export async function deliverExecution(roots, executionId, command, options = {}
 }
 async function deliverOwned(roots, executionId, command, options, {client: provided} = {}) {
   const view = collectExecution(roots, executionId); requireThat(!view.integrityFailures.length, `Integrity failure blocks delivery; rerun ${view.integrityFailures.join(', ')}.`);
+  requireThat(view.source.scope.kind !== 'local', 'Local executions have no tracker destination. Review defects locally and use the separate bug-report preview and approval workflow.');
   const client = provided ?? createAdoClient({...loadAdoConfiguration(roots), roots});
   requireThat(client.configuration.organizationUrl === view.source.organizationUrl && client.configuration.project.toLowerCase() === view.source.project.toLowerCase(), 'ADO destination differs from captured source.');
   if (command === 'file-bugs' && options.reconcile) return fileBugs(client, roots, executionId, view, [], options);

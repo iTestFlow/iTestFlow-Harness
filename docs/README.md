@@ -22,13 +22,13 @@ explains how the harness and the automation it helps you author fit together.
 | Identify affected areas and recommend regression scope for a story, bug fix or technical change | [Change impact analysis](impact-analysis.md) |
 | Diagnose only, or diagnose and fix failed/flaky/changed/blocked tests | [Maintenance](maintenance.md#choose-the-requested-outcome) |
 | Turn local scenarios or ADO cases into reviewed automation | [Automation workflow](PIPELINE.md) |
-| Run ADO manual cases without generating code | [Manual execution](manual-execution.md) |
+| Run Markdown, JSON or ADO manual cases without generating code | [Manual execution](manual-execution.md) |
 | Connect Azure DevOps and deliver results or code | [Azure DevOps integration](azure-devops.md) |
 | Find reports, Allure output and plan progress | [Reporting](reporting.md) |
 
-Automation accepts local scenarios, ADO suites and ADO stories. Standalone manual
-execution currently accepts ADO suites and stories. Azure DevOps is optional for
-local automation. The [workflow skills](../.agents/skills/README.md) route an agent
+Automation and manual execution accept [local Markdown](configuration.md#markdown-test-cases),
+JSON scenarios, ADO suites and ADO stories. Local scenarios need no tracker.
+The [workflow skills](../.agents/skills/README.md) route an agent
 to the appropriate procedure and code conventions.
 
 ## Technical reference

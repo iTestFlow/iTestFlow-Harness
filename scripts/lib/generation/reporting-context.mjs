@@ -1,10 +1,20 @@
 import {data, fingerprint, frozen, id, keys, requireThat, unique} from '../execution-core/data.mjs';
 import {assessRun, createRun} from '../execution-core/index.mjs';
 import {join} from 'node:path';
+import {lstatSync} from 'node:fs';
 import {readJson} from '../project-config.mjs';
+import {loadLocalSource} from '../local-source.mjs';
 import {relativeFile} from './storage.mjs';
 import {caseNotes} from '../reporting/case-notes.mjs';
 const ASSESSMENTS = new WeakSet();
+
+/** Incomplete JSON inventories remain reportable. Markdown always uses the checked local selection. */
+export async function generationSource(roots, path, selected) {
+  const file = relativeFile(roots, typeof path === 'string' ? path.replace(/\/$/, '') : path);
+  if (selected === undefined && !/\.md$/i.test(path) && !lstatSync(file).isDirectory()) return {source: readJson(file)};
+  const {source: provenance, ...source} = await loadLocalSource(roots, path, {selected});
+  return {source, provenance};
+}
 
 /** Reconstruct the same saved observation paths for generation and post-run bug review. */
 export function readObservedExecutions(roots, executions) {
@@ -18,10 +28,10 @@ export function readObservedExecutions(roots, executions) {
     return {run, roots: {...roots, runRoot}, observations: readJson(join(runRoot, 'observations.json'))};
   });
 }
-export function readReportingObservations(roots, path) {
+export async function readReportingObservations(roots, path) {
   const input = readJson(relativeFile(roots, path));
-  keys(input, ['source', 'executions', 'bindings'], 'reporting observation paths');
-  const source = readJson(relativeFile(roots, input.source)), executions = readObservedExecutions(roots, input.executions);
+  keys(input, ['source', 'selected', 'executions', 'bindings'], 'reporting observation paths');
+  const {source} = await generationSource(roots, input.source, input.selected), executions = readObservedExecutions(roots, input.executions);
   return {assessment: createReportingAssessment(source, executions, input.bindings),
     fingerprint: fingerprint({input, source, executions: executions.map(({run, observations}) => ({run, observations}))})};
 }
