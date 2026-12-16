@@ -80,59 +80,67 @@ await loginPage.login_Button.click(); // spec reaching into a page class — pus
 
 ## 3. Choose the selector by the evaluation order
 
-Work down this list and stop at the first strategy the element supports. Each step down
-trades reliability or speed, so a jump must be justifiable in review.
+Start with the owning page or component. Reuse its verified locator when it still
+targets the intended element, even if a higher tier is now available. Leave other
+working selectors alone.
 
-| # | Strategy | Playwright form | Project example |
-|---|---|---|---|
-| 1 | Id | `page.locator('#slider-carousel h2')` | `fullFledged_txt` in `src/pages/HomePage.ts` |
-| 2 | Name attribute | `page.locator('[name="email"]')` | (none in the app yet — use when present) |
-| 3 | Stable test attribute | `page.locator('[data-qa="login-email"]')` | `loginEmail_Input` in `src/pages/LoginPage.ts` |
-| 4 | Relative XPath (handcrafted) | `page.locator('//i[@class="fa fa-lock"]//parent::a')` | `signupLoginLogout_link` in `src/pages/HeaderPage.ts` |
-| 5 | Relative CSS | `page.locator("ul.nav.navbar-nav a[href='/test_cases']")` | `testCases_link` in `src/pages/HeaderPage.ts` |
+For a new or repaired single control, inspect the current DOM or accessibility
+evidence in the supported locale. Establish the correct page state, frame, dialog,
+component and record first. Choose the **first eligible strategy that uniquely
+identifies the target in that scope**. Verify the intended action or assertion.
+A match count alone cannot show you found the right control.
 
-Notes:
+| Priority | Strategy | Eligibility and example |
+|---|---|---|
+| 1 | Stable, author-written ID | Verify uniqueness and stability across visits or renders. Use CSS `page.locator('#checkout')`. Skip generated IDs such as `mat-input-3`. Never use the `id=` engine prefix. |
+| 2 | Role with exact accessible name, or exact associated label | Use the observed name in the supported locale, e.g. `page.getByRole('button', { name: 'Checkout', exact: true })`. For a labelled form control use `page.getByLabel('Password', { exact: true })`. |
+| 3 | Team-owned test attribute | Use `page.getByTestId('country')` for the configured attribute or `page.locator('[data-qa="country"]')` for an existing explicit contract. |
+| 4 | Stable HTML `name` | Use `page.locator('[name="email"]')`. Narrow to the owning form or component when necessary. |
+| 5 | Short, scoped relative CSS | Use a stable attribute or relationship, e.g. `this.orders_section.locator('a[href="/invoice"]')`. |
+| 6 | Handcrafted relative XPath | Use a verified relationship only when higher tiers cannot identify the target reliably (practice 4). |
 
-- Tier-1 id selectors are written in CSS form — `page.locator('#address_delivery')`.
-  Playwright's `id=` selector-engine prefix is banned: ❌ (illustrative counterexample,
-  `src/pages/CheckoutPage.ts`) `page.locator('id=address_delivery')` — it is a third
-  syntax in review and cannot take descendant/child parts. Convert legacy `id=`
-  locators opportunistically.
-- A dedicated test attribute like `data-qa` counts as tier-3 gold: it is owned by the
-  team, not by styling. `src/pages/LoginPage.ts` models this for every form control:
+For Checkout, an authored `#checkout` wins over its accessible name and test hook.
+If the ID changes on rerender, use the exact role and name. A password input with
+an associated label can use that label even without a suitable role. When one
+locator must span locales whose accessible names or labels differ, skip those
+locale-dependent matches. Without a stable ID, prefer the team hook over HTML
+`name`. Never guess a translation or invent a test attribute.
 
-  ```ts
-  this.loginEmail_Input = page.locator('[data-qa="login-email"]');
-  this.loginPassword_Input = page.locator('[data-qa="login-password"]');
-  this.login_Button = page.locator('[data-qa="login-button"]');
-  ```
+If the page and its open dialog both have a Save button, use the verified dialog
+as the search root. For duplicate controls across frames, start from the owning
+`frameLocator`. Declare the locator in the page class as usual.
 
-- Relative CSS is slightly faster than XPath but plain CSS cannot select by text or
-  index. In Playwright the gap is covered by chaining and the `{ hasText }` option
-  (see practice 6) — prefer that over falling back to XPath text functions.
-- Locator reliability is earned through experience and review — there is no formula.
-  When two strategies both work, pick the one that survives the most likely DOM change.
+```ts
+this.editOrder_modal = page.getByRole('dialog', { name: 'Edit order', exact: true });
+this.save_button = this.editOrder_modal.getByRole('button', { name: 'Save', exact: true });
+```
+
+### Diagnose before replacing a locator
+
+For a missing, ambiguous or failing match, recheck readiness, frame, active dialog,
+component, locale and exact record identity against current evidence. Correct a
+state or scope mistake before changing a selector. If two candidates remain
+indistinguishable in scope, report the ambiguity and stop before acting. Never
+try alternate targets automatically or mask a product failure.
+
+Verify a replacement against the original scenario, environment and browser
+target with unchanged assertions. Follow the
+[reviewed page-map repair procedure](../../automate-test/references/page-map.md#verified-locator-repairs).
+Record the old selector, replacement and cause. Publish the replacement and drift
+entry only after independent review and two independent scoped green runs.
 
 ## 4. Handcraft relative XPath — never copy from devtools, never absolute
 
-A devtools-copied path encodes the entire accidental DOM ancestry and dies on the first
-layout change. Handcrafted relative XPath anchors on something meaningful and navigates
-minimally.
-
-✅ Canonical — anchor on a stable feature, then one axis step (`src/pages/HeaderPage.ts`):
+When CSS can express the same stable relationship, use CSS. As a last resort,
+a relative XPath can compare two attributes in the current component. Here the
+selected key on the enclosing list uniquely identifies the matching button value.
 
 ```ts
-this.signupLoginLogout_link = page.locator('//i[@class="fa fa-lock"]//parent::a');
-this.deleteAccount_link = page.locator('//i[contains(@class,"fa fa-trash-o")]//parent::a');
+this.select_button = this.options_section.locator('xpath=.//button[@value=ancestor::ul/@data-selected-key]');
 ```
 
-Note: CSS `:has()` is the CSS-tier twin of this parent-axis anchoring —
-`page.locator('a:has(i.fa-user)')` (illustrative counterexample, `src/pages/SignupPage.ts`) resolves the
-same element as `//i[contains(@class,"fa-user")]//parent::a` (`src/pages/HeaderPage.ts`);
-both are acceptable at their tiers — pick **one** idiom per element. One element = one
-locator field: the illustrative counterexample's `SignupPage` declares `accountCreated_Label` and
-`accountCreated_title` on the same `[data-qa="account-created"]` selector — a second
-field with the same selector under another name is a review reject.
+Keep one locator per element. Two fields such as `accountCreated_txt` and
+`accountCreated_header` pointing at the same selector duplicate the contract.
 
 ❌ Anti-patterns (from the team locator SOP):
 
@@ -148,25 +156,10 @@ page.locator('//div/div/ul/li/a/i/span'); // tree chaining > 4 tags — restruct
 element. It is justified exactly when you match one CSS class token inside a
 multi-class attribute; when you know the full stable value, match it exactly.
 
-✅ Justified `contains()` — `fa-user` is one token among several
-(`src/pages/HeaderPage.ts`):
-
-```ts
-this.userProfile_link = page.locator('//i[contains(@class,"fa-user")]//parent::a');
-```
-
-✅ Exact match when the full value is stable (`src/pages/HeaderPage.ts`):
-
-```ts
-this.products_link = page.locator('//i[@class="material-icons card_travel"]//parent::a');
-```
-
-❌ Excessive `contains()` when a cleaner match exists — and note that in CSS, class
-tokens have a native selector. `src/pages/HomePage.ts` shows the clean form:
-
-```ts
-this.logo_img = page.locator('.logo img'); // class-token selector — robust to added classes
-```
+For a verified XPath fallback, match a whole class token with
+`contains(concat(' ', normalize-space(@class), ' '), ' cart ')`. A substring
+such as `contains(@class, 'cart')` also matches `cartoon`. Prefer the CSS token
+`button.cart` when it uniquely identifies the control.
 
 When matching by class, match the minimal **semantic** token — never
 styling-framework chains, which belong to the stylesheet, not the element:
@@ -191,25 +184,24 @@ When the target depends on runtime data (a product name, a row key), a construct
 field cannot express it. Write a method that returns a `Locator`, named exactly like a
 locator field (`name_typeSuffix`), placed after the constructor per §3 anatomy.
 
-✅ Illustrative example (`src/pages/HomePage.ts`) — note the legacy capitalized `_Button`
-suffix (§2 legacy note): a new dynamic locator method is named `viewProduct_button`
-(practice 1):
+Scope the button to a card whose identifying heading has the exact product
+name. A title appearing only in another card's description cannot select it.
 
 ```ts
-viewProduct_Button(productName: string): Locator {
-  return this.page
-    .locator("div.product-image-wrapper", { hasText: productName })
-    .locator("a[href^='/product_details/']");
+private viewProduct_button(productName: string): Locator {
+  const title = this.page.getByRole('heading', { name: productName, exact: true });
+  return this.productCards_list.filter({ has: title })
+    .getByRole('button', { name: 'View', exact: true });
 }
 ```
 
-Action methods then consume it like any field:
+Action methods consume the method just like a field.
 
 ```ts
 async clickViewProduct(productName: string) {
   await step(`Click View Product for ${productName}`, async () => {
-    await this.ui.click(this.viewProduct_Button(productName));
-  })
+    await this.ui.click(this.viewProduct_button(productName));
+  });
 }
 ```
 
@@ -220,8 +212,8 @@ page.locator(`//div[contains(text(),'${productName}')]/../..//a`); // brittle te
 ```
 
 Clarification: interpolating the parameter into a stable **attribute value** is legal —
-what stays forbidden is interpolating text content or structure (use `{ hasText }` +
-chaining as above). Caveat: attribute interpolation assumes the parameter contains no
+what stays forbidden is interpolating text content or structure into CSS or XPath.
+Use locator filters as above. Attribute interpolation assumes the parameter contains no
 quotes. ✅ Sound (illustrative counterexample, `src/pages/ProductsPage.ts`):
 
 ```ts
@@ -233,17 +225,17 @@ In new page classes declare these methods `private`, same as fields (practice 2)
 
 For list-record targeting under [§4b](../../pom-architecture/references/design-conventions.md#4b-record-targeting-on-list-pages), a string `hasText` filter is only a partial match. Anchor an exact literal comparison to the identity cell inside the row/card (escape regex metacharacters when using an anchored `hasText` regex), and scope known secondary identifiers to that same container. Do not interpolate raw text into XPath/CSS or weaken strictness with `.first()`/`.nth()`. Hidden or unmaterialized virtual rows do not count as search coverage.
 
-## 7. Match on text only in the two allowed cases
+## 7. Distinguish accessible names, record identity and expected messages
 
-Text is copy — it changes with wording, localization, and whitespace. The SOP allows
-text matching in exactly two situations:
-
-- **(a) Asserting an exact expected message.** The text belongs in the *assertion*, fed
-  from test data — the locator itself stays structural. `src/pages/LoginPage.ts` models
-  this: the locator is `//div[@class="login-form"]//p` and the expected text arrives as
-  a parameter to `verifyErrorMessage(expectedMessage)`, asserted via `toHaveText`.
-- **(b) Selecting a data row/card by its unique text.** Use Playwright's `{ hasText }`
-  filter, as `viewProduct_Button` does above — scoped to a container, not the page.
+- **Controls.** Use an exact accessible name with its observed role, including
+  `getByRole('link', { name: 'Cart', exact: true })`, or an exact associated
+  label for a form control (practice 3). Plain or partial navigation text is unsafe.
+- **Records.** Match the exact identifying field inside the row or card (practice 6).
+  A partial match across the entire container can also find unrelated descriptions.
+- **Messages.** Locate the message independently of the expected copy. Assert the
+  full expected message supplied by test data with
+  `await expectToHaveText('the login error message', this.loginError_msg, expectedMessage)`.
+  Using the expected message to locate the element can hide a copy regression.
 
 ❌ Anti-patterns:
 
@@ -253,21 +245,17 @@ page.getByText('Signup / Login');       // same failure mode, different API
 page.locator('//a[contains(text(),"Cart")]'); // partial text on navigation — forbidden
 ```
 
-Navigation elements get structural locators — see `cart_link` and `testCases_link` in
-`src/pages/HeaderPage.ts`.
-
 ## 8. Respect strict mode — make the selector unique, don't paper over it
 
-Playwright locators are strict: acting on a locator that resolves to multiple elements
-throws. That error is a design signal — the fix is a more specific selector, not a
-reflexive `.first()`.
+Playwright single-target actions throw on multiple matches. Follow practice 3
+before acting. Never use an index to hide ambiguity.
 
 Indexing (`.first()`, `.nth(n)`, `//div[3]`) is allowed only **deliberately, on a
 static structured collection**, where position *is* the identity. `src/pages/HomePage.ts`
 does this on the carousel, whose slides are fixed markup:
 
 ```ts
-await expect(this.fullFledged_txt.first()).toHaveText(expectedText);
+await expectToHaveText('the first slide', this.fullFledged_txt.first(), expectedText);
 ```
 
 ❌ Anti-pattern — index as a bug-silencer:
@@ -315,27 +303,23 @@ page.locator("//p[@class='text-center']/a[@href='/view_cart']/u"); // the click 
 page.locator('//u//parent::a[@href="/login"]');                    // ends on the <a>, but the <u> detour adds only fragility (src/pages/CartPage.ts)
 ```
 
-Both collapse to a direct href match: `a[href="/view_cart"]`, `a[href="/login"]`.
+If higher tiers are unavailable, target the link directly by a stable href such as `a[href="/view_cart"]`.
 
 ## 11. File uploads target the raw `<input type="file">`
 
 `setInputFiles()` operates on the `<input type="file">` itself, never the styled
-button in front of it — Playwright can set files on a visually hidden input. Find it
-by the normal evaluation order (id/name/data-qa first) and name it `<purpose>_input`
-(e.g. `uploadFile_input`).
-
-❌ (illustrative counterexample, `src/pages/ContactUsFormPage.ts`) — XPath on a form whose sibling
-controls all carry `data-qa`; even the same match belongs at the CSS tier
-(`input[type="file"]`), and only after checking the higher tiers:
-
-```ts
-this.file = page.locator('//input[@type="file"]');
-```
+button in front of it. Playwright can set files on a visually hidden input.
+Apply practice 3 to the input itself and name it `<purpose>_input`. A stable ID
+on the styled button does not qualify. Use an observed associated label such as
+`page.getByLabel('Attachment', { exact: true })` if it uniquely identifies the
+input and the input lacks a stable ID. With no higher tier, use scoped CSS such
+as `this.contact_form.locator('input[type="file"]')` and verify the upload.
 
 ## 12. Full anti-pattern list (team SOP + this playbook — all forbidden)
 
-- Link text / partial link text matching for navigation (any API form: `text=`,
-  `getByText`, XPath `text()`), outside the two practice-7 exceptions.
+- Raw or partial link text for navigation (`text=`, `getByText`, XPath `text()`).
+- Inline locator construction in action or validation bodies. Use named fields
+  and private dynamic locator methods (practices 2 and 6).
 - Selectors copy-pasted from browser devtools.
 - Absolute paths starting `/html/body/...`.
 - Playwright's `id=` selector-engine prefix — id selectors use the CSS `#` form
@@ -370,11 +354,13 @@ This skill does **not** cover:
 
 - [ ] Every locator named `camelCaseName_typeSuffix` with a lowercase suffix from the closed §2 vocabulary (legacy suffixes mapped per practice 1); the name states the type once and describes the element, not the gesture
 - [ ] New page classes declare locators (and dynamic locator methods) `private readonly` / `private`; no locator or `Locator` value escapes the page class
-- [ ] Each selector sits as high as possible on the evaluation order (id → name → data-qa → relative XPath → relative CSS); any jump down is justifiable; id selectors use the CSS `#` form, never the `id=` prefix
+- [ ] Reuse a verified locator from its owner. For new or repaired controls, justify the first eligible unique strategy in practice 3 from current evidence, including scope, stability and locale.
+- [ ] Confirm the intended action or assertion. Report unresolved ambiguity before acting. For repairs, preserve the original scenario, environment, target and two-run review workflow.
+- [ ] Keep locator calls in fields, constructor wiring or dynamic methods, outside action and validation bodies.
 - [ ] No devtools-copied selectors, no absolute `/html/body/...` paths, no chains longer than 4 tags
 - [ ] XPath is relative and handcrafted; `contains()` used only for a class token among many; attribute names lowercase
 - [ ] Class matching uses the minimal semantic token — no styling-framework chains (`.btn.btn-default...`)
-- [ ] Text matching appears only as an exact-message assertion (text from test data) or a `{ hasText }` row/card selection scoped to a container
+- [ ] When using role or label, match exactly. Verify scoped record identity and assert exact messages independently using test data.
 - [ ] No `.first()`/`.nth()`/`[n]`, sibling-combinator ladder, or `:nth-child()` masking a non-unique selector; deliberate indexes only on static structured collections
 - [ ] Every locator ends on the interactive element — no decoration-tag (`u`, `b`, styling `span`) targets or detours
 - [ ] File uploads call `setInputFiles()` on the raw `<input type="file">`, named `<purpose>_input`

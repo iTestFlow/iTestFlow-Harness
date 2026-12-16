@@ -56,7 +56,7 @@ import {publicationFindings} from '../scripts/lib/package-validation.mjs';
 import {nativeProcess} from '../scripts/ci/native-process.mjs';
 import {recoverNativeProof} from '../scripts/ci/recovery.mjs';
 import {hostDatabases} from './fixtures/host-databases.mjs';
-import {runChecks} from '../scripts/ci/checks.mjs';
+import {runChecks, testSuiteOptions} from '../scripts/ci/checks.mjs';
 import {inspectArchive} from '../scripts/ci/archive.mjs';
 
 const save = (path, value) => {mkdirSync(dirname(path), {recursive: true}); writeFileSync(path, JSON.stringify(value));};
@@ -265,6 +265,12 @@ function resolvePackage() {return realpathSync(new URL('../', import.meta.url));
 
 test('local proof fixtures reject arbitrary database routing before provisioning', async () => {
   await assert.rejects(hostDatabases({dockerHost: 'external.example'}), /Unsupported local fixture route/);
+});
+
+test('only the serialized Windows test suite gets a twenty-minute deadline', () => {
+  assert.deepEqual(testSuiteOptions('win32'), {concurrency: 1, timeout: 1_200_000});
+  assert.deepEqual(testSuiteOptions('linux'), {timeout: 900_000});
+  assert.deepEqual(testSuiteOptions('darwin'), {timeout: 900_000});
 });
 
 test('CI rejects an in-package audit before beginning checks or writing fixtures', () => {

@@ -5,8 +5,10 @@
 - Reached from: <page/action that navigates here>
 
 ## Elements
-<!-- business name → BEST selector, chosen per element-locators order: id → name → data-qa → relative XPath → relative CSS.
-     One row per element the tests interact with. Verified = seen working in a run (date). -->
+<!-- Follow element-locators playbook practice 3. Reuse verified locators.
+     Strategy values in priority order: id, role or label, test attribute, name, relative CSS, relative XPath.
+     Store the complete single-line scoped selector, including exact name or label and any frame or dialog.
+     Include locale in the business name if relevant. Verified = date of successful use. -->
 | Element (business name) | Selector | Strategy | Verified |
 |---|---|---|---|
 | | | | |

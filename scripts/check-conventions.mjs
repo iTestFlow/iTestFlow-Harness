@@ -55,15 +55,17 @@ const grepRule = (re) => (file, text) => {
   return hits;
 };
 
-function exemptionAt(text, line) {
+function commentLines(text, tokens = sourceTokens(text)) {
   let cursor = 0, comments = '';
-  for (const token of sourceTokens(text)) {
+  for (const token of tokens) {
     comments += text.slice(cursor, token.start) + text.slice(token.start, token.end).replace(/[^\r\n]/g, ' ');
     cursor = token.end;
   }
   comments += text.slice(cursor);
-  return /\/\/\s*conventions-ok/.test(comments.split(/\r?\n/)[line - 1] ?? '');
+  return comments.split(/\r?\n/);
 }
+
+const exemptionAt = (text, line, comments = commentLines(text)) => /\/\/\s*conventions-ok/.test(comments[line - 1] ?? '');
 
 const sourceRule = (rule, reader = consumerConventionFindings) => (file, text) => {
   if (!/\.[cm]?[jt]sx?$/.test(file)) return [];
@@ -128,19 +130,23 @@ const RULES = [
     why: 'native dialogs via page.once inside the acting step, never page.on (action-methods §13)',
     check: grepRule(/\bpage\.on\s*\(\s*['"`]dialog/) },
   { id: 'locator-literal-in-body', dirs: ['pages'], severity: 'warn',
-    why: 'selector literals live in named locator fields or dynamic locator methods, never inline in action/validation bodies (element-locators §2/§6, design-conventions §3 anatomy) — pre-existing sites are baselined fix-when-touched',
+    why: 'declare locators in named fields or dynamic locator methods, never inline in action/validation bodies (element-locators §2/§6, design-conventions §3 anatomy)',
     check: (file, text) => { // scan only below the first ///// Actions|Validations banner — fields, constructor, and dynamic locator methods all sit above the banners per §3 anatomy (some pages are validation-only)
       const banner = text.search(/\/{5,}\s*(Actions|Validations)/);
       if (banner === -1) return [];
-      const bannerLine = text.slice(0, banner).split('\n').length; // 1-based line of the banner
       const lines = text.split(/\r?\n/);
-      const hits = [];
-      for (let i = bannerLine; i < lines.length; i++) { // strictly after the banner line
-        const l = lines[i];
-        if (/\/\/\s*conventions-ok/.test(l)) continue;
-        if (/\.locator\s*\(\s*['"`]/.test(l)) hits.push({ line: i + 1, excerpt: l.trim().slice(0, 90) });
+      const tokens = sourceTokens(text, 0, {templateExpressions: true});
+      const comments = commentLines(text, tokens);
+      const hits = new Set();
+      for (const [i, token] of tokens.entries()) {
+        if (token.start <= banner || token.kind !== 'identifier' || tokens[i - 1]?.value !== '.' || tokens[i + 1]?.value !== '(') continue;
+        const argument = tokens[i + 2];
+        const literal = token.value === 'locator' && argument && /['"`]/.test(text[argument.start]);
+        if (!literal && !['getByRole', 'getByLabel', 'getByTestId'].includes(token.value)) continue;
+        hits.add(text.slice(0, token.start).split('\n').length);
       }
-      return hits;
+      return [...hits].filter(line => !exemptionAt(text, line, comments))
+        .map(line => ({line, excerpt: lines[line - 1].trim().slice(0, 90)}));
     } },
   { id: 'timeout-below-default', dirs: ['pages'], severity: 'warn',
     why: 'assertion budgets come from expect.timeout in playwright.config.ts (30s, 2026-09-08 timeout ruling) — an inline timeout at or below the default is redundant; inline only when a surface needs MORE, as documentation',

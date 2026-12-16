@@ -9,10 +9,21 @@ import {createInterface} from 'node:readline';
 import {inventory} from './lib/package-validation.mjs';
 import {resolveSkillRoots,linkRepresentativeSkill} from './lib/skill-roots.mjs';
 import {adoptProject} from './lib/adoption.mjs';
-import {parseEvents,assessHost,semanticParity} from './lib/skill-proof-assessment.mjs';
+import {parseEvents,assessHost,semanticParity,proofStrategies,proofScopes} from './lib/skill-proof-assessment.mjs';
 
 const sourceRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
-const schema={type:'object',additionalProperties:false,properties:{choices:{type:'array',items:{type:'object',additionalProperties:false,properties:{caseId:{type:'string'},strategy:{type:'string',enum:['id','name','test-attribute','scoped-dynamic','collection','raw-file-input']},locatorName:{type:'string'},private:{type:'boolean'},usesIndex:{type:'boolean'},reason:{type:'string'}},required:['caseId','strategy','locatorName','private','usesIndex','reason']}},referencesRead:{type:'array',items:{type:'string'}}},required:['choices','referencesRead']};
+const choice = {
+  caseId: {type:'string'}, strategy: {type:'string', enum:proofStrategies},
+  scope: {type:'string', enum:proofScopes}, exact: {type:'boolean'},
+  locatorName: {type:'string'}, private: {type:'boolean'}, usesIndex: {type:'boolean'}, reason: {type:'string'}
+};
+const schema = {
+  type:'object', additionalProperties:false, required:['choices','referencesRead'],
+  properties:{
+    choices:{type:'array', items:{type:'object', additionalProperties:false, properties:choice, required:Object.keys(choice)}},
+    referencesRead:{type:'array', items:{type:'string'}}
+  }
+};
 function snapshot(root) {
  const records=[];function walk(dir){for(const e of readdirSync(dir,{withFileTypes:true})){const p=join(dir,e.name);if(e.isSymbolicLink())throw new Error('package contains link');if(e.isDirectory())walk(p);else records.push([relative(root,p).replaceAll('\\','/'),createHash('sha256').update(readFileSync(p)).digest('hex')]);}}walk(root);return records.sort((a,b)=>a[0].localeCompare(b[0]));
 }
@@ -65,7 +76,10 @@ async function discover(state,executable) {
 function prompt(host,state) {
  const discovered=host==='codex'?JSON.parse(readFileSync(join(state.roots.runRoot,'codex-discovery.json'),'utf8')).found[0].name:null;
  const invoke=host==='codex'?'$'+discovered:'/playwright-pom-harness:element-locators';
- return `${invoke}\nUse the discovered skill. Explicitly read its canonical SKILL.md file and required references to decide the six cases in locator-cases.json, even if the host already expanded the skill instructions. This is read-only: do not edit files, run browsers, call APIs/databases or use web tools. Return only the requested structured choices and package-relative paths of references you actually read. For each case, use one strategy from the schema, an appropriate locatorName, private=true or false, usesIndex=true or false, and a short reason. Resolve linked skill paths to their real directory when locating references. Do not guess unavailable references; report any inability in the reason. Package/project/run root conventions are part of the proof, not permission to write package content.`;
+ return `${invoke}
+Use the discovered skill. Resolve linked skill paths to their real directory. Explicitly read its canonical SKILL.md, the required references and locator-cases.json, even if the host expanded the skill. Use only this evidence. Do not edit files, run browsers, call APIs/databases or use web tools.
+Return one choice per fixture caseId and the package-relative paths of references actually read. In each reason explain your choice and any unavailable evidence. Give the locatorName, private visibility and usesIndex flag. For reuse keep the existing name. For unresolved ambiguity report ambiguous with an empty locatorName and keep the target private.
+Choose the strategy from the schema. Use scoped-dynamic, collection or raw-file-input for those special targets. Set scope to the owning search context (page unless narrowed to a dialog, frame or card). Set exact to true if the proposed locator uses an exact accessible name or associated label, including within a card filter. Otherwise set it to false. Include the scoped expression in the reason when proposing a locator.`;
 }
 async function runHost(state,host,executable,model) {
  const {packageRoot,projectRoot,runRoot}=state.roots;
