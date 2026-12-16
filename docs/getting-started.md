@@ -52,8 +52,8 @@ The first profile starts with empty target lists. Add target definitions and
 environment references together before execution. Rerunning setup with a different
 mode does not silently change an existing profile.
 
-After installation, set up [ChaosEngine Core](https://github.com/ShaftHQ/chaosengine-harness#quick-start)
-in the same project if you have not already. Setup includes this reminder in its next steps.
+Use your existing user-level installation of ChaosEngine Core, or follow the
+[one-command install instructions](https://github.com/ShaftHQ/chaos-engine#one-command-install).
 
 ## What setup adds
 
