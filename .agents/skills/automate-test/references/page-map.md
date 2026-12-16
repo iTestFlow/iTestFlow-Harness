@@ -34,13 +34,29 @@ read with a sanitized, structured fact in the existing evidence API.
 
 ```js
 await context.evidence('observation', {pageMap: {
-  page: 'orders', kind: 'locator', name: 'Orders heading',
-  selector: '#orders-heading', strategy: 'id'
+  page: 'orders', kind: 'locator', name: 'Edit order save (en)', strategy: 'role',
+  selector: "page.getByRole('dialog', { name: 'Edit order', exact: true }).getByRole('button', { name: 'Save', exact: true })"
+}});
+
+await context.evidence('observation', {pageMap: {
+  page: 'orders', kind: 'locator', name: 'Delivery address (fr)', strategy: 'label',
+  selector: "page.locator('#delivery').getByLabel('Adresse', { exact: true })"
 }});
 ```
 
-Record one fact at a time. Locator strategies are `id`, `name`, `test attribute`,
-`relative XPath` and `relative CSS`. For `entry`, `search`, `landmark`, `text`
+Record one fact at a time. Reuse verified locators and apply the
+[locator playbook](../../element-locators/references/playbook.md#3-choose-the-selector-by-the-evaluation-order)
+to new or repaired controls. The accepted strategy values are `id`, `role`,
+`label`, `test attribute`, `name`, `relative CSS` and `relative XPath`.
+Keep existing verified entries as written.
+
+For `role` and `label`, store the full single-line Playwright expression in
+`selector`, including the frame, component or dialog chain, role where applicable,
+observed name or label, and `exact: true`. Review this as text. Never execute
+stored expressions. Verify that the original action or assertion used the unique
+target in that scope. Record the locale when relevant and recheck it before reuse.
+
+For `entry`, `search`, `landmark`, `text`
 or `note`, use `{page, kind, name, value}`. For search, record the observed key,
 scope or query completion signal with a descriptive name. Include relevant role or
 locale in the name of a scoped fact. Use single-line values. Exclude personal data,
@@ -64,8 +80,10 @@ rerun PREPARE for the same source to resume the reviewed selection.
 
 ## Verified locator repairs
 
-Exercise the replacement locator against the intended element during scoped
-browser diagnosis. Use the same execution scenario ID, environment and browser
+Check readiness, frame, dialog, component and record identity before replacing a
+locator. Stop and report unresolved ambiguity. Exercise the intended action or
+assertion with the replacement during scoped browser diagnosis.
+Use the same execution scenario ID, environment and browser
 target as the affected case. Record the new locator as `pageMap` and include
 `pageMapRepair: {oldSelector, cause}` in the same evidence object. Both values
 must be safe to publish. Reference that evidence in the classified generation

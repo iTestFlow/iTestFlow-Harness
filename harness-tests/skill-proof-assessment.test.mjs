@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,rmSync,realpathSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,readFileSync,writeFileSync,rmSync,realpathSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname,relative,isAbsolute} from 'node:path';
 import {parseEvents,assessHost,semanticParity} from '../scripts/lib/skill-proof-assessment.mjs';
@@ -12,8 +12,25 @@ function fixture(t,host='codex') {
   const skill='.agents/skills/element-locators/SKILL.md';
   const references=['.agents/skills/pom-architecture/references/design-conventions.md','.agents/skills/element-locators/references/playbook.md'];
   const documents=[...references,skill].map(file=>[join(roots.packageRoot,file),`Synthetic ${file}\nSecond line.`]);
-  documents.push([join(roots.projectRoot,'locator-cases.json'),'Synthetic six locator cases.']);
-  const choices=[['stable-id','id','save_button'],['name-attribute','name','email_input'],['test-attribute','test-attribute','country_input'],['dynamic-card','scoped-dynamic','viewProduct_button'],['collection','collection','cards_list'],['upload','raw-file-input','attachment_input']].map(([caseId,strategy,locatorName])=>({caseId,strategy,locatorName,private:true,usesIndex:false,reason:'Synthetic rule application.'}));
+  const cases = readFileSync(new URL('./fixtures/locator-proof.json', import.meta.url), 'utf8');
+  documents.push([join(roots.projectRoot,'locator-cases.json'),cases]);
+  const choices = [
+    ['reuse','reuse','checkout_button'],
+    ['stable-id','id','checkout_button'],
+    ['generated-id','role','checkout_button','page',true],
+    ['associated-label','label','password_input','page',true],
+    ['test-attribute','test-attribute','country_input'],
+    ['name-attribute','name','email_input'],
+    ['dialog-save','role','save_button','dialog',true],
+    ['frame-save','role','save_button','frame',true],
+    ['ambiguous-save','ambiguous','','dialog'],
+    ['relative-css','relative-css','invoice_link'],
+    ['relative-xpath','relative-xpath','select_button'],
+    ['dynamic-card','scoped-dynamic','viewProduct_button','card',true],
+    ['collection','collection','cards_list'],
+    ['upload','raw-file-input','attachment_input']
+  ].map(([caseId,strategy,locatorName,scope='page',exact=false])=>({caseId,strategy,locatorName,scope,exact,private:true,usesIndex:false,reason:'Synthetic rule application.'}));
+  assert.deepEqual(choices.map(c=>c.caseId).sort(), JSON.parse(cases).cases.map(c=>c.id).sort());
   const answer={choices,referencesRead:references};
   const events=[];
   for(const [path,content] of documents) {
@@ -30,9 +47,43 @@ function fixture(t,host='codex') {
   return {host,roots,answer,events,processResult:{exitCode:0,timedOut:false,packageUnchanged:true},packageUnchanged:true,discovery:{found:[{path:join(roots.packageRoot,skill),enabled:true}],errors:[]}};
 }
 
-test('both native evidence formats pass the six-case assessment',t=>{
+test('both native evidence formats pass every case in the locator proof fixture',t=>{
   for(const host of ['codex','claude']) {
     const result=assessHost(fixture(t,host));assert.equal(result.status,'PASS');assert.equal(result.requirements.canonicalSkillRead,true);
+  }
+});
+
+test('both hosts reject lower priorities, inexact matches, lost scope and acting on ambiguity', t => {
+  for (const host of ['codex','claude']) {
+    const data = fixture(t, host);
+    for (const [caseId, change] of [
+      ['reuse', {strategy:'id'}],
+      ['stable-id', {strategy:'role', exact:true}],
+      ['generated-id', {strategy:'id', exact:false}],
+      ['generated-id', {strategy:'test-attribute', exact:false}],
+      ['generated-id', {exact:false}],
+      ['associated-label', {strategy:'name', exact:false}],
+      ['associated-label', {exact:false}],
+      ['test-attribute', {strategy:'label', exact:true}],
+      ['test-attribute', {strategy:'name'}],
+      ['name-attribute', {strategy:'relative-css'}],
+      ['relative-css', {strategy:'relative-xpath'}],
+      ['dialog-save', {scope:'page'}],
+      ['frame-save', {scope:'page'}],
+      ['ambiguous-save', {strategy:'role', exact:true, locatorName:'save_button'}],
+      ['ambiguous-save', {locatorName:'save_button'}],
+      ['dynamic-card', {exact:false}],
+      ['dynamic-card', {usesIndex:true}],
+      ['upload', {strategy:'id', locatorName:'upload_button'}]
+    ]) {
+      const choice = data.answer.choices.find(c=>c.caseId===caseId);
+      const original = {...choice};
+      Object.assign(choice, change);
+      const result = assessHost(data);
+      assert.equal(result.status,'FAIL',host + ' ' + caseId);
+      assert.equal(result.requirements.ruleDecisions,false);
+      Object.assign(choice, original);
+    }
   }
 });
 test('Claude registration and reference reads without canonical skill consumption fail',t=>{
@@ -60,13 +111,13 @@ test('Claude tool errors or unmatched tool result ids cannot prove a read',t=>{
   data.events[1].message.content[0].is_error=false;data.events[1].message.content[0].tool_use_id='unknown';assert.equal(assessHost(data).status,'FAIL');
 });
 test('missing, duplicate, unknown and zero cases fail',t=>{
-  for(const change of [c=>[],c=>c.slice(1),c=>[c[0],...c.slice(0,5)],c=>[{...c[0],caseId:'unknown'},...c.slice(1)]]) {
+  for(const change of [c=>[],c=>c.slice(1),c=>[c[0],...c.slice(0,-1)],c=>[{...c[0],caseId:'unknown'},...c.slice(1)]]) {
     const data=fixture(t);data.answer.choices=change(data.answer.choices);assert.equal(assessHost(data).status,'FAIL');
   }
 });
 test('wrong strategy, exposure, indexing, suffix or empty rationale fails',t=>{
   for(const change of [{strategy:'name'},{private:false},{usesIndex:true},{locatorName:'save_input'},{reason:''}]) {
-    const data=fixture(t);Object.assign(data.answer.choices[0],change);assert.equal(assessHost(data).status,'FAIL');
+    const data=fixture(t);Object.assign(data.answer.choices.find(c=>c.caseId==='stable-id'),change);assert.equal(assessHost(data).status,'FAIL');
   }
 });
 test('failed process, timeout, changed package and failed final turn fail',t=>{

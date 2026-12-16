@@ -15,6 +15,40 @@ function fixture(t) {
 }
 function findings(result) { assert.notEqual(result.status,2,result.stderr);const data=JSON.parse(result.stdout);assert(data.files>0);assert(data.ruleApplications>0);return [...data.fresh,...data.freshWarn]; }
 const spec='tests/ExampleTests.spec.ts', page='src/pages/ExamplePage.ts';
+test('role, label and test ID calls warn only in action and validation bodies', t => {
+ const f=fixture(t);
+ for(const banner of ['Actions','Validations']) {
+  f.put(page,`export class ExamplePage {
+ private readonly save_button = this.page.getByRole('button', {name: 'Save', exact: true});
+ private readonly email_input: Locator;
+ constructor(page: Page) { this.email_input = page.getByLabel('Email', {exact: true}); }
+ private item_row(id: string): Locator { return this.page.getByTestId(id); }
+ ///// ${banner}
+ async ${banner === 'Actions' ? 'save' : 'verifySave'}() {
+  const button = this.dialog_modal.getByRole('button', {name: 'Save', exact: true});
+  const input = this.page.getByLabel(
+    'Email', {exact: true});
+  const item = this.page.getByTestId(itemId);
+  // this.page.getByRole('button')
+  const sample = "page.getByLabel('Email')";
+  this.page.getByTestId('legacy'); // conventions-ok: Existing exception.
+  this.item_row(itemId);
+  const example = \`page.getByRole("button") \${itemId} page.getByLabel('Email')\`;
+  const a = \`Text \${await this.page.getByLabel('Email').inputValue()}\`;
+  const b = \`\${itemId}: \${this.page.getByRole('button', { name: 'Save', exact: true })}\`;
+  const c = \`\${this.page.getByTestId(\`row-\${itemId}\`)}\`;
+  const d = \`\${this.page.locator('#submit')}\`;
+  const e = \`\${/\\//.test(url) ? this.page.getByLabel('Path') : ''}\`;
+ }
+}`);
+  const result=f.run();
+  assert.equal(result.status,0,result.stderr);
+  const hits=findings(result).filter(hit=>hit.rule==='locator-literal-in-body');
+  assert.deepEqual(hits.map(hit=>hit.line),[8,9,11,17,18,19,20,21],banner);
+  assert(hits.every(hit=>hit.severity==='warn'));
+  assert.equal(f.run('--fail-on-warn').status,1);
+ }
+});
 test('UI action screenshot titles follow the existing credential rule', t => {
  const f=fixture(t);
  f.put(page,'allure.step(`Log in with ${password}`, async()=>{});');

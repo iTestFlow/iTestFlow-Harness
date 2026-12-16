@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reuse verified locators and prefer exact accessible roles or labels after stable authored IDs. Reviewed page maps now support both strategies. The convention checker warns about inline role, label and test ID calls in page actions and validations. (#201)
+
 ## 4.7.0 — Reviewed page maps, test design and repair budgets
 
 ### Upgrade actions

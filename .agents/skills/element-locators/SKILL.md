@@ -8,11 +8,11 @@ description: Choose or repair Playwright POM locators, including selector priori
 Resolve this skill to its real path before following references. Read the
 [package and consumer boundaries](../ROOTS.md); mutable state belongs to the consumer.
 
-Locators are the most fragile layer of the framework: a bad selector fails silently
-until the DOM shifts. This skill owns how a locator is **named**, **declared**, and
-**built** — the selector evaluation order, dynamic parameterized `Locator` methods,
-strict-mode awareness, collections, and the full anti-pattern list. Locators live only
-inside page classes and never leak out.
+Reuse a verified locator in its owning page or component. For a new or repaired
+control, inspect the current DOM or accessibility evidence and follow the
+[selector order](references/playbook.md#3-choose-the-selector-by-the-evaluation-order).
+Verify the intended action or assertion in scope. Stop on unresolved ambiguity.
+Keep all locators inside the owning page class.
 
 1. Read the shared law first: [design-conventions](../pom-architecture/references/design-conventions.md)
    — especially §2 (naming + suffix vocabulary), §4 law 2 (encapsulation), and §5

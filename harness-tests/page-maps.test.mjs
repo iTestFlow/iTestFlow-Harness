@@ -8,6 +8,7 @@ import {fixture} from './fixtures/sequential.mjs';
 import {fakeNative} from './fixtures/fake-native.mjs';
 import {createRun, defineOperation} from '../scripts/lib/execution-core/index.mjs';
 import {runBrowserScenario} from '../scripts/lib/browser/index.mjs';
+import {pageMapRowCells} from '../scripts/lib/page-map-markdown.mjs';
 import {beginGeneration, createGenerationHandoff, generationStatus, recordGenerationReview, registerCandidate, sourceExpectations} from '../scripts/lib/generation/index.mjs';
 import {verifyGeneration} from '../scripts/lib/generation/verify.mjs';
 import {plannedRepair} from './fixtures/generation-report.mjs';
@@ -68,6 +69,43 @@ function stageResult(f, execution) {
 }
 
 const stage = (f, execution) => stageResult(f, execution).candidates;
+
+test('scoped role and exact label survive review and reuse alongside all five historic strategies', async t => {
+  const f = await fixture(t, [{operation, phase: 'EXERCISE', checks: [{id: 'visible'}]}], {browser: true});
+  const root = f.roots.projectRoot;
+  const legacy = [
+    ['Orders heading', '#orders-heading', 'id'],
+    ['Order number', '[name="order"]', 'name'],
+    ['Country', '[data-qa="country"]', 'test attribute'],
+    ['Summary', './/section[@class="summary"]/output', 'relative XPath'],
+    ['Invoice', 'a[href="/invoice"]', 'relative CSS']
+  ];
+  const previous = legacy.map(row => '| ' + row.join(' | ') + ' | 2026-09-01 |').join('\n');
+  put(root, mapPath, '# Page: orders\n\n## Elements\n| Element | Selector | Strategy | Verified |\n|---|---|---|---|\n' + previous + '\n');
+  const rows = [...legacy,
+    ['Dialog save (en)', "page.getByRole('dialog', {name: 'Edit order', exact: true}).getByRole('button', {name: 'Save', exact: true})", 'role'],
+    ['Delivery address (fr)', "page.locator('#delivery').getByLabel('Adresse', {exact: true})", 'label']
+  ];
+  const facts = rows.map(([name, selector, strategy]) => ({...locator(selector), name, strategy}));
+  const page = () => readFileSync(join(root, mapPath), 'utf8');
+  const first = await observe(f, facts[0], [...facts.slice(1), {...facts[0], strategy: 'unknown'}]);
+  const {candidates, rejected} = stageResult(f, first.execution);
+  assert.equal(rejected, 1);
+  assert.deepEqual(candidates.map(row => row.fact), facts);
+  assert(!page().includes('getByRole'));
+  prepare(f, 'orders-scoped', first.execution, candidates.map(row => row.id));
+  const reviewed = page();
+  assert(reviewed.includes(previous));
+  const saved = reviewed.split(/\r?\n/).map(pageMapRowCells).filter(row => row.length === 4 && row[3].match(/^\d{4}-/));
+  assert.deepEqual(saved.map(row => row.slice(0, 3)), rows);
+  const next = additionalRun(f, 'orders-reuse');
+  const reused = saved.map(([name, selector, strategy]) => ({...locator(selector), name, strategy}));
+  const second = await observe(next, reused[0], reused.slice(1));
+  const accepted = stage(next, second.execution).map(row => row.id);
+  assert.equal(accepted.length, rows.length);
+  assert.deepEqual(prepare(next, 'orders-again', second.execution, accepted).prepared.pageMaps, [mapPath]);
+  assert.equal(page(), reviewed);
+});
 
 test('exploration stages browser evidence, prepare promotes reviewed facts, and a second suite can reuse the map', async t => {
   const f = await fixture(t, [{operation, phase: 'EXERCISE', checks: [{id: 'visible'}]}], {browser: true});
