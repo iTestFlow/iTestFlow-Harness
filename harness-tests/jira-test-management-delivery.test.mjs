@@ -75,7 +75,10 @@ function zephyrFixture() {
     }
     if (route === 'plugin/testexecutions') {
       const id = String(executions.size + 100), status = name => ({id: statuses.find(row => row.name === name).id});
-      executions.set(id, {value: {id: Number(id), project: {id: 37}, testCase: {id: 25, self: transport.base + 'testcases/DEMO-T25/versions/1'}, testCycle: {id: 19}, testExecutionStatus: status(body.statusName), comment: body.comment, automated: body.automated}, steps: body.testScriptResults.map((row, index) => ({id: index + 1, inline: {status: status(row.statusName), actualResult: row.actualResult}}))});
+      executions.set(id, {value: {id: Number(id), project: {id: 37}, testCase: {id: 25, self: transport.base + 'testcases/DEMO-T25/versions/1'}, testCycle: {id: 19}, testExecutionStatus: status(body.statusName), comment: body.comment, automated: body.automated}, steps: steps.map(({inline}, index) => {
+        const result = body.testScriptResults?.[index];
+        return {id: index + 1, inline: {...structuredClone(inline), ...(result ? {status: status(result.statusName), actualResult: result.actualResult} : {})}};
+      })});
       await options.onIdentity?.({externalId: Number(id)}); return {id: Number(id)};
     }
     throw new Error(`Unexpected write ${route}`);
@@ -164,7 +167,14 @@ test('Zephyr creates manual execution with case/step outcomes, retains acknowled
   const plan = await adapter.prepareResults({groupId: 'DEMO-R1', marker, statuses: {PASS: 'Pass'}, results: [{caseId: 'DEMO-T25', outcome: 'PASS', steps: [{outcome: 'PASS', actual: 'Order 11 appeared'}]}]});
   const ids = await adapter.writeResults(plan, delivery, {onIdentity: value => acknowledged.push(value)});
   await adapter.verifyResults(plan, ids); assert.deepEqual(acknowledged, ids); assert.equal(executions.get('100').value.automated, false);
-  const result = executions.get('100').value;
+  const {value: result, steps} = executions.get('100');
+  const [originalStep] = steps;
+  for (const drift of [{description: 'Cancel'}, {testData: 'Other'}, {expectedResult: 'Wrong order'}]) {
+    steps[0] = {...originalStep, inline: {...originalStep.inline, ...drift}};
+    await assert.rejects(adapter.verifyResults(plan, ids), /step content/);
+    await assert.rejects(adapter.reconcileResults(plan, ids), /step content/);
+  }
+  steps[0] = originalStep;
   for (const [owner, field, wrong] of [[result, 'id', 101], [result.testCase, 'id', 26], [result.testCycle, 'key', 'DEMO-R2']]) {
     const original = owner[field]; owner[field] = wrong;
     await assert.rejects(adapter.verifyResults(plan, ids), /destination or outcome/);
@@ -184,9 +194,15 @@ test('unknown native statuses and missing per-step results fail before publicati
 
 test('verified automation can publish overall outcomes without inventing step assertions', async () => {
   for (const [fixture, caseId, groupId, nativeStatus] of [[xrayFixture, 'DEMO-2', 'DEMO-100', 'PASSED'], [zephyrFixture, 'DEMO-T25', 'DEMO-R1', 'Pass']]) {
-    const {adapter} = fixture();
+    const {adapter, delivery, executions} = fixture();
     const plan = await adapter.prepareResults({groupId, marker, automated: true, statuses: {PASS: nativeStatus}, results: [{caseId, outcome: 'PASS'}]});
     assert.ok(plan.requests.every(request => request.operation !== 'update-result-step' && !Object.hasOwn(request.body, 'testScriptResults')));
+    if (executions) {
+      const ids = await adapter.writeResults(plan, delivery);
+      await adapter.verifyResults(plan, ids);
+      executions.get('100').steps = [];
+      await assert.rejects(adapter.verifyResults(plan, ids), /step content/);
+    }
   }
 });
 
@@ -296,4 +312,20 @@ test('Xray overall-only publication verifies the unchanged run steps, setup and 
     run.steps = steps; await assert.rejects(adapter.verifyResults(plan), /readback differs/);
     await assert.rejects(adapter.resultCompletion(plan), /changed/);
   }
+});
+
+test('Xray automation recovery permits only the approved label and property changes', async () => {
+  const {adapter, issue, raw, delivery, requests} = xrayFixture();
+  issue.fields.customfield_101 = 'Original data';
+  const identity = {name: 'Checkout', storage: 'tests/Checkout.spec.ts', type: 'Playwright', id: 'stable'};
+  const plan = await adapter.prepareAutomation({before: await adapter.readCase('DEMO-2'), automated: true, identity});
+  const first = plan.requests[0]; await delivery.write(first.operation, 'jira/' + first.route, first.body);
+  issue.fields.updated = raw.lastModified = '2026-11-03T00:00:00Z';
+  assert.deepEqual((await adapter.automationCompletion(plan)).requests, [plan.requests[1]]);
+  issue.fields.customfield_101 = 'Different acceptance data';
+  await assert.rejects(adapter.automationCompletion(plan), /source changed/);
+  issue.fields.customfield_101 = 'Original data';
+  issue.fields.issuelinks = [{id: '18', type: {id: '2'}, outwardIssue: {key: 'DEMO-3'}}];
+  await assert.rejects(adapter.automationCompletion(plan), /source changed/);
+  assert.equal(requests.length, 1);
 });

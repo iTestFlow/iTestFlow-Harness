@@ -55,7 +55,7 @@ export function jiraComments(client, origin) {
     async verify(write, id, mentions) {
       const after = await client.read(`issue/${origin.storyId}/comment/${commentId(id)}`);
       requireThat(commentId(after.id) === String(id) && fingerprint(after.body) === fingerprint(write.body.body), 'Jira comment readback mismatch.');
-      const property = await client.read(`issue/${origin.storyId}/comment/${id}/properties/pom-harness.delivery`);
+      const property = await client.read(`comment/${commentId(id)}/properties/pom-harness.delivery`);
       requireThat(property.key === 'pom-harness.delivery' && fingerprint(property.value) === fingerprint(write.body.properties[0].value), 'Jira comment recovery marker mismatch.');
       const ids = []; function visit(node) {if (node.type === 'mention') ids.push(node.attrs?.id); for (const child of node.content ?? []) visit(child);} visit(after.body);
       requireThat(fingerprint([...new Set(ids)].sort()) === fingerprint(mentions.map(person => person.id).sort()), 'Jira comment mentions differ from the approved accounts.');

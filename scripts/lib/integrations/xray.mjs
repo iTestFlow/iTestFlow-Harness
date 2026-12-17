@@ -381,6 +381,12 @@ export function createXrayAdapter({jira, transport, roots}) {
     return {complete: requests.length === 0, requests};
   }
   async function property(id) {try {return (await jira.read(`issue/${key(id)}/properties/${PROPERTY}`)).value;} catch (error) {if (error.status === 404) return null; throw error;}}
+  function automationSource(item) {
+    // The owned label write can advance both clocks. Every other retained field stays bound.
+    const {labels, updated, ...fields} = item.raw.issue.fields;
+    const {lastModified, ...test} = item.raw.test;
+    return fingerprint({siteUrl: item.siteUrl, project: item.project, key: item.id, nativeId: item.nativeId, fields, test});
+  }
   async function prepareAutomation({before, automated, identity}) {
     requireThat(typeof automated === 'boolean', 'Choose set or clear automation.'); key(before.id);
     requireThat((await readCase(before.id)).fingerprint === before.fingerprint, 'Xray case changed; renew automation approval.');
@@ -388,7 +394,7 @@ export function createXrayAdapter({jira, transport, roots}) {
     const labels = before.labels.filter(label => label !== AUTOMATED_LABEL); if (automated) labels.push(AUTOMATED_LABEL);
     const requests = [nativeRequest('update-automation-status', `issue/${before.id}`, 'PUT', {fields: {labels}}, 'jira')];
     if (automated || prior !== null) requests.push(nativeRequest(automated ? 'set-automation-identity' : 'clear-automation-identity', `issue/${before.id}/properties/${PROPERTY}`, automated ? 'PUT' : 'DELETE', value ?? undefined, 'jira'));
-    return data({kind: 'automation', provider, id: before.id, beforeFingerprint: before.fingerprint, beforeContent: fingerprint({title: before.title, steps: before.steps, preconditions: before.preconditions, description: before.raw.issue.fields.description ?? null}), beforeLabels: before.labels, beforeProperty: prior,
+    return data({kind: 'automation', provider, id: before.id, beforeFingerprint: before.fingerprint, beforeContent: automationSource(before), beforeLabels: before.labels, beforeProperty: prior,
       propertyFingerprint: fingerprint(prior), automated, identity: value, labels, requests});
   }
   async function writeAutomation(plan, delivery) {
@@ -397,13 +403,13 @@ export function createXrayAdapter({jira, transport, roots}) {
   }
   async function verifyAutomation(plan) {
     const item = await readCase(plan.id);
-    requireThat((await automationCompletion(plan, item)).complete, 'Xray automation identity/status readback differs.');
+    requireThat((await automationState(plan, item)).complete, 'Xray automation identity/status readback differs.');
     return item;
   }
-  async function automationCompletion(plan, item) {
-    item ??= await readCase(plan.id);
+  async function automationCompletion(plan) {return automationState(plan, await readCase(plan.id));}
+  async function automationState(plan, item) {
     const current = await property(plan.id), requests = [];
-    requireThat(plan.beforeContent === fingerprint({title: item.title, steps: item.steps, preconditions: item.preconditions, description: item.raw.issue.fields.description ?? null}), 'Xray source changed outside the approved automation update.');
+    requireThat(plan.beforeContent === automationSource(item), 'Xray source changed outside the approved automation update.');
     const actualLabels = fingerprint([...item.labels].sort()), beforeLabels = fingerprint([...plan.beforeLabels].sort()), desiredLabels = fingerprint([...plan.labels].sort());
     requireThat([beforeLabels, desiredLabels].includes(actualLabels) && [fingerprint(plan.beforeProperty), fingerprint(plan.identity)].includes(fingerprint(current)), 'Xray automation mapping changed outside the approved update.');
     if (actualLabels !== desiredLabels) requests.push(...plan.requests.filter(request => request.operation === 'update-automation-status'));

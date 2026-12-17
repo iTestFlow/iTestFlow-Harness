@@ -17,14 +17,16 @@ async function setup(t) {
       if (options.method === 'POST') {
         const body = JSON.parse(options.body); posts.push(body);
         const comment = {id: String(1000 + comments.length), ...body, updated: '2026-10-01T00:00:00Z', author: {accountId: 'account-1'}}; comments.push(comment);
-        if (control.lose) throw Error('response lost'); return Response.json(comment);
+        if (control.lose) throw Error('response lost'); return Response.json(comment, {status: 201});
       }
       return Response.json({comments, startAt: 0, total: comments.length});
     }
-    const match = /^issue\/DEMO-1\/comment\/(\d+)(?:\/properties\/pom-harness.delivery)?$/.exec(path);
-    if (match) {
-      const comment = comments.find(value => value.id === match[1]);
-      return Response.json(path.includes('/properties/') ? comment.properties[0] : comment);
+    const comment = /^issue\/DEMO-1\/comment\/(\d+)$/.exec(path);
+    if (comment) return Response.json(comments.find(value => value.id === comment[1]));
+    const property = /^comment\/(\d+)\/properties\/pom-harness\.delivery$/.exec(path);
+    if (property) {
+      assert.equal(options.method, 'GET'); control.propertyPath = path;
+      return Response.json(comments.find(value => value.id === property[1]).properties[0]);
     }
     if (path === 'mypermissions') return Response.json({permissions: {USER_PICKER: {havePermission: true}}});
     if (path === 'user/viewissue/search') return Response.json([{accountId: 'account-2', displayName: 'A Reviewer', active: true, accountType: 'atlassian'}]);
@@ -41,6 +43,7 @@ test('Jira comments use the shared exact-preview approval and durable readback',
   await assert.rejects(publishRequirementsComment(f.roots, 'checkout', {...options, approval: 'yes'}), /confirmation/);
   const result = await publishRequirementsComment(f.roots, 'checkout', {...options, approval: plan.fingerprint});
   assert.equal(result.mode, 'completed'); assert.equal(result.commentId, '1000'); assert.equal(f.posts.length, 1);
+  assert.equal(f.control.propertyPath, 'comment/1000/properties/pom-harness.delivery');
   assert.deepEqual(f.posts[0], plan.writes[0].body); assert.match(result.url, /focusedCommentId=1000/);
 });
 
@@ -51,6 +54,7 @@ test('Jira uncertain comments reconcile the exact remote marker and never create
   assert.equal((await publishRequirementsComment(f.roots, 'checkout', {...options, approval: plan.fingerprint})).mode, 'reconciliation-required');
   const result = await reconcileRequirementsComment(f.roots, 'checkout', {...options, commentId: '1000'});
   assert.equal(result.mode, 'completed'); assert.equal(f.posts.length, 1);
+  assert.equal(f.control.propertyPath, 'comment/1000/properties/pom-harness.delivery');
 });
 
 test('Jira content changes invalidate approval even when updated timestamp is unchanged', async t => {

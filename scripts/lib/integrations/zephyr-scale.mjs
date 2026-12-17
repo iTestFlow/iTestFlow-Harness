@@ -224,7 +224,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
       requireThat(input.automated === true && row.steps === undefined || Array.isArray(row.steps) && row.steps.length === item.steps.length, 'Every Zephyr manual case step needs an explicit result.');
       const testScriptResults = row.steps?.map(step => ({statusName: mappedStatus(step.outcome, input.stepStatuses ?? input.statuses, statuses), actualResult: step.actual ?? ''}));
       const comment = `${row.comment ?? ''}\n[${input.marker}:${row.caseId}]`, body = {projectKey: config.project, testCaseKey: row.caseId, testCycleKey: input.groupId, statusName, ...(testScriptResults ? {testScriptResults} : {}), comment, automated: input.automated === true};
-      requests.push(nativeRequest('create-result', 'testexecutions', 'POST', body)); desired.push({caseId: row.caseId, nativeId: item.nativeId, beforeFingerprint: item.fingerprint, body});
+      requests.push(nativeRequest('create-result', 'testexecutions', 'POST', body)); desired.push({caseId: row.caseId, nativeId: item.nativeId, beforeFingerprint: item.fingerprint, stepsFingerprint: fingerprint(content(item).steps), body});
     }
     return data({kind: 'results', provider, region: config.testManagement.region, groupId: input.groupId, cycleId: String(cycle.id), marker: input.marker, desired, requests}, 4 * 1024 * 1024);
   }
@@ -250,8 +250,11 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
       const value = await owned(await transport.read(`testexecutions/${identity.id}`));
       requireThat(String(value.id) === String(identity.id) && String(value.testCase?.id) === desired.nativeId && (!value.testCycle?.key || value.testCycle.key === cycle.key)
         && caseFromLink(value.testCase) === desired.caseId && String(value.testCycle?.id) === String(cycle.id) && name(value.testExecutionStatus) === desired.body.statusName && value.comment === desired.body.comment && value.automated === desired.body.automated, 'Zephyr result readback differs from the approved destination or outcome.');
+      const steps = await transport.list(`testexecutions/${identity.id}/teststeps`, {maxItems: 500});
+      requireThat(steps.every(step => step.inline && !step.testCase && typeof step.inline.description === 'string' && typeof step.inline.expectedResult === 'string')
+        && fingerprint(steps.map(({inline}) => ({action: inline.description, data: inline.testData ?? '', expected: inline.expectedResult}))) === desired.stepsFingerprint,
+      'Zephyr execution step content differs from the approved case.');
       if (desired.body.testScriptResults) {
-        const steps = await transport.list(`testexecutions/${identity.id}/teststeps`, {maxItems: 500});
         requireThat(steps.length === desired.body.testScriptResults.length && steps.every((step, index) => name(step.inline?.status) === desired.body.testScriptResults[index].statusName && (step.inline?.actualResult ?? '') === desired.body.testScriptResults[index].actualResult), 'Zephyr step-result readback differs from approved outcomes.');
       }
     }
