@@ -23,7 +23,7 @@ export function validateZephyrCaseFieldSchema(value, config) {
     const select = field.type.startsWith('Select List');
     requireThat(select ? Array.isArray(field.allowedValues) && field.allowedValues.length <= 1000 && field.allowedValues.every(name) && new Set(field.allowedValues).size === field.allowedValues.length
       : field.allowedValues === undefined, `Zephyr field ${field.name} needs its complete native choice list only when it is a select field.`);
-    return {fieldId: field.name, name: field.name, required: field.required, hasDefaultValue: false, operations: ['set'], schema: types[field.type],
+    return {fieldId: field.name, name: field.name, required: field.required, hasDefaultValue: false, operations: ['set'], schema: {...types[field.type], provider: 'zephyr-scale'},
       ...(select ? {allowedValues: field.allowedValues} : {})};
   });
   return {schema: data(value, 1024 * 1024), fields: data(fields, 1024 * 1024)};

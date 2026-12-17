@@ -21,8 +21,8 @@ function fixture({schema = true, fields = definitions, defaults = {Risk: 'High',
     return users.get(accountId) ?? {accountId, active: true};
   }};
   const transport = {
-    read: async route => route.startsWith('projects/') ? {id: 37, jiraProjectId: 10001, key: 'DEMO', enabled: true} : route.endsWith('/links') ? {issues: []} : structuredClone(raw),
-    list: async route => route.endsWith('/attachments') ? [] : structuredClone(steps)
+    read: async route => route.endsWith('/attachments') ? {attachments: []} : route.startsWith('projects/') ? {id: 37, jiraProjectId: 10001, key: 'DEMO', enabled: true} : route.endsWith('/links') ? {issues: []} : structuredClone(raw),
+    list: async route => structuredClone(steps)
   };
   const delivery = {write: async (operation, route, body) => {
     writes.push({operation, route, body: structuredClone(body)});
@@ -86,6 +86,8 @@ test('required unsupported step fields block case creation but not metadata-only
   const f = fixture({requiredStepFields: ['Evidence type']});
   await assert.rejects(f.adapter.prepareCase(f.input), /step.*field|Evidence type/i);
   assert.equal(f.writes.length, 0);
+  const edit = await f.adapter.prepareCase({...f.input, before: await f.adapter.readCase('DEMO-T25'), title: 'Metadata only'});
+  assert.deepEqual(edit.requests.map(item => item.operation), ['update-case']);
   const plan = await f.adapter.prepareAutomation({before: await f.adapter.readCase('DEMO-T25'), automated: false});
   assert.equal(plan.requests.length, 1); assert.equal(plan.requests[0].method, 'PUT');
   assert.deepEqual(plan.requests[0].body.customFields, f.raw.customFields);
@@ -112,6 +114,8 @@ test('automation binds and rechecks schema while preserving complete fields and 
   Object.assign(f.raw, structuredClone(plan.requests[0].body));
   assert.equal((await f.adapter.automationCompletion(plan)).complete, true);
   await f.adapter.verifyAutomation(plan);
+  f.steps[0].inline.description = 'unapproved';
+  await assert.rejects(f.adapter.verifyAutomation(plan), /steps changed/);
 });
 
 test('native field types keep date, decimal, multiselect and account ID wire values', async () => {
@@ -172,4 +176,14 @@ test('Zephyr user fields require exact active Jira users at preview and before d
   f.users.set(accountId, {accountId, active: false});
   await assert.rejects(f.adapter.writeCase(plan, f.delivery), /user|Owner|active/i);
   assert.equal(f.writes.length, 0);
+});
+
+test('Zephyr text fields retain native strings and empty multi-choice inputs cannot be created', async () => {
+  const f = fixture({fields: [...definitions, {name: 'description', type: 'Text Field (Multi-Line)', required: false},
+    {name: 'Choices', type: 'Select List (Multi-Choice)', required: false, allowedValues: ['One', 'Two']}]});
+  const plan = await f.adapter.prepareCase({...f.input, nativeFields: {description: 'Native text', Choices: ['One']}});
+  assert.equal(plan.requests[0].body.customFields.description, 'Native text');
+  await assert.rejects(f.adapter.prepareCase({...f.input, nativeFields: {Choices: []}}), /empty selection/);
+  delete f.raw.priority;
+  await assert.rejects(f.adapter.prepareCase({...f.input, before: await f.adapter.readCase('DEMO-T25')}), /priority/);
 });

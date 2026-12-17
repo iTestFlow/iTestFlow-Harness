@@ -1,5 +1,5 @@
 import {data, fingerprint, requireThat} from '../execution-core/data.mjs';
-import {capabilities, desiredCase, verifiedContent, automationIdentity, mappedStatus, validateResults, nativeRequest, writeRequest, testManagementDelivery} from './test-management-common.mjs';
+import {capabilities, content, desiredCase, verifiedContent, automationIdentity, mappedStatus, validateResults, nativeRequest, writeRequest, testManagementDelivery} from './test-management-common.mjs';
 import {nativeFieldValues, sameFieldValue, validateNativeFields} from './native-fields.mjs';
 import {validateZephyrCaseFieldSchema} from './zephyr-fields.mjs';
 
@@ -28,8 +28,10 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     const steps = [];
     for (const step of rawSteps) {
       requireThat(numberId(step.id) && step.inline && !step.testCase && !step.inline.reflectRef && !step.inline.testDataRowNumber && !Object.keys(step.inline.customFields ?? {}).length && !(step.attachments?.length), 'Zephyr called, parameterized, custom or attached steps are unsupported; preserve them for native review.');
-      const attachments = await transport.list(`testcases/${id}/teststeps/${step.id}/attachments`, {maxItems: 500});
-      requireThat(attachments.length === 0, 'Zephyr step attachments are unsupported for an overwrite; preserve them for native review.');
+      const {attachments} = await transport.read(`testcases/${id}/teststeps/${step.id}/attachments`);
+      requireThat(Array.isArray(attachments) && attachments.length === 0, 'Zephyr step attachments are unsupported for an overwrite; preserve them for native review.');
+      // A newly created case starts with one empty inline placeholder.
+      if (allowEmpty && rawSteps.length === 1 && [step.inline.description, step.inline.testData, step.inline.expectedResult].every(value => value == null || value === '')) continue;
       requireThat(typeof step.inline.description === 'string' && typeof step.inline.expectedResult === 'string', 'Zephyr step content is incomplete.');
       steps.push({id: String(step.id), action: step.inline.description, data: step.inline.testData ?? '', expected: step.inline.expectedResult});
     }
@@ -60,8 +62,9 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     }
     const cycles = [];
     if (kind === 'plan') {
-      key(id, 'P'); await owned(await transport.read(`testplans/${id}`)); const links = await transport.read(`testplans/${id}/links`);
-      requireThat(Array.isArray(links.testCycles) && links.testCycles.length <= 100, 'Zephyr plan cycle links are incomplete.');
+      key(id, 'P'); const plan = await owned(await transport.read(`testplans/${id}`)), links = plan.links;
+      requireThat(plan.key === id && numberId(plan.id) && Array.isArray(links?.testCycles) && links.testCycles.length <= 100
+        && new Set(links.testCycles.map(link => String(link.testCycleId))).size === links.testCycles.length, 'Zephyr plan identity or cycle links are incomplete.');
       for (const link of links.testCycles) {requireThat(numberId(link.testCycleId), 'Invalid Zephyr linked cycle.'); cycles.push(String(link.testCycleId));}
     } else cycles.push(key(id, 'R'));
     const selected = new Map();
@@ -84,6 +87,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
   }
   function metadata(before, changes) {
     const raw = structuredClone(before.raw.case);
+    requireThat(numberId(raw.priority?.id) && numberId(raw.status?.id), 'Zephyr updates require priority and status identities.');
     for (const name of ['createdOn', 'testScript', 'links', 'self']) delete raw[name];
     return {...raw, ...changes};
   }
@@ -101,6 +105,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     const {schema, fields} = validateZephyrCaseFieldSchema(config.testManagement.caseFieldSchema, config), creating = !before;
     if (steps) requireThat(schema.requiredStepFields.length === 0, `Required Zephyr step fields need native review before writing steps: ${schema.requiredStepFields.join(', ')}.`);
     const customFields = {...nativeFieldValues(creating ? config.testManagement.caseFields ?? {} : before.raw.case.customFields ?? {}), ...nativeFieldValues(overrides ?? {})};
+    if (creating) for (const [name, value] of Object.entries(customFields)) requireThat(!Array.isArray(value) || value.length > 0, `Zephyr field ${name} cannot be an empty selection on creation.`);
     if (!creating) for (const field of fields) {
       const value = customFields[field.fieldId];
       if (!field.required && (value == null || typeof value === 'string' && !value.trim() || Array.isArray(value) && !value.length)) customFields[field.fieldId] = null;
@@ -113,7 +118,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     requireThat(plan.region === config.testManagement.region, 'Approved Zephyr region changed.');
     const {schema, fields} = validateZephyrCaseFieldSchema(config.testManagement.caseFieldSchema, config);
     requireThat(fingerprint(schema) === plan.fieldSchemaFingerprint, 'Zephyr case field schema changed after approval; review the fields and renew approval.');
-    if (plan.kind === 'case') requireThat(schema.requiredStepFields.length === 0, 'Required Zephyr step fields need native review before writing steps.');
+    if (plan.kind === 'case' && (!plan.id || plan.requests.some(item => item.operation === 'write-case-steps'))) requireThat(schema.requiredStepFields.length === 0, 'Required Zephyr step fields need native review before writing steps.');
     const fieldReview = validateNativeFields(fields, plan.requests[0].body.customFields, {creating: plan.kind === 'case' && !plan.id, label: 'Zephyr case'});
     await activeUsers(schema, plan.requests[0].body.customFields, fieldReview);
   }
@@ -128,12 +133,13 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     return requests;
   }
   async function prepareCase(input) {
-    const desired = desiredCase(input), {customFields, ...fieldApproval} = await reviewedFields(input.before, input.nativeFields, {steps: true});
+    const desired = desiredCase(input), steps = !input.before || fingerprint(content(input.before).steps) !== fingerprint(desired.steps);
+    const {customFields, ...fieldApproval} = await reviewedFields(input.before, input.nativeFields, {steps});
     requireThat(desired.labels.length <= 50, 'Zephyr cases support at most 50 labels.'); await projectIdentity();
     const before = input.before;
     if (before) {key(before.id); const fresh = await readCase(before.id); requireThat(before.fingerprint === fresh.fingerprint, 'Zephyr case changed; refresh and renew approval.');}
     let story; if (input.storyKey) {story = await jira.issue(input.storyKey); requireThat(numberId(story.id), 'Jira story identity is incomplete.');}
-    const requests = before ? [nativeRequest('update-case', `testcases/${before.id}`, 'PUT', metadata(before, {name: desired.title, labels: desired.labels, customFields})), ...stepRequests(before.id, desired)]
+    const requests = before ? [nativeRequest('update-case', `testcases/${before.id}`, 'PUT', metadata(before, {name: desired.title, labels: desired.labels, customFields})), ...(steps ? stepRequests(before.id, desired) : [])]
       : [nativeRequest('create-case', 'testcases', 'POST', {projectKey: config.project, name: desired.title, labels: desired.labels, customFields})];
     return data({kind: 'case', provider, region: config.testManagement.region, ...fieldApproval, ...(before ? {id: before.id, beforeFingerprint: before.fingerprint, beforeCase: {metadata: metadata(before, {labels: [...before.labels].sort()}), steps: before.steps}} : {}), marker: input.marker, desired, requests,
       ...(story ? {storyKey: story.key, storyId: String(story.id)} : {})}, 4 * 1024 * 1024);
@@ -175,7 +181,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
   }
   async function caseCompletion(plan, id) {
     requireThat((!plan.id || plan.id === id) && plan.provider === provider && plan.kind === 'case', 'Completion requires the original native case plan and identity.');
-    const current = await readCase(id, {allowEmpty: true});
+    const current = await readCase(id, {allowEmpty: !plan.id});
     let requests;
     if (plan.id) {
       requireThat(plan.beforeCase, 'Zephyr case recovery requires its original snapshot.');
@@ -288,12 +294,14 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     const {customFields, ...fieldApproval} = await reviewedFields(before);
     requireThat((await readCase(before.id)).fingerprint === before.fingerprint, 'Zephyr case changed; renew automation approval.');
     const value = automated ? automationIdentity(identity) : null, labels = before.labels.filter(label => label !== AUTOMATED_LABEL); if (automated) labels.push(AUTOMATED_LABEL);
+    requireThat(labels.length <= 50, 'Zephyr cases support at most 50 labels.');
     const desired = {labels, objective: automationObjective(before, value), customFields};
     return data({kind: 'automation', provider, region: config.testManagement.region, ...fieldApproval, id: before.id, beforeFingerprint: before.fingerprint, stepsFingerprint: fingerprint(before.steps), automated, identity: value, desired, requests: [nativeRequest('update-automation', `testcases/${before.id}`, 'PUT', metadata(before, desired))]});
   }
   async function writeAutomation(plan, delivery) {await unchangedSchema(plan); requireThat((await readCase(plan.id)).fingerprint === plan.beforeFingerprint, 'Zephyr case changed after automation preview.'); for (const request of plan.requests) {await unchangedSchema(plan); await writeRequest(delivery, request);} return plan.id;}
   async function verifyAutomation(plan) {
     const current = await readCase(plan.id), approved = plan.requests[0].body;
+    requireThat(plan.stepsFingerprint === fingerprint(current.steps), 'Zephyr case steps changed outside the approved automation update.');
     requireThat(fingerprint(metadata(current, {labels: [...current.labels].sort()})) === fingerprint({...approved, labels: [...approved.labels].sort()}), 'Zephyr automation identity/status or preserved metadata readback differs.'); return current;
   }
   async function automationCompletion(plan) {

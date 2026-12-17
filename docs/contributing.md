@@ -61,13 +61,20 @@ or weaken rules to hide new violations.
 | Runtimes | test:browser, test:api, test:database, test:postgresql, test:mysql, test:sequential, test:parallel |
 | DB schema discovery/persistence | test:db-discovery |
 | Hosts/workflow | test:hosts, test:workflow |
-| ADO | test:integrations, test:fetch |
+| Azure DevOps, Jira, Xray and Zephyr Scale | test:integrations, test:fetch (Azure) |
 | Generation/reporting | test:generation, test:reporting, test:allure |
 | Manual execution | test:execute |
 
 Use `npm run <name>`. Focused counts are subsets, not added coverage. Independent
 [framework review](../.agents/skills/framework-review/SKILL.md) checks conventions and
 semantic ownership. Retain exact findings/attempts; unperformed/unavailable gates stay incomplete.
+
+The [provider acceptance baseline](tracker-providers.md#validation-and-native-limits)
+requires official contract review, mocked responses, deterministic integration
+tests and installed-consumer regression. Include the existing provider tests in
+the full suite once. Live tenant checks are optional community work and require
+separate authorization. CI, merge and roadmap work need no provider credentials
+or paid subscriptions.
 
 ## Installed package and platform checks
 

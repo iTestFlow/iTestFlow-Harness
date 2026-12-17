@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fixture} from './fixtures/execution-core.mjs';
 import {createTestManagement} from '../scripts/lib/integrations/test-management.mjs';
-import {xrayIssueType, xrayMetadataList, xrayEditMetadata, zephyrRiskSchema} from './fixtures/native-case-fields.mjs';
+import {xrayStepSettings, xrayIssueType, xrayMetadataList, xrayEditMetadata, zephyrRiskSchema} from './fixtures/native-case-fields.mjs';
 
 const marker = 'pom-harness-0123456789abcdef', siteUrl = 'https://example.atlassian.net';
 const nativeJira = key => ({key, project: {id: '10001', key: 'DEMO', self: siteUrl + '/rest/api/2/project/10001'}, issuetype: xrayIssueType});
@@ -16,16 +16,20 @@ function jiraFixture(provider = 'xray') {
     projectIdentity: async () => ({id: '10001', key: 'DEMO', name: 'Demo'}),
     list: async route => xrayMetadataList(route),
     issue: async key => key === 'DEMO-100' ? {id: '10100', key, fields: {project: {id: '10001', key: 'DEMO'}}} : structuredClone(issue),
-    read: async route => {if (route.endsWith('/editmeta')) return xrayEditMetadata(); if (route.startsWith('mypermissions?')) return {permissions: {CREATE_ISSUES: {havePermission: true}, EDIT_ISSUES: {havePermission: true}}}; if (route.includes('/properties/')) {if (properties.has(route)) return {value: properties.get(route)}; throw Object.assign(new Error('not found'), {status: 404});} throw new Error(`Unexpected read ${route}`);}};
+    read: async route => {if (route.endsWith('/editmeta')) return xrayEditMetadata(); if (route.startsWith('mypermissions?')) return {permissions: {LINK_ISSUES: {havePermission: true}, CREATE_ISSUES: {havePermission: true}, EDIT_ISSUES: {havePermission: true}}}; if (route.includes('/properties/')) {if (properties.has(route)) return {value: properties.get(route)}; throw Object.assign(new Error('not found'), {status: 404});} throw new Error(`Unexpected read ${route}`);}};
   return {jira, issue, properties};
 }
 function xrayFixture() {
   const {jira, issue, properties} = jiraFixture(), raw = structuredClone(testValue), requests = [];
-  const run = {id: 'run-9', lastModified: '2026-10-28', comment: '', status: {name: 'TODO'}, test: {issueId: '10003'}, testExecution: {issueId: '10100'}, parameters: [],
+  const run = {id: 'run-9', lastModified: '2026-10-28', comment: '', status: {name: 'TODO'}, test: {issueId: '10003'}, testExecution: {issueId: '10100'}, parameters: [], iterations: {total: 0}, preconditions: {total: 0, results: []},
     steps: [{id: 'run-step-1', action: 'Buy', data: '', result: 'Order created', actualResult: '', status: {name: 'TODO'}}]};
   const transport = {query: async (query) => {
+    if (query.includes('getProjectSettings')) return xrayStepSettings();
     if (query.includes('getStatuses')) return {getStatuses: [{name: 'PASSED'}, {name: 'FAILED'}], getStepStatuses: [{name: 'PASSED'}, {name: 'FAILED'}]};
-    if (query.includes('getTestRun')) return {getTestRun: structuredClone(run)};
+    if (query.includes('getTestRun')) {
+      assert.match(query, /iterations\(limit:1\)/); assert.match(query, /preconditionRef \{ issueId \}/);
+      return {getTestRun: structuredClone(run)};
+    }
     if (query.includes('getTests(')) return {getTests: {total: 1, start: 0, results: [{issueId: raw.issueId, jira: structuredClone(raw.jira)}]}};
     if (query.includes('getTest(')) return {getTest: structuredClone(raw)};
     throw new Error(`Unexpected query ${query}`);
@@ -49,13 +53,13 @@ function zephyrFixture() {
   const {jira} = jiraFixture('zephyr-scale'), raw = {id: 25, key: 'DEMO-T25', name: 'Buy', objective: 'Business goal', precondition: 'Signed in', project: {id: 37}, priority: {id: 2}, status: {id: 1}, labels: ['team'], customFields: {Risk: 'High'}}, requests = [];
   const steps = [{id: 10, inline: {description: 'Buy', testData: '', expectedResult: 'Order created', customFields: {}}}], statuses = [{id: 1, name: 'Pass'}, {id: 2, name: 'Fail'}], executions = new Map();
   const transport = {base: 'https://eu.api.zephyrscale.smartbear.com/v2/', read: async route => {
+    if (route.endsWith('/attachments')) return {attachments: []};
     if (route === 'projects/DEMO') return {id: 37, jiraProjectId: 10001, key: 'DEMO', enabled: true};
     if (route === 'testcases/DEMO-T25') return structuredClone(raw);
     if (route === 'testcycles/DEMO-R1') return {id: 19, key: 'DEMO-R1', project: {id: 37}};
     if (route.startsWith('testexecutions/')) return structuredClone(executions.get(route.split('/')[1])?.value);
     throw new Error(`Unexpected read ${route}`);
   }, list: async route => {
-    if (route.endsWith('/attachments')) return [];
     if (route === 'testcases/DEMO-T25/teststeps') return structuredClone(steps);
     if (route.startsWith('statuses?')) return statuses;
     if (route.startsWith('testexecutions?')) return [...executions.values()].map(item => structuredClone(item.value));
@@ -86,7 +90,9 @@ test('Xray set/clear retains manual test type and unrelated labels while verifyi
   await adapter.writeAutomation(set, delivery); await adapter.verifyAutomation(set);
   assert.equal(raw.testType.name, 'Manual'); assert.deepEqual(issue.fields.labels, ['team', 'pom-harness-automated']);
   assert.deepEqual(properties.get('issue/DEMO-2/properties/pom-harness.automation'), {version: 1, automated: true, ...identity});
-  issue.fields.labels.push('other-team');
+  issue.fields.labels.reverse(); await adapter.verifyAutomation(set);
+  issue.fields.summary = 'Changed'; await assert.rejects(adapter.verifyAutomation(set), /source changed/);
+  issue.fields.summary = 'Buy'; issue.fields.labels.push('other-team');
   const clear = await adapter.prepareAutomation({before: await adapter.readCase('DEMO-2'), automated: false});
   await adapter.writeAutomation(clear, delivery); await adapter.verifyAutomation(clear);
   assert.deepEqual(issue.fields.labels, ['team', 'other-team']); assert.equal(properties.size, 0);
@@ -102,6 +108,8 @@ test('Xray existing case recovery resumes the exact missing update/add/remove su
   assert.deepEqual(missing.requests.map(row => row.operation), ['update-case-step', 'add-case-step', 'add-case-step']);
   for (const row of missing.requests) await delivery.write(row.operation, row.channel + '/' + row.route, row.body);
   await adapter.verifyCase(plan, 'DEMO-2');
+  raw.preconditions = {total: 1, results: [{issueId: '7', projectId: '10001', definition: 'New setup', lastModified: '2026-11-02', preconditionType: {name: 'Manual'}}]};
+  await assert.rejects(adapter.verifyCase(plan, 'DEMO-2'), /preconditions changed/);
   const reduced = await adapter.prepareCase({before: await adapter.readCase('DEMO-2'), title: 'Buy one', marker, steps: [{action: 'Buy one', expected: 'One order'}]});
   for (const row of reduced.requests.slice(0, 3)) await delivery.write(row.operation, row.channel + '/' + row.route, row.body);
   const trailing = await adapter.caseCompletion(reduced, 'DEMO-2');
@@ -203,12 +211,17 @@ test('Zephyr partial discovery returns only verified results and leaves a missin
 
 test('lost Xray creation response records intent only at actual mutation and never retries', async t => {
   const {roots} = fixture(t), {jira} = jiraFixture(); let creates = 0, delivery;
-  jira.read = async route => route.startsWith('mypermissions?') ? {permissions: {CREATE_ISSUES: {havePermission: true}}} : {issueLinkTypes: [{id: '1', outward: 'tests', inward: 'is tested by'}]};
+  jira.read = async route => route.startsWith('mypermissions?') ? {permissions: {LINK_ISSUES: {havePermission: true}, CREATE_ISSUES: {havePermission: true}}} : {issueLinkTypes: [{id: '1', outward: 'tests', inward: 'is tested by'}]};
   const adapter = createTestManagement({jira, roots, resolveCredentials: () => ({clientId: '<synthetic>', clientSecret: '<synthetic-secret>'}), fetchImpl: async (url, options) => {
     const events = delivery ? readFileSync(join(roots.projectRoot, delivery.receipt), 'utf8').trim().split('\n').map(JSON.parse) : [];
     if (url.endsWith('/authenticate')) {assert.equal(events.filter(row => row.event === 'dispatching').length, 0); return new Response(JSON.stringify('<synthetic-access>'));}
+    if (options.body.includes('getProjectSettings')) return Response.json({data: xrayStepSettings()});
     if (options.body.includes('getCoverableIssue')) return new Response(JSON.stringify({data: {getCoverableIssue: {issueId: '10100', jira: nativeJira('DEMO-100')}}}));
     if (options.body.includes('getTests(')) return new Response(JSON.stringify({data: {getTests: {total: 1, start: 0, results: [{issueId: '10003', jira: nativeJira('DEMO-2')}]}}}));
+    const {query, variables} = JSON.parse(options.body);
+    assert.match(query, /createTest\(testType:\{name:"Manual"\},steps:\$steps,jira:\$jira\)/);
+    assert.deepEqual(variables.steps, [{action: 'Buy', data: '', result: 'Order created'}]);
+    assert.deepEqual(variables.jira.fields, {summary: 'Buy', labels: [marker], project: {id: '10001'}, issuetype: {id: xrayIssueType.id}});
     creates++; assert.equal(events.at(-1).event, 'dispatching'); throw new Error('connection lost after server accepted create');
   }});
   const plan = await adapter.prepareCase({title: 'Buy', steps: [{action: 'Buy', expected: 'Order created'}], storyKey: 'DEMO-100', marker});
@@ -267,4 +280,20 @@ test('Zephyr rejects changed cycle or region before any write and validates cycl
   await adapter.writeResults(plan, delivery);
   executions.get('100').value.testCycle.id = 20;
   await assert.rejects(adapter.groupCases({kind: 'cycle', id: 'DEMO-R1'}), /different Zephyr cycle/);
+});
+
+test('Xray overall-only publication verifies the unchanged run steps, setup and iterations', async () => {
+  const {adapter, delivery, run} = xrayFixture();
+  const input = {automated: true, groupId: 'DEMO-100', marker, statuses: {PASS: 'PASSED'}, results: [{caseId: 'DEMO-2', outcome: 'PASS'}]};
+  run.iterations.total = 1; await assert.rejects(adapter.prepareResults(input), /parameterized/); run.iterations.total = 0;
+  run.preconditions = {total: 1, results: [{preconditionRef: {issueId: '5'}, definition: 'Other'}]};
+  await assert.rejects(adapter.prepareResults(input), /preconditions differ/);
+  run.preconditions = {total: 0, results: []};
+  const plan = await adapter.prepareResults(input); await adapter.writeResults(plan, delivery);
+  assert.deepEqual(await adapter.verifyResults(plan), [{caseId: 'DEMO-2', id: 'run-9'}]);
+  const [step] = run.steps;
+  for (const steps of [[], [{...step, id: 'other'}], [{...step, result: 'Different'}], [{...step, status: {name: 'PASSED'}}]]) {
+    run.steps = steps; await assert.rejects(adapter.verifyResults(plan), /readback differs/);
+    await assert.rejects(adapter.resultCompletion(plan), /changed/);
+  }
 });

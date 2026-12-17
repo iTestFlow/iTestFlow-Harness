@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {xrayStepSettings} from './fixtures/native-case-fields.mjs';
 import {createXrayAdapter} from '../scripts/lib/integrations/xray.mjs';
 
 const siteUrl = 'https://example.atlassian.net', marker = 'pom-harness-0123456789abcdef';
@@ -21,10 +22,11 @@ function fixture({nativeTypes = ['10010'], configuration = {}, fields = []} = {}
     read: async route => {
       if (route === 'issueLinkType') return {issueLinkTypes: [{id: 'link-1', outward: 'tests', inward: 'is tested by'}]};
       if (route === 'issue/DEMO-2/editmeta') return {fields: Object.fromEntries(state.schema.map(({fieldId, ...value}) => [fieldId, value]))};
-      if (route.startsWith('mypermissions?')) return {permissions: {CREATE_ISSUES: {havePermission: true}, EDIT_ISSUES: {havePermission: true}}};
+      if (route.startsWith('mypermissions?')) return {permissions: {LINK_ISSUES: {havePermission: true}, CREATE_ISSUES: {havePermission: true}, EDIT_ISSUES: {havePermission: true}}};
       throw new Error('Unexpected read ' + route);
     }};
   const transport = {query: async (query, variables) => {
+    if (query.includes('getProjectSettings')) return xrayStepSettings();
     if (query.includes('getTests(')) return {getTests: {start: variables.start, total: state.nativeTypes.length, results: state.nativeTypes.slice(variables.start, variables.start + 100).map((id, index) => ({issueId: String(10003 + variables.start + index), jira: nativeJira('DEMO-' + (2 + variables.start + index), {...issueType, id})}))}};
     if (query.includes('getCoverableIssue')) return {getCoverableIssue: {issueId: '10002', jira: nativeJira('DEMO-1')}};
     if (query.includes('getTest(')) return {getTest: {issueId: '10003', projectId: '10001', jira: nativeJira('DEMO-2'), lastModified: '2026-10-30T00:00:00Z', testType: {name: 'Manual'}, dataset: null, steps: structuredClone(state.steps), preconditions: {total: 0, results: []}}};
@@ -138,17 +140,18 @@ test('Xray supplied user fields validate active exact accounts and refresh assig
   await assert.rejects(context.adapter.prepareCase({...input, nativeFields: {customfield_10001: 'value', customfield_10004: [{accountId: 'reviewer-1'}]}}), /account|active/);
 });
 
-test('Xray accepts required Jira description and protects its approved edit during recovery', async () => {
-  const {adapter, state, delivery} = fixture({fields: [field('description', 'string', {required: true})]});
+for (const name of ['description', 'environment']) test(`Xray requires Jira documents for ${name} and protects the approved edit during recovery`, async () => {
+  const {adapter, state, delivery} = fixture({fields: [field(name, 'string', {required: true})]});
   const description = {version: 1, type: 'doc', content: [{type: 'paragraph', content: [{type: 'text', text: 'Source context'}]}]};
-  const created = await adapter.prepareCase({...input, nativeFields: {customfield_10001: 'value', description}});
+  await assert.rejects(adapter.prepareCase({...input, nativeFields: {customfield_10001: 'value', [name]: 'plain'}}), /type/);
+  const created = await adapter.prepareCase({...input, nativeFields: {customfield_10001: 'value', [name]: description}});
   await adapter.writeCase(created, delivery); await adapter.verifyCase(created, 'DEMO-2');
   const before = await adapter.readCase('DEMO-2'), changed = {...description, content: [{type: 'paragraph', content: [{type: 'text', text: 'Reviewed context'}]}]};
-  const edit = await adapter.prepareCase({...input, before, nativeFields: {description: changed}});
+  const edit = await adapter.prepareCase({...input, before, nativeFields: {[name]: changed}});
   const first = edit.requests[0]; await delivery.write(first.operation, first.route, first.body);
   assert.equal((await adapter.caseCompletion(edit, before.id)).complete, true);
-  state.fields.description = description;
-  await assert.rejects(adapter.verifyCase(edit, before.id), /field description/);
+  state.fields[name] = description;
+  await assert.rejects(adapter.verifyCase(edit, before.id), new RegExp('field ' + name));
 });
 
 test('Xray resolution survives create, edit and partial recovery readback', async () => {
@@ -183,4 +186,23 @@ test('Xray verifies exposed creation defaults against the approved metadata valu
   state.fields.customfield_10001 = 'approved-default'; await adapter.verifyCase(plan, 'DEMO-2');
   state.fields.customfield_10001 = 'different-default';
   await assert.rejects(adapter.verifyCase(plan, 'DEMO-2'), /field customfield_10001/);
+});
+
+test('Xray binds Jira link permission and current native step fields before creation and recovery', async () => {
+  const {adapter, transport, jira, delivery, state} = fixture(), query = transport.query, read = jira.read;
+  const settings = xrayStepSettings(), fields = settings.getProjectSettings.testStepSettings.fields;
+  transport.query = async (document, variables) => document.includes('getProjectSettings') ? settings : query(document, variables);
+  const draft = {...input, nativeFields: {customfield_10001: 'value'}}, plan = await adapter.prepareCase(draft);
+  fields[1].required = true;
+  await assert.rejects(adapter.prepareCase(draft), /requires Data/);
+  await assert.rejects(adapter.writeCase(plan, delivery), /requires Data/);
+  fields[1].required = false; fields[2].disabled = true;
+  await assert.rejects(adapter.prepareCase(draft), /disabled/);
+  fields[2].disabled = false; fields.push({id: '4', name: 'Evidence', required: true, disabled: false});
+  await assert.rejects(adapter.prepareCase(draft), /custom step/);
+  fields.pop();
+  jira.read = async route => route === 'mypermissions?issueKey=DEMO-1&permissions=LINK_ISSUES' ? {permissions: {LINK_ISSUES: {havePermission: false}}} : read(route);
+  await assert.rejects(adapter.prepareCase(draft), /link permission/);
+  await assert.rejects(adapter.writeCase(plan, delivery), /link permission/);
+  assert.equal(state.fields.summary, 'Original');
 });

@@ -60,7 +60,7 @@ export function createJiraClient({configuration, roots, resolveEmail, resolveCre
           const header = response.headers.get('retry-after'), seconds = header === null ? NaN : Number(header);
           const retryMs = header === null ? 250 * 2 ** attempt : Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : Math.max(0, Date.parse(header) - Date.now());
           const error = new JiraError(response.status === 429 ? 'rate-limited' : 'service-unavailable', response.status);
-          if (method !== 'GET' || attempt >= 2 || !Number.isFinite(retryMs) || retryMs >= deadline - Date.now()) throw error;
+          if (method !== 'GET' && !(method === 'POST' && route === 'search/jql' && !beforeDispatch) || attempt >= 2 || !Number.isFinite(retryMs) || retryMs >= deadline - Date.now()) throw error;
           await response.body?.cancel().catch(() => {}); response = undefined;
           await delay(retryMs, undefined, {signal: controller.signal}); continue;
         }
@@ -70,6 +70,8 @@ export function createJiraClient({configuration, roots, resolveEmail, resolveCre
         const chunks = []; let length = 0;
         for await (const chunk of response.body ?? []) {length += chunk.length; if (length > config.maxResponseBytes) throw new JiraError('response-too-large'); chunks.push(chunk);}
         const bytes = Buffer.concat(chunks); if (binary) return bytes;
+        if (!length && (method === 'POST' && route === 'issueLink' && response.status === 201
+          || method === 'PUT' && /^issue\/[^/]+\/properties\/[^/]+$/.test(route) && [200, 201].includes(response.status))) return undefined;
         let data; try {data = JSON.parse(bytes.toString('utf8'));} catch {throw new JiraError('invalid-json');}
         if (!data || typeof data !== 'object') throw new JiraError('invalid-json');
         return data;
@@ -114,14 +116,19 @@ export function createJiraClient({configuration, roots, resolveEmail, resolveCre
   }
   async function list(route, {itemsKey = 'values', maxPages = 100, maxItems = 10000, pageSize = 100} = {}) {
     destination(route); requireValue(/^[A-Za-z][A-Za-z0-9]*$/.test(itemsKey) && Number.isInteger(maxPages) && maxPages > 0 && maxPages <= 100 && Number.isInteger(maxItems) && maxItems > 0 && maxItems <= 10000 && Number.isInteger(pageSize) && pageSize > 0 && pageSize <= 100, 'Invalid Jira pagination bounds.');
-    await projectIdentity(); const values = [], seen = new Set(); let startAt = 0;
+    await projectIdentity(); const values = [], seen = new Set(), ids = new Set(); let startAt = 0, total;
     for (let page = 0; page < maxPages; page++) {
       const url = new URL(destination(route)); url.searchParams.set('startAt', String(startAt)); url.searchParams.set('maxResults', String(pageSize));
       const data = await send(url.href.slice(base.length));
-      const rows = Array.isArray(data) ? data : data[itemsKey]; requireValue(Array.isArray(rows), 'Jira list response is incomplete.');
+      const rows = data[itemsKey]; requireValue(Array.isArray(rows) && rows.length <= pageSize, 'Jira list response is incomplete.');
       requireValue(values.length + rows.length <= maxItems, 'Jira list exceeds bounded scope.');
       const signature = hash(rows); requireValue(!seen.has(signature), 'Jira pagination did not advance.'); seen.add(signature); values.push(...rows);
-      if (Array.isArray(data)) return values;
+      for (const row of rows) {
+        const id = row?.id ?? row?.fieldId;
+        if (id != null) {requireValue(!ids.has(String(id)), 'Jira pagination contains duplicate identities.'); ids.add(String(id));}
+      }
+      total ??= data.total;
+      requireValue(data.total === total && !(data.isLast === false && total === values.length), 'Jira pagination contradicts its total.');
       requireValue(data.startAt === undefined || data.startAt === startAt, 'Jira pagination offset mismatch.');
       if (data.total !== undefined) requireValue(Number.isSafeInteger(data.total) && data.total >= values.length && data.total <= maxItems, 'Jira list total is incomplete or exceeds its bound.');
       const complete = data.isLast === true || data.total === values.length;

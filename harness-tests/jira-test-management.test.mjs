@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createTestManagement} from '../scripts/lib/integrations/test-management.mjs';
 import {createPluginClient, PluginError} from '../scripts/lib/integrations/plugin-client.mjs';
 import {desiredCase} from '../scripts/lib/integrations/test-management-common.mjs';
-import {xrayIssueType, xrayMetadataList, xrayEditMetadata, zephyrRiskSchema} from './fixtures/native-case-fields.mjs';
+import {xrayStepSettings, xrayIssueType, xrayMetadataList, xrayEditMetadata, zephyrRiskSchema} from './fixtures/native-case-fields.mjs';
 
 const siteUrl = 'https://example.atlassian.net';
 function jira(provider = 'xray') {
@@ -67,14 +67,19 @@ test('Xray does not treat omitted preconditions as an empty collection', async (
 
 test('Zephyr discovers an interrupted empty creation and proposes only its original missing steps/link', async () => {
   const marker = 'pom-harness-0123456789abcdef', current = {...zcase, labels: [marker]}, steps = [], links = [];
-  const transport = {read: async route => route.startsWith('projects/') ? zproject : route.endsWith('/links') ? {issues: links} : current,
-    list: async route => route.startsWith('testcases?') ? [current] : route.endsWith('/attachments') ? [] : steps};
+  const transport = {read: async route => route.endsWith('/attachments') ? {attachments: []} : route.startsWith('projects/') ? zproject : route.endsWith('/links') ? {issues: links} : current,
+    list: async route => route.startsWith('testcases?') ? [current] : steps};
   const adapter = createTestManagement({jira: jira('zephyr-scale'), transport}), plan = await adapter.prepareCase({title: 'Buy', steps: [{action: 'Buy', expected: 'Order created'}], storyKey: 'DEMO-1', marker});
   assert.equal((await adapter.findCase(marker)).id, 'DEMO-T25');
   await assert.rejects(adapter.readCase('DEMO-T25'), /no executable/);
   const missing = await adapter.caseCompletion(plan, 'DEMO-T25');
   assert.deepEqual(missing.requests.map(item => item.operation), ['write-case-steps', 'link-case-story']);
   assert.equal(missing.requests[0].body.mode, 'OVERWRITE');
+  steps.push({id: 1, inline: {description: null, testData: null, expectedResult: null}});
+  assert.deepEqual(await adapter.caseCompletion(plan, 'DEMO-T25'), missing);
+  steps[0].inline.testData = 'preserve';
+  await assert.rejects(adapter.caseCompletion(plan, 'DEMO-T25'), /content|prefix/);
+  steps.length = 0;
   steps.push({id: 10, inline: {description: 'Buy', testData: '', expectedResult: 'Order created'}});
   assert.deepEqual((await adapter.caseCompletion(plan, 'DEMO-T25')).requests.map(item => item.operation), ['link-case-story']);
   links.push({issueId: 10002}); assert.equal((await adapter.caseCompletion(plan, 'DEMO-T25')).complete, true);
@@ -88,9 +93,9 @@ test('Xray creation completion only proposes an absent approved story link', asy
   const marker = 'pom-harness-0123456789abcdef', client = jira(), item = await client.issue('DEMO-2');
   item.fields.labels = [marker]; item.fields.issuelinks = [];
   client.issue = async key => key === 'DEMO-1' ? {id: '10002', key, fields: {project: {id: '10001', key: 'DEMO'}}} : item;
-  client.read = async route => route.endsWith('/editmeta') ? xrayEditMetadata() : route.startsWith('mypermissions?') ? {permissions: {CREATE_ISSUES: {havePermission: true}, EDIT_ISSUES: {havePermission: true}}} : {issueLinkTypes: [{id: 'link-type', outward: 'tests', inward: 'is tested by'}]};
+  client.read = async route => route.endsWith('/editmeta') ? xrayEditMetadata() : route.startsWith('mypermissions?') ? {permissions: {LINK_ISSUES: {havePermission: true}, CREATE_ISSUES: {havePermission: true}, EDIT_ISSUES: {havePermission: true}}} : {issueLinkTypes: [{id: 'link-type', outward: 'tests', inward: 'is tested by'}]};
   client.search = async () => [{key: 'DEMO-2'}];
-  const adapter = createTestManagement({jira: client, transport: {query: async query => query.includes('getTests(') ? {getTests: {total: 1, start: 0, results: [{issueId: '10003', jira: nativeJira('DEMO-2')}]}} : query.includes('getCoverableIssue') ? {getCoverableIssue: {issueId: '10002', jira: nativeJira('DEMO-1')}} : {getTest: manual}}});
+  const adapter = createTestManagement({jira: client, transport: {query: async query => query.includes('getProjectSettings') ? xrayStepSettings() : query.includes('getTests(') ? {getTests: {total: 1, start: 0, results: [{issueId: '10003', jira: nativeJira('DEMO-2')}]}} : query.includes('getCoverableIssue') ? {getCoverableIssue: {issueId: '10002', jira: nativeJira('DEMO-1')}} : {getTest: manual}}});
   const plan = await adapter.prepareCase({title: 'Buy', steps: [{action: 'Buy', data: 'quantity 2', expected: 'Order created'}], storyKey: 'DEMO-1', marker});
   assert.equal((await adapter.findCase(marker)).id, 'DEMO-2');
   assert.equal((await adapter.caseCompletion(plan, 'DEMO-2')).requests[0].operation, 'link-case-story');
@@ -102,8 +107,8 @@ test('Xray creation completion only proposes an absent approved story link', asy
 });
 
 test('Zephyr update preserves metadata and custom fields while replacing ordered ordinary steps', async () => {
-  const transport = {read: async route => route.startsWith('projects/') ? zproject : zcase,
-    list: async route => route.endsWith('/attachments') ? [] : zsteps};
+  const transport = {read: async route => route.endsWith('/attachments') ? {attachments: []} : route.startsWith('projects/') ? zproject : zcase,
+    list: async route => zsteps};
   const adapter = createTestManagement({jira: jira('zephyr-scale'), transport});
   const before = await adapter.readCase('DEMO-T25');
   const plan = await adapter.prepareCase({before, title: 'Buy twice', steps: [{action: 'Buy again', expected: 'Two orders'}], marker: 'pom-harness-0123456789abcdef'});
@@ -114,13 +119,13 @@ test('Zephyr update preserves metadata and custom fields while replacing ordered
 });
 
 test('Zephyr refuses step overwrites that would erase attachments or called tests', async () => {
-  const adapter = createTestManagement({jira: jira('zephyr-scale'), transport: {read: async route => route.startsWith('projects/') ? zproject : zcase, list: async () => [{...zsteps[0], attachments: [{id: 1}]}]}});
+  const adapter = createTestManagement({jira: jira('zephyr-scale'), transport: {read: async route => route.endsWith('/attachments') ? {attachments: []} : route.startsWith('projects/') ? zproject : zcase, list: async () => [{...zsteps[0], attachments: [{id: 1}]}]}});
   await assert.rejects(adapter.readCase('DEMO-T25'), /unsupported|attachment/i);
 });
 
 test('Zephyr metadata readback must preserve unrelated custom fields after a case edit', async () => {
   let current = structuredClone(zcase), currentSteps = structuredClone(zsteps);
-  const transport = {read: async route => route.startsWith('projects/') ? zproject : structuredClone(current), list: async route => route.endsWith('/attachments') ? [] : structuredClone(currentSteps)};
+  const transport = {read: async route => route.endsWith('/attachments') ? {attachments: []} : route.startsWith('projects/') ? zproject : structuredClone(current), list: async route => structuredClone(currentSteps)};
   const adapter = createTestManagement({jira: jira('zephyr-scale'), transport}), before = await adapter.readCase('DEMO-T25');
   const plan = await adapter.prepareCase({before, title: 'Buy twice', steps: [{action: 'Buy again', expected: 'Two orders'}], marker: 'pom-harness-0123456789abcdef'});
   current.name = 'Buy twice'; current.labels = plan.desired.labels;
@@ -130,11 +135,21 @@ test('Zephyr metadata readback must preserve unrelated custom fields after a cas
 });
 
 test('plugin pagination follows server offsets and rejects an incomplete or repeated page', async () => {
-  const offsets = [], responses = [{startAt: 0, total: 2, isLast: false, values: [{id: 1}]}, {startAt: 1, total: 2, isLast: true, values: [{id: 2}]}];
-  const transport = createPluginClient({jira: jira('zephyr-scale'), resolveCredentials: () => ({token: '<synthetic>'}), fetchImpl: async url => {offsets.push(new URL(url).searchParams.get('startAt')); return new Response(JSON.stringify(responses.shift()));}});
-  assert.deepEqual(await transport.list('testcases?projectKey=DEMO'), [{id: 1}, {id: 2}]); assert.deepEqual(offsets, ['0', '1']);
-  const incomplete = createPluginClient({jira: jira('zephyr-scale'), resolveCredentials: () => ({token: '<synthetic>'}), fetchImpl: async () => new Response(JSON.stringify({startAt: 0, total: 2, isLast: true, values: [{id: 1}]}))});
-  await assert.rejects(incomplete.list('testcases?projectKey=DEMO'), /contradicts/);
+  const offsets = [], responses = [];
+  const transport = createPluginClient({jira: jira('zephyr-scale'), resolveCredentials: () => ({token: '<synthetic>'}), fetchImpl: async url => {
+    const query = new URL(url).searchParams; offsets.push([query.get('startAt'), query.get('maxResults')]);
+    return Response.json(responses.shift());
+  }});
+  const first = {startAt: 0, maxResults: 1, total: 2, isLast: false, values: [{id: 1}]};
+  const second = {startAt: 1, maxResults: 1, total: 2, isLast: true, values: [{id: 2}]};
+  const list = () => transport.list('testcases?projectKey=DEMO');
+  responses.push(first, second);
+  assert.deepEqual(await list(), [{id: 1}, {id: 2}]); assert.deepEqual(offsets, [['0', '100'], ['1', '1']]);
+  responses.push({startAt: 0, maxResults: 1, next: null, values: []}); assert.deepEqual(await list(), []);
+  for (const pages of [[{...first, isLast: true}], [{...first, total: 1}], [{...first, total: 3}, second],
+    [first, {...second, values: [{id: 1, name: 'changed'}]}], [first, {...second, startAt: 2}]]) {
+    responses.push(...pages); await assert.rejects(list(), /contradicts|total|duplicate|offset/);
+  }
 });
 
 test('Zephyr native project identity cannot be mistaken for Jira project identity', async () => {
@@ -146,7 +161,11 @@ test('plugin transport keeps tokens separate, rejects GraphQL errors, and never 
   let calls = 0; const addresses = [];
   const transport = createPluginClient({jira: jira(), resolveCredentials: () => ({clientId: '<synthetic>', clientSecret: '<synthetic>'}), fetchImpl: async (url, options) => {
     addresses.push(url); calls++;
-    if (url.endsWith('/authenticate')) return new Response(JSON.stringify('<synthetic-access>'));
+    if (url.endsWith('/authenticate')) {
+      assert.equal(options.headers.Authorization, undefined);
+      assert.deepEqual(JSON.parse(options.body), {client_id: '<synthetic>', client_secret: '<synthetic>'});
+      return Response.json('<synthetic-access>');
+    }
     assert.equal(options.headers.Authorization, 'Bearer <synthetic-access>');
     if (options.body.includes('mutation')) throw new Error('response lost');
     return new Response(JSON.stringify({errors: [{message: 'secret must never escape'}], data: null}));
@@ -172,4 +191,80 @@ test('read-only Xray GraphQL honors bounded Retry-After while mutation rejection
   }});
   assert.equal((await transport.query('query { getTest(issueId:"10003") { issueId } }')).getTest.issueId, '10003'); assert.equal(reads, 2);
   await assert.rejects(transport.request('graphql', {method: 'POST', execute: true, body: {query: 'mutation { createTest(jira:{}) { warnings } }'}}), /rate-limited/); assert.equal(writes, 1);
+});
+
+test('Zephyr Cloud uses embedded plan links, paged steps and unpaged attachment metadata before a case PUT', async () => {
+  const client = jira('zephyr-scale'), current = structuredClone(zcase), requests = [];
+  let failure, retries = 0;
+  const transport = createPluginClient({jira: client, resolveCredentials: () => ({token: '<synthetic>'}), fetchImpl: async (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer <synthetic>');
+    const base = 'https://eu.api.zephyrscale.smartbear.com/v2/';
+    assert.ok(url.startsWith(base)); const route = url.slice(base.length);
+    requests.push([options.method, route]);
+    if (route === 'projects/DEMO') return Response.json(zproject);
+    if (route === 'testplans/DEMO-P1') return Response.json({id: 7, key: 'DEMO-P1', project: {id: 37}, links: {testCycles: [{testCycleId: 19}]}});
+    if (route === 'testcycles/19') return Response.json({id: 19, key: 'DEMO-R1', project: {id: 37}});
+    if (route === 'testexecutions?projectKey=DEMO&testCycle=DEMO-R1&onlyLastExecutions=true&startAt=0&maxResults=100') {
+      return Response.json({startAt: 0, maxResults: 100, total: 1, values: [{id: 8, project: {id: 37}, testCycle: {id: 19}, testCase: {self: base + 'testcases/DEMO-T25/versions/1'}}]});
+    }
+    if (route === 'testcases/DEMO-T25') {
+      if (options.method === 'GET') return Response.json(current);
+      assert.equal(options.method, 'PUT'); Object.assign(current, JSON.parse(options.body)); return new Response(null, {status: 200});
+    }
+    if (route === 'testcases/DEMO-T25/teststeps?startAt=0&maxResults=100') return Response.json({startAt: 0, maxResults: 100, total: 1, values: zsteps});
+    assert.equal(route, 'testcases/DEMO-T25/teststeps/10/attachments');
+    if (!retries++) return new Response(null, {status: 429, headers: {'Retry-After': '0'}});
+    return failure ?? Response.json({errorCode: 404, message: 'No attachment metadata was found for the given test case step.'}, {status: 404});
+  }});
+  const adapter = createTestManagement({jira: client, transport});
+  const [before] = await adapter.groupCases({kind: 'plan', id: 'DEMO-P1'});
+  assert.equal(before.id, zcase.key); assert.equal(retries, 2);
+  const plan = await adapter.prepareCase({before, title: 'Revised', steps: before.steps, marker: 'pom-harness-0123456789abcdef'});
+  assert.deepEqual(plan.requests.map(req => req.operation), ['update-case']);
+  await adapter.writeCase(plan, {write: (op, route, body, options) => transport.request(route.slice('plugin/'.length), {...options, body, execute: true})});
+  assert.equal((await adapter.verifyCase(plan, before.id)).title, 'Revised');
+  for (const [status, body, error] of [[200, {attachments: [{id: 1, name: 'keep'}]}, /attachments/], [200, {values: []}, /attachments/],
+    [404, {errorCode: 404, message: 'Step not found'}, /request-rejected/], [403, {}, /permission-denied/]]) {
+    failure = Response.json(body, {status}); await assert.rejects(adapter.readCase(before.id), error);
+  }
+  assert.deepEqual(requests.filter(([method]) => method !== 'GET'), [['PUT', 'testcases/DEMO-T25']]);
+});
+
+test('plugin permission failures remain distinct and a throttled Zephyr write is never repeated', async () => {
+  for (const provider of ['xray', 'zephyr-scale']) for (const status of [401, 403, 429]) {
+    let attempts = 0;
+    const transport = createPluginClient({jira: jira(provider), resolveCredentials: () => ({clientId: '<synthetic>', clientSecret: '<synthetic>', token: '<synthetic>'}), fetchImpl: async url => {
+      if (url.endsWith('/authenticate')) return Response.json('<synthetic>');
+      attempts++; return Response.json({message: 'sensitive'}, {status, headers: {'Retry-After': '0'}});
+    }});
+    const request = provider === 'xray' ? transport.query('query { getStatuses { name } }') : transport.request('testcases', {method: 'POST', execute: true, body: {projectKey: 'DEMO', name: 'Buy'}});
+    await assert.rejects(request, e => e.status === status && !e.message.includes('sensitive'));
+    assert.equal(attempts, provider === 'xray' && status === 429 ? 3 : 1);
+  }
+});
+
+test('Xray pages bind each issue key to its original native ID and reject partial selection', async () => {
+  const row = {issueId: '10003', jira: {key: 'DEMO-2'}}, first = {start: 0, total: 2, results: [row]};
+  const select = (...pages) => createTestManagement({jira: jira(), transport: {query: async (query, variables) => {
+    if (query.includes('getTest(')) return {getTest: manual};
+    const tests = pages.shift(); assert.equal(variables.start, tests.start); assert.match(query, /warnings/);
+    return {getCoverableIssue: {issueId: '10002', jira: nativeJira('DEMO-1'), tests}};
+  }}}).storyCases('DEMO-1');
+  assert.equal((await select({...first, total: 1}))[0].nativeId, '10003');
+  await assert.rejects(select({...first, total: 1, warnings: ['partial']}), /incomplete/);
+  await assert.rejects(select({...first, total: 1, results: [{...row, issueId: '999'}]}), /identity changed/);
+  await assert.rejects(select(first, {start: 1, total: 1, results: []}), /incomplete/);
+  await assert.rejects(select(first, {start: 1, total: 2, results: [{...row, jira: {key: 'DEMO-3'}}]}), /duplicate/);
+});
+
+test('Xray mutation acknowledgements require the selected field without warnings', async () => {
+  let data;
+  const transport = createPluginClient({jira: jira(), resolveCredentials: () => ({clientId: '<synthetic>', clientSecret: '<synthetic>'}),
+    fetchImpl: async url => url.endsWith('/authenticate') ? Response.json('<synthetic>') : Response.json({data})});
+  const write = () => transport.request('graphql', {method: 'POST', execute: true, body: {
+    query: 'mutation { updateTestRunStep(testRunId:"run",stepId:"step",updateData:{status:"PASSED"}) { warnings } }'}});
+  for (const partial of [{}, {updateTestRunStep: null}, {updateTestRunStep: {warnings: ['partial']}}]) {
+    data = partial; await assert.rejects(write(), {code: 'graphql-incomplete'});
+  }
+  data = {updateTestRunStep: {warnings: []}}; assert.deepEqual(await write(), data);
 });

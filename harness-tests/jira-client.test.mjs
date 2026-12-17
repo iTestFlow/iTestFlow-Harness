@@ -88,12 +88,23 @@ test('offset lists require explicit completion and reject repeated pages', async
   const f = setup(({url}) => Number(new URL(url).searchParams.get('startAt')) === 0 ? json({values: [{id: '1'}], startAt: 0, total: 2}) : json({values: [{id: '2'}], startAt: 1, total: 2}));
   assert.deepEqual(await f.client.list('field/search'), [{id: '1'}, {id: '2'}]);
   const repeated = setup(() => json({values: [{id: '1'}], isLast: false})); await assert.rejects(repeated.client.list('field/search'), /pagination/);
+  for (const next of [{total: 2, values: [{id: '2'}]}, {total: 3, values: [{id: '1'}, {id: '3'}]}]) {
+    let page = 0;
+    const changing = setup(() => json(page++ ? next : {total: 3, values: [{id: '1'}]}));
+    await assert.rejects(changing.client.list('field/search'), /pagination/);
+  }
+  await assert.rejects(setup(() => json({isLast: false, total: 1, values: [{id: '1'}]})).client.list('field/search'), /contradicts/);
   const partial = setup(() => json({values: [{id: '1'}]})); await assert.rejects(partial.client.list('field/search'), /incomplete/);
 });
 
 test('bounded read retries honor Retry-After; a delay exceeding the budget is refused', async () => {
   let attempts = 0; const f = setup(() => ++attempts === 1 ? json({}, 429, {'Retry-After': '0'}) : json({ok: true}));
   assert.deepEqual(await f.client.read('serverInfo'), {ok: true}); assert.equal(attempts, 2);
+  const search = setup(() => json({}, 429, {'Retry-After': '0'}));
+  await assert.rejects(search.client.search('status = Open'), {code: 'rate-limited'});
+  assert.equal(search.calls.filter(call => call.path === 'search/jql').length, 3);
+  await assert.rejects(search.client.request('issue', {method: 'POST', execute: true, body: {fields: {}}}), {code: 'rate-limited'});
+  assert.equal(search.calls.filter(call => call.path === 'issue').length, 1);
   const tooLong = setup(() => json({}, 429, {'Retry-After': '120'}), {timeoutMs: 100});
   await assert.rejects(tooLong.client.read('serverInfo'), e => e.code === 'rate-limited');
   assert.equal(tooLong.calls.filter(c => c.path === 'serverInfo').length, 1);
@@ -107,6 +118,11 @@ for (const [status, code] of [[401, 'authentication-rejected'], [403, 'permissio
 test('oversized and malformed responses are bounded; no-content mutations succeed', async () => {
   const large = setup(() => json({value: 'x'.repeat(5000)}), {maxResponseBytes: 512}); await assert.rejects(large.client.read('serverInfo'), e => e.code === 'response-too-large');
   const malformed = setup(() => new Response('not-json')); await assert.rejects(malformed.client.read('serverInfo'), e => e.code === 'invalid-json');
+  for (const status of [200, 201]) {
+    const property = setup(() => new Response(null, {status}));
+    assert.equal(await property.client.request('issue/DEMO-1/properties/pom-harness.automation', {method: 'PUT', execute: true, body: {version: 1}}), undefined);
+    await assert.rejects(property.client.request('issue', {method: 'POST', execute: true, body: {fields: {}}}), {code: 'invalid-json'});
+  }
   const empty = setup(() => new Response(null, {status: 204})); assert.equal(await empty.client.request('issue/DEMO-1', {method: 'PUT', execute: true, body: {fields: {summary: 'Updated'}}}), undefined);
 });
 

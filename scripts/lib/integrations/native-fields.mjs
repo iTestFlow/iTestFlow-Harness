@@ -8,7 +8,7 @@ export const sameFieldValue = (actual, expected) => Array.isArray(expected)
   : object(expected) && identity(expected) !== expected ? identity(actual) === identity(expected) : fingerprint(actual ?? null) === fingerprint(expected ?? null);
 const empty = value => value === undefined || value === null || typeof value === 'string' && !value.trim() || Array.isArray(value) && !value.length;
 const scalarTypes = ['string', 'number', 'integer', 'boolean', 'date', 'datetime', 'option', 'priority', 'project', 'issuetype', 'component', 'version', 'resolution', 'securitylevel', 'user'];
-const documentField = field => field.fieldId === 'description' || field.schema?.custom?.endsWith(':textarea');
+const documentField = field => field.schema?.provider !== 'zephyr-scale' && ['description', 'environment'].includes(field.fieldId) || field.schema?.custom?.endsWith(':textarea');
 const supported = field => documentField(field) || scalarTypes.includes(field.schema?.type) || field.schema?.type === 'array' && scalarTypes.includes(field.schema.items);
 
 export function nativeFieldValues(value = {}) {

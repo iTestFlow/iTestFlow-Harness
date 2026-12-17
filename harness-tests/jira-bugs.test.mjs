@@ -43,7 +43,7 @@ function jiraFixture(roots) {
       from.fields.issuelinks ??= []; to.fields.issuelinks ??= [];
       from.fields.issuelinks.push({id: linkId, type, outwardIssue: {id: to.id, key: to.key}}); to.fields.issuelinks.push({id: linkId, type, inwardIssue: {id: from.id, key: from.key}});
       to.fields.updated = '2026-10-02T00:00:00Z'; writes.push({method, route, body});
-      if (state.loseLink && (!state.loseAt || state.loseAt === to.fields.issuelinks.length)) {state.loseLink = false; throw new Error('Lost link response');} return new Response(null, {status: 204});
+      if (state.loseLink && (!state.loseAt || state.loseAt === to.fields.issuelinks.length)) {state.loseLink = false; throw new Error('Lost link response');} return new Response(null, {status: 201});
     }
     if (route.endsWith('/attachments') && method === 'POST') {
       assert.equal(options.headers['X-Atlassian-Token'], 'no-check');

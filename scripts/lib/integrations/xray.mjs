@@ -5,7 +5,7 @@ import {capabilities, desiredCase, verifiedContent, automationIdentity, mappedSt
 
 const PROPERTY = 'pom-harness.automation', AUTOMATED_LABEL = 'pom-harness-automated';
 const TEST_FIELDS = 'issueId projectId jira(fields:["key","project"]) lastModified testType { name } dataset { id } steps { id action data result libStepId callTestIssueId attachments { id } customFields { id value } } preconditions(limit:100) { total results { issueId projectId definition lastModified preconditionType { name } } }';
-const RUN_FIELDS = 'id lastModified comment status { name } test { issueId } testExecution { issueId } parameters { name value } steps { id action data result actualResult status { name } }';
+const RUN_FIELDS = 'id lastModified comment status { name } test { issueId } testExecution { issueId } parameters { name value } iterations(limit:1) { total } preconditions(limit:100) { total results { preconditionRef { issueId } definition } } steps { id action data result actualResult status { name } }';
 const mutation = (operation, query, variables) => nativeRequest(operation, 'graphql', 'POST', {query, variables});
 const ownedFields = ['project', 'issuetype', 'summary', 'labels', 'issuelinks', 'attachment', 'status'];
 const fieldId = value => typeof value === 'string' && /^(?:[a-z][a-zA-Z0-9]*|customfield_[1-9]\d*)$/.test(value);
@@ -34,6 +34,7 @@ export function createXrayAdapter({jira, transport, roots}) {
     await requireNativeSite(raw, issue);
     requireThat(raw && raw.issueId === String(issue.id) && raw.projectId === project.id && typeof raw.lastModified === 'string', 'Xray test identity/project/version is incomplete.');
     requireThat(raw.testType?.name === 'Manual' && !raw.dataset && Array.isArray(raw.steps) && raw.steps.length > 0 && raw.steps.length <= 500, 'Xray non-manual, empty or dataset tests require native review; unsupported source cannot be flattened.');
+    requireThat(new Set(raw.steps.map(step => step.id)).size === raw.steps.length, 'Xray test step identities are duplicated.');
     const steps = raw.steps.map(step => {
       requireThat(typeof step.id === 'string' && step.id && typeof step.action === 'string' && typeof step.result === 'string' && !step.libStepId && !step.callTestIssueId && !(step.attachments?.length) && !(step.customFields?.length), 'Xray called, library, custom or attached steps are unsupported; preserve them for native review.');
       return {id: step.id, action: step.action, data: step.data ?? '', expected: step.result};
@@ -51,36 +52,52 @@ export function createXrayAdapter({jira, transport, roots}) {
       externalReferences: [{system: provider, id: `${config.siteUrl}/browse/${id}`}], raw: retained};
   }
   async function selectedCases(field, groupKey) {
-    key(groupKey); const issue = await jira.issue(groupKey), ids = [], seen = new Set(); let start = 0;
+    key(groupKey); const issue = await jira.issue(groupKey), ids = new Map(), seen = new Set(); let start = 0, total;
     for (let page = 0; page < 100; page++) {
-      const result = (await transport.query(`query($id:String!,$start:Int!) { ${field}(issueId:$id) { issueId jira(fields:["key","project"]) tests(limit:100,start:$start) { total start results { issueId jira(fields:["key"]) } } } }`, {id: String(issue.id), start}))[field];
+      const result = (await transport.query(`query($id:String!,$start:Int!) { ${field}(issueId:$id) { issueId jira(fields:["key","project"]) tests(limit:100,start:$start) { total start warnings results { issueId jira(fields:["key"]) } } } }`, {id: String(issue.id), start}))[field];
       await requireNativeSite(result, issue);
-      requireThat(result?.issueId === String(issue.id) && result.tests && Array.isArray(result.tests.results) && result.tests.start === start && Number.isSafeInteger(result.tests.total) && result.tests.total <= 500, 'Xray selection is incomplete or exceeds 500 cases.');
-      for (const row of result.tests.results) {const id = key(row.jira?.key); requireThat(!seen.has(id), 'Xray case selection contains duplicates.'); seen.add(id); ids.push(id);}
-      requireThat(ids.length <= result.tests.total, 'Xray selection total is incomplete.'); if (ids.length === result.tests.total) break;
+      const tests = result.tests;
+      total ??= tests?.total;
+      requireThat(tests && Array.isArray(tests.results) && tests.results.length <= 100 && !tests.warnings?.length && tests.start === start
+        && Number.isSafeInteger(total) && total === tests.total && total <= 500, 'Xray selection is incomplete or exceeds 500 cases.');
+      for (const row of tests.results) {
+        const id = key(row.jira?.key);
+        requireThat(typeId(row.issueId) && !seen.has(row.issueId) && !ids.has(id), 'Xray case selection contains missing or duplicate identities.');
+        seen.add(row.issueId); ids.set(id, row.issueId);
+      }
+      requireThat(ids.size <= total, 'Xray selection total is incomplete.'); if (ids.size === total) break;
       requireThat(result.tests.results.length > 0, 'Xray pagination did not advance.'); start += result.tests.results.length;
       requireThat(page < 99, 'Xray selection exceeds the page bound.');
     }
-    const cases = []; for (const id of ids) cases.push(await readCase(id)); return cases;
+    const cases = [];
+    for (const [id, nativeId] of ids) {
+      const item = await readCase(id); requireThat(item.nativeId === nativeId, 'Xray selected case identity changed.'); cases.push(item);
+    }
+    return cases;
   }
   const storyCases = id => selectedCases('getCoverableIssue', id);
   const groupCases = ({kind, id}) => {const field = {'test-set': 'getTestSet', plan: 'getTestPlan', execution: 'getTestExecution'}[kind]; requireThat(field, 'Select an Xray test-set, plan or execution.'); return selectedCases(field, id);};
   async function storyLink(storyKey, selectedId) {
     const issue = await nativeStory(storyKey), definitions = await jira.read('issueLinkType');
     requireThat(Array.isArray(definitions.issueLinkTypes), 'Jira test coverage link metadata is incomplete.');
-    const matching = definitions.issueLinkTypes.filter(type => selectedId ? String(type.id) === String(selectedId) : type.outward?.toLowerCase() === 'tests' && type.inward?.toLowerCase() === 'is tested by');
+    const matching = definitions.issueLinkTypes.filter(type => selectedId ? String(type.id) === String(selectedId) : type.outward?.toLowerCase() === 'tests' && ['tested by', 'is tested by'].includes(type.inward?.toLowerCase()));
     requireThat(matching.length === 1, 'Select the native Xray Tests issue-link type from current Jira metadata.');
     return {storyKey: issue.key, storyId: String(issue.id), linkType: String(matching[0].id)};
   }
+  async function requireLinkPermission(storyKey) {
+    const value = await jira.read(`mypermissions?issueKey=${key(storyKey)}&permissions=LINK_ISSUES`);
+    requireThat(value.permissions?.LINK_ISSUES?.havePermission === true, 'Jira story link permission is unavailable.');
+  }
+  const needsLink = (plan, item) => plan.storyKey && !item?.raw.issue.fields.issuelinks?.some(link => String(link.type?.id) === plan.linkType && link.outwardIssue?.key === plan.storyKey);
   async function testIssueType() {
-    const types = new Set(), seen = new Set(); let start = 0, total;
+    const types = new Set(), seen = new Set(), nativeIds = new Set(); let start = 0, total;
     for (let page = 0; page < 5; page++) {
-      const result = (await transport.query('query($jql:String!,$start:Int!) { getTests(jql:$jql,limit:100,start:$start) { total start results { issueId jira(fields:["key","project","issuetype"]) } } }', {jql: `project = "${config.project}"`, start})).getTests;
-      requireThat(result && Array.isArray(result.results) && result.results.length <= 100 && result.start === start && Number.isSafeInteger(result.total) && result.total >= 0 && result.total <= 500 && (total === undefined || total === result.total), 'Xray Test issue-type discovery is incomplete or exceeds 500 cases.');
+      const result = (await transport.query('query($jql:String!,$start:Int!) { getTests(jql:$jql,limit:100,start:$start) { total start warnings results { issueId jira(fields:["key","project","issuetype"]) } } }', {jql: `project = "${config.project}"`, start})).getTests;
+      requireThat(result && !result.warnings?.length && Array.isArray(result.results) && result.results.length <= 100 && result.start === start && Number.isSafeInteger(result.total) && result.total >= 0 && result.total <= 500 && (total === undefined || total === result.total), 'Xray Test issue-type discovery is incomplete or exceeds 500 cases.');
       total = result.total;
       for (const row of result.results) {
-        const id = key(row.jira?.key); requireThat(typeId(row.issueId) && typeId(row.jira?.issuetype?.id) && !seen.has(id), 'Xray native Test issue-type identity is incomplete or duplicated.');
-        await requireNativeSite(row, {id: row.issueId, key: id}); seen.add(id); types.add(row.jira.issuetype.id);
+        const id = key(row.jira?.key); requireThat(typeId(row.issueId) && typeId(row.jira?.issuetype?.id) && !seen.has(id) && !nativeIds.has(row.issueId), 'Xray native Test issue-type identity is incomplete or duplicated.');
+        await requireNativeSite(row, {id: row.issueId, key: id}); seen.add(id); nativeIds.add(row.issueId); types.add(row.jira.issuetype.id);
       }
       requireThat(types.size <= 1, 'Xray native Test issue types are ambiguous; select the native project configuration before continuing.');
       start += result.results.length; requireThat(start <= total, 'Xray Test issue-type discovery total is inconsistent.');
@@ -93,7 +110,20 @@ export function createXrayAdapter({jira, transport, roots}) {
     requireThat(discovered || configured, 'The project has no existing Xray Test to identify its issue type; configure testIssueTypeId explicitly.');
     return discovered ?? configured;
   }
-  async function caseMetadata(before) {
+  async function stepSettings(projectId, steps) {
+    const {getProjectSettings: settings} = await transport.query('query($project:String!) { getProjectSettings(projectIdOrKey:$project) { projectId testStepSettings { fields { id name required disabled } } } }', {project: projectId});
+    const fields = settings?.testStepSettings?.fields;
+    requireThat(settings?.projectId === projectId && Array.isArray(fields) && fields.length <= 100
+      && fields.every(field => typeof field.name === 'string' && typeof field.required === 'boolean' && typeof field.disabled === 'boolean'), 'Xray step field settings are incomplete.');
+    for (const name of ['Action', 'Data', 'Expected Result']) {
+      const matches = fields.filter(field => field.name === name);
+      requireThat(matches.length === 1 && !matches[0].disabled, `Xray step field ${name} is disabled or ambiguous. Review the native settings.`);
+      if (name === 'Data' && matches[0].required) requireThat(steps.every(step => step.data.trim()), 'Xray requires Data for each step.');
+    }
+    requireThat(fields.every(field => !field.required || field.disabled || ['Action', 'Data', 'Expected Result'].includes(field.name)), 'Required Xray custom step fields need native review.');
+    return fingerprint(fields);
+  }
+  async function caseMetadata(before, steps) {
     const creating = !before, project = await jira.projectIdentity(); let issueTypeId, fields;
     if (creating) {
       issueTypeId = await testIssueType();
@@ -112,7 +142,7 @@ export function createXrayAdapter({jira, transport, roots}) {
     const permission = creating ? 'CREATE_ISSUES' : 'EDIT_ISSUES', scope = creating ? `projectKey=${project.key}` : `issueKey=${before.id}`;
     const permissions = await jira.read(`mypermissions?${scope}&permissions=${permission}`);
     requireThat(permissions.permissions?.[permission]?.havePermission === true, `Xray Jira ${creating ? 'creation' : 'edit'} permission is unavailable.`);
-    const schema = {provider, siteUrl: config.siteUrl, project: project.key, projectId: String(project.id), creating, issueTypeId, fields, permission};
+    const schema = {provider, siteUrl: config.siteUrl, project: project.key, projectId: String(project.id), creating, issueTypeId, fields, permission, stepSettings: await stepSettings(String(project.id), steps)};
     return {...schema, fingerprint: fingerprint(schema)};
   }
   function caseValues(plan) {
@@ -145,7 +175,7 @@ export function createXrayAdapter({jira, transport, roots}) {
   }
   async function refreshCaseFields(plan, current) {
     requireThat(plan.fieldSchema && plan.nativeFields, 'Xray case plan needs a current approved native field schema.');
-    const schema = await caseMetadata(plan.id ? current : undefined);
+    const schema = await caseMetadata(plan.id ? current : undefined, plan.desired.steps);
     requireThat(schema.fingerprint === plan.fieldSchema.fingerprint, 'Xray field metadata changed; refresh the preview and renew approval.');
     const review = validateNativeFields(schema.fields, caseValues(plan), {existing: current?.raw.issue.fields ?? {}, implicit: ['project', 'issuetype'], creating: !plan.id, label: 'Xray case'});
     validateFieldReadback(schema, plan.nativeFields, review);
@@ -166,7 +196,8 @@ export function createXrayAdapter({jira, transport, roots}) {
     const link = input.storyKey ? await storyLink(input.storyKey, input.storyLinkTypeId) : {};
     const nativeFields = nativeFieldValues({...(!before ? nativeFieldValues(config.testManagement.caseFields) : {}), ...nativeFieldValues(input.nativeFields)});
     requireThat(Object.keys(nativeFields).every(name => fieldId(name) && !ownedFields.includes(name)), 'Xray native fields cannot replace owned case content, identity, links or status.');
-    const fieldSchema = await caseMetadata(before), values = {...nativeFields, summary: desired.title, labels: desired.labels, ...(!before ? {project: {id: fieldSchema.projectId}, issuetype: {id: fieldSchema.issueTypeId}} : {})};
+    if (needsLink(link, before)) await requireLinkPermission(link.storyKey);
+    const fieldSchema = await caseMetadata(before, desired.steps), values = {...nativeFields, summary: desired.title, labels: desired.labels, ...(!before ? {project: {id: fieldSchema.projectId}, issuetype: {id: fieldSchema.issueTypeId}} : {})};
     const fieldReview = validateNativeFields(fieldSchema.fields, values, {existing: before?.raw.issue.fields ?? {}, implicit: ['project', 'issuetype'], creating: !before, label: 'Xray case'});
     validateFieldReadback(fieldSchema, nativeFields, fieldReview);
     await validateUsers(fieldSchema.fields, nativeFields, before?.id);
@@ -196,6 +227,7 @@ export function createXrayAdapter({jira, transport, roots}) {
     const current = plan.id ? await readCase(plan.id) : undefined;
     if (plan.id) requireThat(current.fingerprint === plan.beforeFingerprint, 'Xray case changed after preview.');
     else requireThat(plan.storyKey && String((await nativeStory(plan.storyKey)).id) === plan.storyId, 'Xray creation story binding changed.');
+    if (needsLink(plan, current)) await requireLinkPermission(plan.storyKey);
     await refreshCaseFields(plan, current);
     let id = plan.id;
     for (const request of plan.requests) {
@@ -212,6 +244,7 @@ export function createXrayAdapter({jira, transport, roots}) {
   async function verifyCase(plan, id) {
     const item = verifyCaseFields(plan, verifiedContent(plan, await readCase(id)));
     if (plan.retainedStepIds) {
+      requireThat(fingerprint(item.preconditions) === fingerprint(plan.beforeCase.preconditions), 'Xray case preconditions changed during the approved edit.');
       const original = new Set(plan.beforeCase.steps.map(step => step.id));
       requireThat(item.steps.every((step, i) => i < plan.retainedStepIds.length ? step.id === plan.retainedStepIds[i] : !original.has(step.id)), 'Xray step identity differs from the approved edit.');
     }
@@ -255,7 +288,8 @@ export function createXrayAdapter({jira, transport, roots}) {
       requireThat(completed >= 0, 'Xray case differs from every approved intermediate update state; reconcile unrelated edits.');
       requests = plan.requests.slice(completed);
     }
-    if (plan.storyKey && !(current.raw.issue.fields.issuelinks ?? []).some(link => String(link.type?.id) === plan.linkType && link.outwardIssue?.key === plan.storyKey)) {
+    if (needsLink(plan, current)) {
+      await requireLinkPermission(plan.storyKey);
       requests.push(nativeRequest('link-case-story', 'issueLink', 'POST', {type: {id: plan.linkType}, inwardIssue: {key: id}, outwardIssue: {key: plan.storyKey}}, 'jira'));
     }
     return {complete: requests.length === 0, requests};
@@ -263,7 +297,10 @@ export function createXrayAdapter({jira, transport, roots}) {
   async function readRun(caseId, executionId) {
     const result = await transport.query(`query($test:String!,$execution:String!) { getTestRun(testIssueId:$test,testExecIssueId:$execution) { ${RUN_FIELDS} } }`, {test: caseId, execution: executionId});
     const run = result.getTestRun;
-    requireThat(run && typeof run.id === 'string' && run.test?.issueId === caseId && run.testExecution?.issueId === executionId && Array.isArray(run.steps) && !(run.parameters?.length), 'Xray run identity/content is incomplete or parameterized.');
+    requireThat(run && typeof run.id === 'string' && run.test?.issueId === caseId && run.testExecution?.issueId === executionId && run.id && Array.isArray(run.steps) && run.steps.length <= 500
+      && run.steps.every(step => typeof step.id === 'string' && step.id) && new Set(run.steps.map(step => step.id)).size === run.steps.length
+      && !(run.parameters?.length) && run.iterations?.total === 0, 'Xray run identity/content is incomplete or parameterized.');
+    requireThat(Array.isArray(run.preconditions?.results) && run.preconditions.total === run.preconditions.results.length && run.preconditions.total <= 100, 'Xray run preconditions are incomplete.');
     return run;
   }
   async function prepareResults(input) {
@@ -274,13 +311,15 @@ export function createXrayAdapter({jira, transport, roots}) {
     const desired = [], requests = [];
     for (const row of results) {
       const item = await readCase(row.caseId), run = await readRun(item.nativeId, String(group.id));
+      requireThat(run.preconditions.total === item.preconditions.length && run.preconditions.results.every((value, index) =>
+        value.preconditionRef?.issueId === item.preconditions[index].id && value.definition === item.preconditions[index].text), 'Xray run preconditions differ from the selected case.');
       requireThat((input.automated === true && row.steps === undefined || Array.isArray(row.steps) && row.steps.length === item.steps.length) && run.steps.length === item.steps.length && run.steps.every((step, index) => step.action === item.steps[index].action && (step.data ?? '') === item.steps[index].data && step.result === item.steps[index].expected), 'Xray execution steps differ from the selected case; sync and refresh before approval.');
       const status = mappedStatus(row.outcome, input.statuses, metadata.getStatuses), comment = `${row.comment ?? ''}\n[${input.marker}:${row.caseId}]`;
       const steps = row.steps?.map((step, index) => ({id: run.steps[index].id, status: mappedStatus(step.outcome, input.stepStatuses ?? input.statuses, metadata.getStepStatuses), actualResult: step.actual ?? ''})) ?? null;
       for (const step of steps ?? []) requests.push(mutation('update-result-step', 'mutation($run:String!,$step:String!,$update:UpdateTestRunStepInput!) { updateTestRunStep(testRunId:$run,stepId:$step,updateData:$update) { warnings } }', {run: run.id, step: step.id, update: {status: step.status, actualResult: step.actualResult}}));
       requests.push(mutation('update-result-comment', 'mutation($id:String!,$comment:String!) { updateTestRunComment(id:$id,comment:$comment) }', {id: run.id, comment}));
       requests.push(mutation('update-result-status', 'mutation($id:String!,$status:String!) { updateTestRunStatus(id:$id,status:$status) }', {id: run.id, status}));
-      const beforeRun = {comment: run.comment ?? '', status: run.status?.name, steps: run.steps.map(step => ({id: step.id, action: step.action, data: step.data ?? '', result: step.result, status: step.status?.name, actualResult: step.actualResult ?? ''}))};
+      const beforeRun = {preconditions: run.preconditions, comment: run.comment ?? '', status: run.status?.name, steps: run.steps.map(step => ({id: step.id, action: step.action, data: step.data ?? '', result: step.result, status: step.status?.name, actualResult: step.actualResult ?? ''}))};
       desired.push({caseId: row.caseId, nativeId: item.nativeId, beforeFingerprint: item.fingerprint, runId: run.id, runFingerprint: fingerprint(run), beforeRun, status, comment, steps});
     }
     return data({kind: 'results', provider, groupId: input.groupId, nativeGroupId: String(group.id), marker: input.marker, desired, requests}, 4 * 1024 * 1024);
@@ -288,14 +327,27 @@ export function createXrayAdapter({jira, transport, roots}) {
   async function writeResults(plan, delivery) {
     requireThat(plan.provider === provider && plan.kind === 'results', 'Invalid Xray results plan.');
     for (const row of plan.desired) requireThat((await readCase(row.caseId)).fingerprint === row.beforeFingerprint && fingerprint(await readRun(row.nativeId, plan.nativeGroupId)) === row.runFingerprint, 'Xray source case or execution changed after preview.');
-    for (const request of plan.requests) await writeRequest(delivery, request);
+    for (const request of plan.requests) {
+      if (request.operation === 'update-result-status') {
+        const row = plan.desired.find(item => item.runId === request.body.variables.id);
+        if (row.steps && (await readRun(row.nativeId, plan.nativeGroupId)).status?.name === row.status) continue;
+      }
+      await writeRequest(delivery, request);
+    }
     return plan.desired.map(row => ({caseId: row.caseId, id: row.runId}));
+  }
+  function sameRunStep(step, prior) {
+    return step.id === prior.id && step.action === prior.action && (step.data ?? '') === prior.data && step.result === prior.result;
   }
   async function findResults(plan) {
     const identities = [];
     for (const row of plan.desired) {
       const run = await readRun(row.nativeId, plan.nativeGroupId);
-      if (run.id === row.runId && run.status?.name === row.status && run.comment === row.comment && (row.steps === null || run.steps.length === row.steps.length && run.steps.every((step, index) => step.id === row.steps[index].id && step.status?.name === row.steps[index].status && (step.actualResult ?? '') === row.steps[index].actualResult))) identities.push({caseId: row.caseId, id: run.id});
+      if (run.id === row.runId && fingerprint(run.preconditions) === fingerprint(row.beforeRun.preconditions) && run.status?.name === row.status && run.comment === row.comment && run.steps.length === row.beforeRun.steps.length
+        && run.steps.every((step, index) => {
+          const prior = row.beforeRun.steps[index], expected = row.steps?.[index] ?? prior;
+          return sameRunStep(step, prior) && step.status?.name === expected.status && (step.actualResult ?? '') === expected.actualResult;
+        })) identities.push({caseId: row.caseId, id: run.id});
     }
     return identities;
   }
@@ -308,10 +360,10 @@ export function createXrayAdapter({jira, transport, roots}) {
     for (const row of plan.desired) {
       requireThat(row.beforeRun && (await readCase(row.caseId)).fingerprint === row.beforeFingerprint, 'Xray result recovery needs the original unchanged source and captured run baseline.');
       const run = await readRun(row.nativeId, plan.nativeGroupId), before = row.beforeRun;
-      requireThat(run.id === row.runId && run.steps.length === before.steps.length, 'Xray result run or step identity changed.');
+      requireThat(run.id === row.runId && fingerprint(run.preconditions) === fingerprint(before.preconditions) && run.steps.length === before.steps.length, 'Xray result run or step identity changed.');
       for (const [index, step] of run.steps.entries()) {
         const prior = before.steps[index], wanted = row.steps?.[index];
-        requireThat(step.id === prior.id && step.action === prior.action && (step.data ?? '') === prior.data && step.result === prior.result, 'Xray run step content changed during recovery.');
+        requireThat(sameRunStep(step, prior), 'Xray run step content changed during recovery.');
         const actual = {status: step.status?.name, actualResult: step.actualResult ?? ''}, original = {status: prior.status, actualResult: prior.actualResult};
         const desired = wanted ? {status: wanted.status, actualResult: wanted.actualResult} : original;
         requireThat(fingerprint(actual) === fingerprint(original) || fingerprint(actual) === fingerprint(desired), 'Xray run step outcome changed outside the approved delivery.');
@@ -343,9 +395,14 @@ export function createXrayAdapter({jira, transport, roots}) {
     requireThat((await readCase(plan.id)).fingerprint === plan.beforeFingerprint && fingerprint(await property(plan.id)) === plan.propertyFingerprint, 'Xray case or automation mapping changed after preview.');
     for (const request of plan.requests) await writeRequest(delivery, request); return plan.id;
   }
-  async function verifyAutomation(plan) {const item = await readCase(plan.id); requireThat(fingerprint(item.labels) === fingerprint(plan.labels) && fingerprint(await property(plan.id)) === fingerprint(plan.identity), 'Xray automation identity/status readback differs.'); return item;}
-  async function automationCompletion(plan) {
-    const item = await readCase(plan.id), current = await property(plan.id), requests = [];
+  async function verifyAutomation(plan) {
+    const item = await readCase(plan.id);
+    requireThat((await automationCompletion(plan, item)).complete, 'Xray automation identity/status readback differs.');
+    return item;
+  }
+  async function automationCompletion(plan, item) {
+    item ??= await readCase(plan.id);
+    const current = await property(plan.id), requests = [];
     requireThat(plan.beforeContent === fingerprint({title: item.title, steps: item.steps, preconditions: item.preconditions, description: item.raw.issue.fields.description ?? null}), 'Xray source changed outside the approved automation update.');
     const actualLabels = fingerprint([...item.labels].sort()), beforeLabels = fingerprint([...plan.beforeLabels].sort()), desiredLabels = fingerprint([...plan.labels].sort());
     requireThat([beforeLabels, desiredLabels].includes(actualLabels) && [fingerprint(plan.beforeProperty), fingerprint(plan.identity)].includes(fingerprint(current)), 'Xray automation mapping changed outside the approved update.');

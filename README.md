@@ -11,7 +11,10 @@ preserves your code and customizations, keeps test data outside business classes
 and organizes UI, API and database testing into clear layers. Choose Azure or Jira
 with Xray, Zephyr Scale or no plugin using the same scripts and skills. In no-plugin
 mode, Jira handles stories and bugs while cases/results stay local. See
-[tracker providers](docs/tracker-providers.md). Version: [VERSION](VERSION); changes and upgrade
+[tracker providers](docs/tracker-providers.md). **Jira Cloud, Xray Cloud and Zephyr Scale Cloud
+are not yet live-validated.** See the [offline checks and compatibility limits](docs/tracker-providers.md#validation-and-native-limits).
+
+Version: [VERSION](VERSION); changes and upgrade
 actions: [CHANGELOG.md](CHANGELOG.md).
 
 [Get started](#get-started) · [Workflow and phases](#harness-workflow-and-phases) ·

@@ -309,8 +309,8 @@ can similarly continue proven missing operations with the original approval and
 
 Xray checks tenant-qualified Jira project metadata returned by its native API.
 Zephyr checks the project key and native/Jira project IDs, but those responses do
-not prove the Jira site origin. Verify the selected Zephyr token/site pairing in
-the disposable live acceptance project before claiming live support.
+not prove the Jira site origin. Confirm the token, region, site and project pairing
+before using a Zephyr destination. Matching project IDs alone cannot establish it.
 
 Keep the native key plus provider and site/collection. Same-looking keys from
 different sites must not collide. Preserve source-provided external URLs:
@@ -400,18 +400,50 @@ Missing or mismatched Zephyr schema blocks writes while read-only use remains
 available. Update this reviewed snapshot whenever project settings change; the
 API cannot detect unrecorded schema changes. Zephyr updates send the complete
 custom-field map, preserving existing values and representing optional blanks as
-`null`. Automation metadata updates use the same checks. Live acceptance must
-confirm the snapshot against the actual tenant.
+`null`. Automation metadata updates use the same checks. Metadata-only edits leave
+steps in place. Required execution custom fields need native review. Xray step
+writes require supported Action, Data and Expected Result settings. Supply Data
+when required. Disabled standard fields, ambiguous names and required custom
+step fields need native review.
 
 ## Validation and native limits
 
-Bug creation separately supports discovered required/custom Jira fields through
-the same field-value checks.
+**Jira Cloud, Xray Cloud and Zephyr Scale Cloud are not yet live-validated.**
+All providers use the same mandatory automated baseline. Run `npm run test:integrations`
+for focused regression. The existing installed-package CI runs these tests as part
+of the full suite against the distributed archive. Use the
+[installed checks](contributing.md#installed-package-and-platform-checks) to reproduce it.
+No provider subscription, external credential or live project is required for CI,
+merge acceptance or subsequent roadmap work.
 
-The Jira adapters are covered by offline fixtures and shared Azure/local regression
-tests. This does not establish live tenant permissions, plugin licensing, configured
-field rules or successful Jira/Xray/Zephyr acceptance. Check the selected tenant
-when authorized and report its actual result.
+| Provider | Official contract used to review the mocks | What the deterministic tests check |
+| --- | --- | --- |
+| Azure DevOps | [Work Items REST](https://learn.microsoft.com/en-us/rest/api/azure/devops/wit/work-items/update?view=azure-devops-rest-7.1) and [Azure references](azure-devops.md) | Validation, field and revision rules, Test Plans, delivery receipts and recovery |
+| Jira Cloud | [Issues](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/), [links](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-links/) and [search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/) | Project and permission checks, JQL pages, ADF and custom fields, comments, bugs, attachments and links. Cases and results stay local without a plugin |
+| Xray Cloud | [GraphQL schema](https://xray.cloud.getxray.app/doc/graphql/) | Authentication, native test and step settings, grouped selection, run and step outcomes, automation properties and interrupted mutations |
+| Zephyr Scale Cloud | [SmartBear REST and OpenAPI](https://support.smartbear.com/zephyr-scale-cloud/api-docs/) | Region, project, plan and cycle identity, case fields, steps and attachment metadata, execution results and recovery |
+
+Use injected HTTP responses and synthetic identities. Assert the method, destination,
+request body and response shape for the operation under test. Exercise success,
+permission failures, incomplete pages, bounded rate limits, interrupted writes,
+readback drift and recovery without duplicate writes. Update existing fixtures
+when contracts change. Keep these checks independent of vendor availability.
+
+### Optional community compatibility checks
+
+Mocked responses verify adapter behavior against the modeled contracts. They cannot
+establish tenant access, licensing, custom rules, rollout differences or server
+defaults. Historical [Azure validation](azure-devops.md) applies only to the
+recorded environments. Keep optional live evidence separate for each provider.
+
+Volunteers with an authorized disposable project can record the package revision,
+region, configuration and sanitized results. Check identity, permissions, metadata,
+group membership and pagination first. For Xray confirm Test type and step settings.
+For Zephyr verify the site pairing and reviewed field schema, including default,
+omitted, empty and null values. Only with separate approval, compare each write
+with its preview, read it back, interrupt a batch and verify recovery without
+duplicates. Check results before automation updates. Record untested operations
+as pending and omit tokens, tenant data and private URLs from shared evidence.
 
 Unsupported called/shared/parameterized/dataset steps, attachments on native steps,
 partial ADF or unavailable metadata remain explicit gaps. Do not flatten away their

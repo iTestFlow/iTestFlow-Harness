@@ -14,7 +14,7 @@ import {createTestManagement} from '../scripts/lib/integrations/test-management.
 import {PluginError} from '../scripts/lib/integrations/plugin-client.mjs';
 import {requireFreshReferences} from '../scripts/lib/test-case-design/references.mjs';
 import {preparationSteps, nativeDesignSteps, renderDesign, validateDesign} from '../scripts/lib/test-case-design/review.mjs';
-import {xrayIssueType, xrayMetadataList, zephyrCaseSchema} from './fixtures/native-case-fields.mjs';
+import {xrayStepSettings, xrayIssueType, xrayMetadataList, zephyrCaseSchema} from './fixtures/native-case-fields.mjs';
 
 const adf = text => ({type: 'doc', version: 1, content: [{type: 'paragraph', content: [{type: 'text', text}]}]});
 async function jiraDesign(t, provider = 'none', {existing = false, localCaseSource} = {}) {
@@ -96,8 +96,8 @@ for (const interruption of ['none', 'lost-create', 'rejected-steps']) test(`real
   const f = await jiraDesign(t, 'zephyr-scale'), cases = new Map(), steps = [], links = [], writes = [];
   let rejectSteps = interruption === 'rejected-steps';
   const transport = {base: 'https://eu.api.zephyrscale.smartbear.com/v2/', destination: route => `https://eu.api.zephyrscale.smartbear.com/v2/${route}`,
-    async read(route) {if (route === 'projects/DEMO') return {id: 37, jiraProjectId: 10, key: 'DEMO', enabled: true}; if (route.endsWith('/links')) return {issues: structuredClone(links)}; if (route === 'testcases/DEMO-T300') return structuredClone(cases.get('DEMO-T300')); throw new Error(`Unexpected read ${route}`);},
-    async list(route) {if (route.startsWith('testcases?')) return [...cases.values()]; if (route.endsWith('/attachments')) return []; if (route.endsWith('/teststeps')) return structuredClone(steps); throw new Error(`Unexpected list ${route}`);},
+    async read(route) {if (route.endsWith('/attachments')) return {attachments: []}; if (route === 'projects/DEMO') return {id: 37, jiraProjectId: 10, key: 'DEMO', enabled: true}; if (route.endsWith('/links')) return {issues: structuredClone(links)}; if (route === 'testcases/DEMO-T300') return structuredClone(cases.get('DEMO-T300')); throw new Error(`Unexpected read ${route}`);},
+    async list(route) {if (route.startsWith('testcases?')) return [...cases.values()]; if (route.endsWith('/teststeps')) return structuredClone(steps); throw new Error(`Unexpected list ${route}`);},
     async request(route, options) {assert.equal(options.execute, true); options.beforeDispatch(); writes.push(route); if (route === 'testcases') {cases.set('DEMO-T300', {id: 300, key: 'DEMO-T300', project: {id: 37}, name: options.body.name, labels: options.body.labels}); if (interruption === 'lost-create') throw Error('Creation accepted; response lost'); return {key: 'DEMO-T300'};} if (route.endsWith('/teststeps')) {if (rejectSteps) {rejectSteps = false; throw new PluginError('zephyr-scale', 'permission-denied', 403);} steps.push(...options.body.items.map((row, i) => ({id: i + 1, inline: row.inline}))); return {};} if (route.endsWith('/links/issues')) {links.push({issueId: options.body.issueId}); return {};} throw new Error(`Unexpected write ${route}`);}};
   f.options.testManagement = createTestManagement({jira: f.client, roots: f.roots, transport});
   const preview = await previewDesign(f.roots, 'names', f.options); let result = await publishDesign(f.roots, 'names', {...f.options, approval: preview.fingerprint});
@@ -133,10 +133,10 @@ test('real Xray adapter retains native key and timestamp while the shared receip
   const originalList = f.client.list;
   f.client.list = async route => route.startsWith('issue/createmeta/') ? xrayMetadataList(route) : originalList(route);
   f.client.issue = async key => key === 'DEMO-1' ? storyRead(key) : structuredClone(issue);
-  f.client.read = async route => {if (route.startsWith('mypermissions?')) return {permissions: {CREATE_ISSUES: {havePermission: true}}}; assert.equal(route, 'issueLinkType'); return {issueLinkTypes: [{id: '100', outward: 'tests', inward: 'is tested by'}]};};
+  f.client.read = async route => {if (route.startsWith('mypermissions?')) return {permissions: {LINK_ISSUES: {havePermission: true}, CREATE_ISSUES: {havePermission: true}}}; assert.equal(route, 'issueLinkType'); return {issueLinkTypes: [{id: '100', outward: 'tests', inward: 'is tested by'}]};};
   f.client.request = async (route, options) => {assert.equal(route, 'issueLink'); options.beforeDispatch(); writes.push(route); issue.fields.issuelinks = [{id: '900', type: {id: '100'}, outwardIssue: {id: '100', key: 'DEMO-1'}}]; return {};};
   const project = {id: '10', key: 'DEMO', self: `${f.client.configuration.siteUrl}/rest/api/3/project/10`};
-  const transport = {destination: route => `https://xray.cloud.getxray.app/api/v2/${route}`, async query(query) {if (query.includes('getTests(')) return {getTests: {start: 0, total: native ? 1 : 0, results: native ? [{issueId: native.issueId, jira: native.jira}] : []}}; return query.includes('getCoverableIssue') ? {getCoverableIssue: {issueId: '100', jira: {key: 'DEMO-1', project}}} : {getTest: structuredClone(native)};}, async request(route, options) {
+  const transport = {destination: route => `https://xray.cloud.getxray.app/api/v2/${route}`, async query(query) {if (query.includes('getProjectSettings')) return xrayStepSettings('10'); if (query.includes('getTests(')) return {getTests: {start: 0, total: native ? 1 : 0, results: native ? [{issueId: native.issueId, jira: native.jira}] : []}}; return query.includes('getCoverableIssue') ? {getCoverableIssue: {issueId: '100', jira: {key: 'DEMO-1', project}}} : {getTest: structuredClone(native)};}, async request(route, options) {
     options.beforeDispatch(); writes.push(route); const value = options.body.variables;
     issue = {id: '300', key: 'DEMO-300', fields: {project: {id: '10', key: 'DEMO'}, issuetype: xrayIssueType, summary: value.jira.fields.summary, labels: value.jira.fields.labels, updated: '2026-10-30T12:00:00+02:00'}};
     native = {issueId: '300', projectId: '10', jira: {key: 'DEMO-300', project, issuetype: xrayIssueType}, lastModified: '2026-10-30T12:00:00+02:00', testType: {name: 'Manual'}, dataset: null, steps: value.steps.map((step, i) => ({id: 'step-' + i, ...step, attachments: [], customFields: []})), preconditions: {total: 0, results: []}};

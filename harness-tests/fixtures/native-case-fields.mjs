@@ -13,3 +13,6 @@ export function xrayMetadataList(route) {
 }
 export const zephyrCaseSchema = (fields = []) => ({siteUrl: 'https://example.atlassian.net', project: 'DEMO', reviewedAt: '2026-10-29T00:00:00Z', fields, requiredStepFields: []});
 export const zephyrRiskSchema = () => zephyrCaseSchema([{name: 'Risk', type: 'Text Field (Single Line)', required: false}]);
+
+export const xrayStepSettings = (projectId = '10001') => ({getProjectSettings: {projectId, testStepSettings: {fields:
+  ['Action', 'Data', 'Expected Result'].map((name, i) => ({id: String(i + 1), name, required: i === 0, disabled: false}))}}});
