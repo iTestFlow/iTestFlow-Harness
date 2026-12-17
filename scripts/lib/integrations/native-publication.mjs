@@ -10,7 +10,7 @@ function completeIdentities(plan, identities) {
 }
 
 /** Shared result write/recovery lifecycle; callers persist the exact approved source-bound plan first. */
-export async function deliverNativeResults(management, {roots, row, save, plan, approved, preview}) {
+export async function deliverNativeResults(management, {roots, row, save, plan, approved, preview, beforeWrite}) {
   if (row.state === 'COMPLETED') {completeIdentities(plan, row.identities); return {...preview, mode: 'resumed', identities: row.identities};}
   if (row.state !== 'INTENT') {
     try {
@@ -21,6 +21,7 @@ export async function deliverNativeResults(management, {roots, row, save, plan, 
         const found = await management.findResults(plan, row.identities), missing = plan.desired.map((item, index) => ({item, index})).filter(({item}) => !found.some(value => value.caseId === item.caseId));
         const completion = management.resultCompletion ? await management.resultCompletion(plan) : {requests: missing.map(({index}) => plan.requests[index])};
         requireUndispatched(completion.requests, deliveryProgress(roots, [row.receipt, ...(row.recoveryReceipts ?? [])], {sourceFingerprint: approved, kind: 'outcomes'}));
+        await beforeWrite?.();
         const delivery = management.delivery('outcomes', true, approved);
         row.recoveryReceipts = [...(row.recoveryReceipts ?? []), delivery.receipt]; row.identities = found; row.state = 'DISPATCHING'; save();
         if (management.resultCompletion) {
@@ -40,6 +41,7 @@ export async function deliverNativeResults(management, {roots, row, save, plan, 
       return {...preview, mode: 'reconciliation-required', receipt: row.receipt, detail: 'Native results are incomplete or uncertain. Reconcile the stored plan before another delivery.'};
     }
   }
+  await beforeWrite?.();
   const delivery = management.delivery('outcomes', true, approved); row.receipt = delivery.receipt; row.state = 'DISPATCHING'; save();
   try {
     const identities = completeIdentities(plan, await management.writeResults(plan, delivery, {onIdentity(identity) {

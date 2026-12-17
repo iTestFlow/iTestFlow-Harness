@@ -42,16 +42,20 @@ valid; system-managed fields are read-only. A changed expected result that confl
 with the story needs a requirement decision. Draft edits never rewrite original
 requirements, execution results, assertions or raw evidence.
 
-ADO bug narratives show readable source references and separate user-confirmation
-and agent-reproduction details. Internal source snapshots, run/evidence identities,
-fingerprints and raw observation structures stay in consumer records rather than
-being serialized into the Description or Repro Steps fields. Generated execution
-defaults summarize recorded failure/inconclusive/diagnostic occurrences without
-claiming a reproduction rate. This also applies to recognized older generated
-defaults; saved intake and draft history remain unchanged. Deliberately reviewed
-API JSON in a user's actual result remains part of that approved report. Existing
-ADO correlation tags still support duplicate detection and delivery recovery.
-Changed rendered content requires a current preview and approval before filing.
+ADO narratives follow the [report layout](../.agents/skills/bug-report/references/playbook.md#report-layout)
+for UI, API and DB defects, including combinations. They start with the summary,
+numbered steps, expected result and actual result. Numbered captions identify
+approved screenshot attachments when applicable. Use one reviewed side-by-side
+screenshot for a visual comparison. Add evidence and reproduction limits under
+Technical details, and use `draft.configuration` for a final one-line environment,
+build and browser or device. Optional `caption` values label screenshot evidence.
+
+Technical details includes source references, user confirmation, agent reproduction
+and generated occurrence counts. Execution dates, internal source snapshots and
+raw observation structures belong in consumer evidence records. Fill in observed
+values from reviewed evidence before filing a generated draft. A changed narrative
+requires a fresh preview and approval for an undispatched report. A dispatched
+report can resume its exact approved request.
 
 ## Confirm only what needs confirmation
 
@@ -76,6 +80,9 @@ any supported sanitized derivative separately. API/DB-only defects need no
 screenshot. Missing evidence is a gap, never a reason to fabricate an attachment.
 
 ## Review screenshot pairs
+
+An upload-eligible raw screenshot with confirmed privacy and relevance can be
+attached directly. Use a reviewed pair when annotation helps explain the defect.
 
 For an eligible screenshot, deterministic HTML/CSS rendering adds a readable
 summary, expected/actual labels and a red defect highlight to a separate image.
@@ -133,10 +140,23 @@ which deliberately contains unresolved empty values.
 npx --no pom-harness bug-report prepare <report> --input <input.json>
 npx --no pom-harness bug-report show <report>
 npx --no pom-harness bug-report edit <report> --input <revision.json>
-npx --no pom-harness bug-report preview <report>
+npx --no pom-harness bug-report discover <report> --input <search.json>
+npx --no pom-harness bug-report preview <report> --format compact
 npx --no pom-harness bug-report approve <report> --preview <fingerprint>
 npx --no pom-harness bug-report file <report> --approved <fingerprint> --execute
+npx --no pom-harness bug-report reconcile <report> [--input <confirmed-id.json>]
 ```
+
+During the normal review, use `discover` with one or two groups of up to four
+terms, for example `{"queries":[["shipping address","refresh"],["checkout","reverts"]]}`.
+Terms within a group must match the title or relevant text fields. The first read
+returns up to 12 IDs, titles and states, including closed bugs. A separate input
+such as `{"ids":[123]}` reads bounded details for up to five selected IDs.
+Show the match reasons and meaningful differences, including incomplete or truncated
+search results. To reference an existing bug, set `referenceId` in the normal
+`edit` input with the current `head`, then preview and approve that choice. Set
+`referenceId` to `null` to return to creating a new bug. A reference does not reopen,
+link or attach to the existing bug.
 
 ## Post-run review
 
@@ -265,6 +285,8 @@ replace it. Eligible bytes are copied into owned consumer run artifacts and boun
 by hash. Annotation preparation returns `PREPARED`; record visual review only
 after inspecting its exact output. `preview` returns readiness, problems and a
 content-bound hash; approval and filing require that exact latest preview hash.
+The compact view shows the proposed field values and writes once and points to
+the saved preview with the full request.
 
 Approval covers the exact complete table and field payload, configured
 destination/type, selected source revisions, confirmation limits, eligible
@@ -282,10 +304,60 @@ Consumer state belongs under `.harness/runs/<report>/bug-report/`, with
 `current.json` pointing to immutable `revisions/` and saved previews/artifact
 bindings. Delivery receipts remain consumer-owned. This state never
 changes installed package bytes. Partial delivery retains known bug/attachment
-IDs and accurate completed, failed, pending or uncertain outcomes. Reconcile
-uncertain writes before resuming only missing unchanged approved operations;
-never recreate based on a title match or replay a confirmed upload. Return the
-verified bug link and explain any remaining delivery limits.
+IDs and shows status for each recorded write. `reconcile` verifies a saved or
+acknowledged ID against the locally recorded request. If the create ID is missing,
+review the candidates and supply the user-confirmed mapping, for example
+`{"fingerprint":"<outcome fingerprint>","requestFingerprint":"<outcome request fingerprint>","adoId":123}`.
+A matching candidate alone leaves the outcome uncertain. Reconciliation records
+the user's confirmation locally after checking the item type, project, approved
+fields and relationships. Resume only missing work using the same approval.
+Legacy unfinished records without an exact request retain their receipts for
+manual inspection. Confirmed uploads and creates are not repeated.
+
+## Story links
+
+A new story-scoped bug is created as a child of its bound story. Configure
+`ado.bugs.storyLink` in `.harness/integrations.json`:
+
+| Value | Relation from the new bug to the story |
+|---|---|
+| Omitted or `"parent"` | Parent |
+| `"related"` or existing `true` | Related |
+| `false` | None |
+
+No story means no story relation. Selecting an existing bug reference adds no
+link. The existing preview includes the relation and approval covers it. The
+relation is sent in the create request and checked at readback and reconciliation.
+Definitive rejection preserves the draft and sanitized diagnostics; there is no
+automatic downgrade or reduced-payload retry. A lost response remains uncertain.
+
+After an upgrade, undispatched plans whose payload changes need a new preview
+and approval. Dispatched requests retain their original relation choice while
+finishing approved work; recovery does not re-parent or recreate the bug. Changing
+only `storyLink` (including the upgrade opt-out and `true` to `"related"`) preserves
+that original plan when its fields, current schema, attachments and other settings
+still match. Other field, source, evidence and destination checks still apply.
+
+ADO maintains the reciprocal story link; its effect on story revisions and the
+target team's board behavior needs an authorized disposable-project spike. That
+live spike has not been run for this change. API acceptance does not guarantee a
+suitable backlog layout: bugs tracked as requirements can cause same-category
+nesting and ordering problems. Use Related or no link where appropriate. Story
+revision checks remain strict; a changed story still requires source review,
+including on attachment resume or another report for the same captured story.
+Direct execute-test `file-bugs` also rechecks the bound story's identity, project
+and captured revision before preview or filing, even with story linking disabled.
+A changed or missing captured revision requires capturing and reviewing current
+source; no own-link revision exception is inferred from fixtures.
+
+## Severity and priority advice
+
+The agent uses the [impact rubric](../.agents/skills/bug-report/references/playbook.md#severity-and-priority-advice)
+with actual project choices, shows proposed values and one-line reasons in the
+editable chat table, and saves accepted values in existing `severity`/`priority`
+draft keys. User values and configured defaults are preserved; explicit user edits
+win. Unknown impact, missing fields or unfamiliar scales produce no guessed
+suggestion. Reasons stay in chat. Final values use existing validation and approval.
 
 ## Evaluation scenarios
 

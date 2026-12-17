@@ -2,7 +2,7 @@
 import { defineConfig, devices } from '@playwright/test';
 import * as path from 'path';
 import * as dotenv from 'dotenv';
-import { allureConfig, allureEnvironmentInfo } from './src/config/reporting';
+import { allureConfig, allureEnvironmentInfo, resolveScreenshots } from './src/config/reporting';
 import { TEST_DEFAULT_MS, EXPECT_DEFAULT_MS, ACTION_DEFAULT_MS, NAVIGATION_DEFAULT_MS } from './src/config/timeouts';
 /**
  * Read environment variables (secrets like DB credentials) from the gitignored
@@ -10,11 +10,13 @@ import { TEST_DEFAULT_MS, EXPECT_DEFAULT_MS, ACTION_DEFAULT_MS, NAVIGATION_DEFAU
  * https://github.com/motdotla/dotenv
  */
 dotenv.config({ path: path.resolve(__dirname, '.env') });
+const screenshots = resolveScreenshots();
 
 /**
  * See https://playwright.dev/docs/test-configuration.
  */
 export default defineConfig({
+  metadata: {screenshots},
   testDir: './tests',
   /* Default testMatch already recurses into subfolders — a one-folder-deep spec
    * layout (tests/<Suite Folder>/<Feature>Tests.spec.ts, design-conventions.md
@@ -35,6 +37,7 @@ export default defineConfig({
   workers: process.env.CI ? 1 : 3,
   /* Reporter to use. See https://playwright.dev/docs/test-reporters */
   reporter: [
+    ['./src/utils/ScreenshotReporter.ts'],
     ['list'],
     // Finish Allure before the HTML viewer's onExit can keep an interactive run open.
     // Paths and environmentInfo are shared with setup and the post-flush report job.
@@ -61,7 +64,7 @@ export default defineConfig({
     trace: 'on-first-retry',
     headless: true,
     // viewport: { width: 1920, height: 1080 },
-    screenshot: 'only-on-failure',
+    screenshot: {mode: 'only-on-failure', fullPage: screenshots.area === 'full-page'},
     video: 'retain-on-failure'
   },
 

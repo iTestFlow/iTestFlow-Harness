@@ -2,6 +2,197 @@
 
 ## Unreleased
 
+- Reuse verified locators and prefer exact accessible roles or labels after stable authored IDs. Reviewed page maps now support both strategies. The convention checker warns about inline role, label and test ID calls in page actions and validations. (#201)
+
+## 4.7.0 — Reviewed page maps, test design and repair budgets
+
+### Upgrade actions
+
+- Download the 4.7.0 archive and checksum from the same release, verify SHA-256, and rerun setup in each consumer project.
+- Before resuming a repair, run `generate status` to check the rounds used for each budget. Historical rounds without case attribution count toward the shared budget. Run `generate repair-plan` before editing and pass its proposal ID when registering the repair.
+
+### Changes
+
+- Reuse reviewed UI observations in consumer page maps when generating tests. Verified locator repairs update the map after the second passing run. (#195)
+- Use worked examples of equivalence partitioning, boundary values, decision tables and state transitions to design tests and review coverage. Planning and impact analysis now show how to carry evidence into those decisions. (#196)
+- Track three repair rounds for each case and three for shared fixes in each source batch. Further rounds require explicit approval for the affected budget. Interrupted registration can resume with the same proposal without charging another round. (#198)
+
+## 4.6.2 — Azure DevOps write recovery
+
+### Upgrade actions
+
+- Download the 4.6.2 archive and checksum from the same release, verify SHA-256, and re-run setup in each consumer project.
+- If your Azure pipeline publishes to Test Plans, review the updated pipeline example. Configure the CTRF-to-test-point map, grant Build Read to the publishing credential, and publish from one job after parallel jobs finish.
+
+### Changes
+
+- Resume interrupted Azure DevOps writes by verifying earlier effects before retrying. Recovery covers test cases, bugs and attachments, comments, work-item updates, test runs, and Azure Repos pull requests. (#190)
+- Publish mapped CTRF results from clean Azure Pipelines agents. The sample checks for existing JUnit results and artifacts before publishing. (#190)
+- Update installation links to `iTestFlow/iTestFlow-Harness` and clarify how to upgrade while preserving project customizations. (#187, #188)
+
+## 4.6.1 — Azure DevOps delivery verification
+
+### Upgrade actions
+
+- Download the 4.6.1 archive and checksum from the same release, verify SHA-256, and re-run setup in each consumer project.
+
+### Changes
+
+- Verify approved Test Case changes, bug reports, and requirements comments when
+  Azure DevOps changes formatting during validation or readback. Meaningful
+  content changes still require review. (#185)
+
+## 4.6.0 — Configurable UI screenshots in Allure
+
+### Upgrade actions
+
+- Download the 4.6.0 archive and checksum from the same release, verify SHA-256, and re-run setup in each consumer project.
+- To enable automatic UI screenshots in an existing project, merge the installed starter's reporting settings, Playwright config, and screenshot utilities. See “Automatic UI screenshots” in the installed `docs/reporting.md` for reporter registration and dependencies.
+
+### Changes
+
+- By default, failed supported `UiActions` calls and web-first `Expects` assertions attach annotated viewport screenshots in their existing Allure steps. Choose `on-expect` to capture passing assertions too or `always-on` to also capture successful supported `UiActions` calls.
+- Choose viewport or full-page captures and turn failure annotations off when plain images are preferred. Automatic capture respects the remaining test time and keeps Playwright's native failure screenshot when available.
+
+## 4.5.0 — Shared logging for Playwright utilities
+
+### Upgrade actions
+
+- Download the 4.5.0 archive and checksum from the same release, verify SHA-256, and re-run setup in each consumer project.
+- After setup, use the installed `examples/src/config/logging.ts` as a reference when adding console output defaults to your `src/config/logging.ts`. (#170)
+- Use `Logger.ts` and `UiActions.ts` under the installed `examples/src/utils/` as references when integrating shared logging into your utilities. Preserve project customizations.
+- Migrate `UiControls` imports and page actions to a `UiActions` instance.
+- Rename `src/utils/DBActions.ts` to `src/utils/DbActions.ts` and update imports and constructor calls to `DbActions`.
+
+### Changes
+
+- Add a shared console logger with colored severity labels and opt-in routine
+  output for API, database, UI and assertion utilities. New starters use
+  `UiActions` for clicks, typing and the former `UiControls` widget helpers. (#168)
+- Make console lines readable: `[UI]`, `[API]`, `[DB]` and `[Expect]` tags, sentence-case
+  action names, `Passed:`/`Failed:` assertion lines without the dangling `→`, and the
+  HTTP method and URL path as the API request target. (#170)
+- Include recognized API transport reasons and DB driver codes in console output.
+  DB summaries use the configured display name or database name. (#172, #174)
+- Guide test generation and review to reuse existing consumer utilities before adding helpers. (#174)
+
+## 4.4.2 — Readable bug reports
+
+### Upgrade actions
+
+- Download the 4.4.2 archive and checksum from the same release, verify SHA-256,
+  and re-run setup in each consumer project. Refresh previews for undispatched
+  bugs before approving the new report format.
+
+### Changes
+
+- Use one Azure DevOps bug-report format for UI, API and database defects,
+  including reports that combine evidence from several layers. Put reproduction
+  steps and observed results first, followed by numbered screenshot captions where applicable
+  and technical evidence. (#165)
+- Point new-project ChaosEngine setup to the standalone upstream installer. (#164)
+
+## 4.4.1 — Context search headings
+
+### Upgrade actions
+
+- Download the 4.4.1 archive and checksum from the same release, verify SHA-256,
+  and re-run setup in each consumer project. Explicitly refresh saved context to
+  index work-item titles and document headings. If rolling back after refreshing,
+  update each context with the older release to rebuild its compatible index.
+
+### Changes
+
+- Include work-item titles and document heading ancestry in context full-text
+  search while retaining citations to the original passages.
+
+
+## 4.4.0 — Test design coverage and execution reuse
+
+### Upgrade actions
+
+- Download the 4.4.0 archive and checksum from the same release, verify SHA-256,
+  and re-run setup in each consumer project. Review customized managed instructions,
+  then reload skills or restart the host.
+
+### Changes
+
+- Reuse unchanged story and suite cases and compatible refinement in execute-test.
+  Refresh affected cases by revision and summarize membership changes. Rerun a
+  frozen selection under a fresh execution ID with zero Azure DevOps calls. (#153)
+- Group related validation checks into one negative case per field by default
+  and give distinct business-rule failures their own cases. (#154)
+- Check the assertions in relevant existing tests before drafting an implicit
+  scenario. The checkout example shows when to propose missing coverage and
+  when to reuse a test that already verifies the agreed behavior. (#157)
+- Support optional locale-specific test data keyed by the active Playwright
+  project's locale, with shared fields and an explicit error for a missing
+  locale entry. (#158)
+- Update Azure Identity to 4.14.1 in the runtime and example locks to include
+  the MSAL Node fix for CVE-2026-109461.
+
+## 4.3.3 — Story-linked ADO bugs and broader database access
+
+### Upgrade actions
+
+- Download the 4.3.3 archive and checksum from the same release, verify SHA-256,
+  and re-run setup in each consumer project. Review customized managed instructions,
+  then reload skills or restart the host.
+- Story-scoped bugs are now created as children of their story by default. Set
+  `ado.bugs.storyLink` to `false` to keep the former unlinked default, or to
+  `"related"` (or the existing `true`) for a Related link. Refresh undispatched bug
+  previews.
+- Existing execution histories need no migration.
+
+### Changes
+
+- Preserve pending bug attachments across link-only configuration changes using
+  the exact original plan. Recheck story ownership on execution recovery and
+  reject stale story revisions before direct bug previews or filing. The live ADO
+  revision/board spike remains pending. (#149)
+- Create story-scoped bugs as children by default and add severity/priority advice
+  to the editable review using actual project choices and evidenced impact. Keep
+  user values, configured defaults and original links on dispatched recovery. (#149)
+  Target-team backlog/revision behavior still needs the authorized live spike;
+  source revision checks remain strict.
+- Add bounded IDs-first ADO candidate discovery, compact bug previews and local
+  receipt-based recovery for bug and test-case publication. Lost creation IDs
+  require user confirmation. New requests omit harness tags and History hashes. (#146)
+- Allow broader database accounts for authorized SELECT, INSERT, UPDATE and
+  DELETE on SQL Server, PostgreSQL and MySQL. Resolve direct SQL references
+  against the selected database and schema before dispatch. (#147)
+
+## 4.3.2 — Reliable ADO validation and portable updates
+
+### Upgrade actions
+
+- Download the 4.3.2 archive and checksum from the same release, verify SHA-256,
+  and re-run setup in each consumer project. Review customized managed instructions,
+  then reload skills or restart the host.
+- Existing execution histories and legacy review files need no migration. Refresh
+  affected publication previews when effective field metadata or payloads change;
+  required/custom fields and permission failures remain blocking until resolved.
+
+### Changes
+
+- Recover unavailable Area/Iteration level metadata and optional null defaults in
+  shared ADO bug filing and Test Case publication. Preserve required/custom-field
+  validation, tags, approvals and recovery; report safe ADO error codes and tag
+  permission guidance without weakening server validation. (#143)
+- Bundle the validated runtime graph in release archives and finish setup with a
+  frozen installation. Preserve consumer dependency versions, install hooks and
+  rollback without generated npm overrides; verify resolved dependencies before
+  and after `npm ci` on npm 11 and npm 12.
+- Streamline test-case design with summary chat, separate main/optional count tables,
+  readable references and one current `review.md`. Persist first-pass optional drafts
+  and independent feedback, support accepted-source promotion, and add opt-in compact
+  CLI output while preserving default JSON, approval gates and internal history. (#138)
+  Full case details remain in the current Markdown and detailed reads.
+- Support existing standard/custom Test Case publication fields with create-only
+  defaults, reviewed per-case choices, managed-field handling and schema-bound
+  previews. Preserve existing update values and delivery recovery; clarify that
+  populating custom fields does not create field definitions. (#139)
+
 ## 4.3.1 — Schema-backed DB query discovery
 
 ### Upgrade actions

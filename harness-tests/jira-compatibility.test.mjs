@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync, readFileSync, existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {fixture} from './fixtures/execution-core.mjs';
+import {prepared as generatedFixture, recorded, put} from './fixtures/generation-report.mjs';
 import {runCompatibility, jiraFetchScope} from '../scripts/lib/integrations/compatibility.mjs';
 import {createHash} from 'node:crypto';
 import {createDelivery} from '../scripts/lib/integrations/delivery.mjs';
@@ -110,4 +111,56 @@ for (const provider of ['xray', 'zephyr-scale']) test(`shared edit-cases routes 
   assert.equal((await runCompatibility('edit-cases', execute, f)).mode, 'reconciliation-required'); assert.equal(writes.length, 1);
   assert.equal((await runCompatibility('edit-cases', execute, f)).mode, 'resumed'); assert.equal(completions, 1);
   assert.deepEqual(writes, ['plugin/case/' + f.item.id, 'plugin/case/' + f.item.id + '/steps']);
+});
+
+for (const provider of ['xray', 'zephyr-scale']) test(provider + ' never drops captured data or ignores a case selector', async t => {
+  const f = nativeFixture(t, provider), args = ['--project-root', f.roots.projectRoot, '--input', 'edit.json'];
+  const {id, action, expected} = f.item.steps[0];
+  const save = step => writeFileSync(join(f.roots.projectRoot, 'edit.json'), JSON.stringify({version: 1, cases: [{id: f.item.id, revision: f.item.revision, steps: [step]}]}));
+  f.management.prepareCase = async input => ({id: input.before.id, steps: input.steps});
+  save({id, action, expected});
+  await assert.rejects(runCompatibility('edit-cases', [...args, '--selected', 'other'], f), /selected/);
+  const preview = await runCompatibility('edit-cases', args, f);
+  assert.deepEqual(preview.plans[0].steps, f.item.steps);
+  save({id, action: 'Changed', expected});
+  await assert.rejects(runCompatibility('edit-cases', args, f), /explicit reviewed data/);
+  save({id, action: 'Changed', expected, data: ''});
+  assert.equal((await runCompatibility('edit-cases', args, f)).plans[0].steps[0].data, '');
+});
+
+for (const provider of ['xray', 'zephyr-scale']) test(provider + ' resumes automation only for the original verified generation and group', async t => {
+  const f = nativeFixture(t, provider), group = provider === 'xray' ? 'DEMO-10' : 'DEMO-R10';
+  f.item.preconditions = [];
+  const fetched = await runCompatibility('fetch-suite', ['--project-root', f.roots.projectRoot, '--suite', group, '--source-out', '.harness/input.json'], f);
+  const read = path => JSON.parse(readFileSync(join(f.roots.projectRoot, path), 'utf8'));
+  const source = read('.harness/input.json'), manifest = read(fetched.files.find(path => path.endsWith('_suite.json')));
+  const generated = await generatedFixture(t, {source});
+  put(generated.roots.projectRoot, '.harness/integrations.json', read('.harness/integrations.json'));
+  put(generated.roots.projectRoot, '.harness/manifest.json', manifest);
+  f.roots = generated.roots;
+  await recorded(generated, 'PASS', 'first');
+  await recorded(generated, 'PASS', 'second');
+  const writes = [];
+  f.management.prepareAutomation = async ({before, identity}) => {
+    assert.equal(before.id, f.item.id);
+    assert.equal(identity.storage, generated.candidate.tests[0].spec);
+    assert.equal(identity.name, source.scenarios[0].id);
+    return {id: before.id, requests: [{operation: 'update-automation', channel: 'plugin', method: 'PUT', route: 'case/' + before.id, body: identity}]};
+  };
+  f.management.delivery = (kind, execute, sourceFingerprint) => createDelivery({roots: f.roots, provider, kind, execute, sourceFingerprint, base: f.client.configuration.siteUrl,
+    destination: route => 'https://example.test/' + route, send: async (route, options) => {options.beforeDispatch(); writes.push(route);}});
+  f.management.writeAutomation = async () => {throw new Error('Stopped before dispatch');};
+  f.management.verifyAutomation = async () => {assert.equal(writes.length, 1);};
+  f.management.automationCompletion = async plan => ({requests: plan.requests});
+  const args = ['--project-root', f.roots.projectRoot, '--manifest', '.harness/manifest.json', '--mark-automated'];
+  const preview = await runCompatibility('publish-results', args, f);
+  const resume = () => runCompatibility('publish-results', [...args, '--execute', '--approval', preview.fingerprint], f);
+  assert.equal((await resume()).mode, 'reconciliation-required');
+  const members = f.management.groupCases;
+  f.management.groupCases = async () => [];
+  assert.equal((await resume()).mode, 'reconciliation-required');
+  assert.deepEqual(writes, []);
+  f.management.groupCases = members;
+  assert.equal((await resume()).mode, 'resumed');
+  assert.deepEqual(writes, ['plugin/case/' + f.item.id]);
 });

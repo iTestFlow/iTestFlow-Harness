@@ -39,11 +39,11 @@ function jiraFixture(roots) {
       if (state.loseCreate) {state.loseCreate = false; throw new Error('Lost response');} return response({id, key});
     }
     if (route === 'issueLink' && method === 'POST') {
-      const body = JSON.parse(options.body), from = issues.get(body.inwardIssue.key), to = issues.get(body.outwardIssue.key), type = {id: body.type.id, name: 'Relates'}, linkId = '80001';
+      const body = JSON.parse(options.body), from = issues.get(body.inwardIssue.key), to = issues.get(body.outwardIssue.key), type = {id: body.type.id, name: 'Relates'}, linkId = String(80001 + (to.fields.issuelinks?.length ?? 0));
       from.fields.issuelinks ??= []; to.fields.issuelinks ??= [];
       from.fields.issuelinks.push({id: linkId, type, outwardIssue: {id: to.id, key: to.key}}); to.fields.issuelinks.push({id: linkId, type, inwardIssue: {id: from.id, key: from.key}});
       to.fields.updated = '2026-10-02T00:00:00Z'; writes.push({method, route, body});
-      if (state.loseLink) {state.loseLink = false; throw new Error('Lost link response');} return new Response(null, {status: 204});
+      if (state.loseLink && (!state.loseAt || state.loseAt === to.fields.issuelinks.length)) {state.loseLink = false; throw new Error('Lost link response');} return new Response(null, {status: 204});
     }
     if (route.endsWith('/attachments') && method === 'POST') {
       assert.equal(options.headers['X-Atlassian-Token'], 'no-check');
@@ -73,23 +73,41 @@ test('direct execution keeps Azure source freshness separate from a selected Jir
   const ado = await adoFixture(t), ex = await executionFixture(t, {organizationUrl: ado.config.organizationUrl, handler: (_, response) => {response.writeHead(500); response.end('{}');}}), f = jiraFixture(ex.roots);
   ex.apiStep(); ex.freeze(); await executeApi(ex);
   const sourceClient = createAdoClient({configuration: ado.config, roots: ex.roots, resolveCredential: () => ado.credential, fetchImpl: ado.fetchImpl});
-  const result = await deliverExecution(ex.roots, ex.executionId, 'file-bugs', {provider: 'jira', execute: true}, {...dependencies(f), sourceClient});
+  const deps = {...dependencies(f), sourceClient};
+  const preview = await deliverExecution(ex.roots, ex.executionId, 'file-bugs', {provider: 'jira'}, deps);
+  await assert.rejects(deliverExecution(ex.roots, ex.executionId, 'file-bugs', {provider: 'jira', execute: true}, deps), /preview changed or missing/);
+  assert.equal(f.writes.length, 0);
+  const result = await deliverExecution(ex.roots, ex.executionId, 'file-bugs', {provider: 'jira', execute: true, approval: preview.planHash}, deps);
+  const path = '.harness/runs/' + ex.executionId + '/delivery/bugs.json';
+  for (const state of ['COMPLETED', 'UNCERTAIN']) {
+    const original = ex.read(path);
+    original.entries[0].state = state; ex.put(path, original);
+    for (const reconcile of [false, true]) {
+      await assert.rejects(deliverExecution(ex.roots, ex.executionId, 'file-bugs', {provider: 'ado', reconcile}, {...deps, client: sourceClient}), /another provider/);
+      assert.deepEqual(ex.read(path), original);
+    }
+  }
   assert.equal(result.bugs[0].state, 'COMPLETED'); assert.equal(f.writes.filter(row => row.route === 'issue').length, 1);
 });
 
-test('direct Jira execution resumes an owned story link without duplicating bugs or treating its backlink as a source edit', async t => {
+for (const loseAt of [1, 2]) test('direct Jira execution recovers a lost response on story link ' + loseAt + ' without duplicating either bug', async t => {
   const story = {id: '10001', key: 'DEMO-1', fields: {project: {id: '10001', key: 'DEMO'}, summary: 'Accepted response', updated: '2026-10-01T00:00:00Z', issuelinks: []}};
-  const configuration = {siteUrl: 'https://example.atlassian.net', project: 'DEMO'}, sourceClient = {configuration, projectIdentity: async () => story.fields.project, issue: async () => structuredClone(story)};
+  const configuration = {siteUrl: 'https://example.atlassian.net', project: 'DEMO'}, sourceClient = {configuration: {...configuration, testManagement: {provider: 'xray'}}, projectIdentity: async () => story.fields.project, issue: async () => structuredClone(story)};
   const tc = {id: 'DEMO-2', nativeId: '10002', provider: 'xray', ...configuration, revision: '2026-10-01T00:00:00Z', fingerprint: 'a'.repeat(64), title: 'Read response', steps: [{id: 'step-a', action: 'Read status', data: '', expected: 'Status is 200'}], externalReferences: [{system: 'xray', id: 'https://example.atlassian.net/browse/DEMO-2'}]};
-  const management = {provider: 'xray', capabilities: {remoteCases: true}, storyCases: async () => [tc], readCase: async () => tc};
+  const cases = [tc, {...tc, id: 'DEMO-3', nativeId: '10003', title: 'Another response', externalReferences: [{system: 'xray', id: 'https://example.atlassian.net/browse/DEMO-3'}]}];
+  const management = {provider: 'xray', capabilities: {remoteCases: true}, storyCases: async () => cases, readCase: async id => cases.find(item => item.id === id)};
   const source = await captureJiraExecution(sourceClient, management, {kind: 'story', id: 'DEMO-1'});
   const ex = await executionFixture(t, {source, handler: (_, response) => {response.writeHead(500); response.end('{}');}}), f = jiraFixture(ex.roots);
-  f.issues.set(story.key, structuredClone(story)); f.config.bugs = {storyLink: true, linkType: '10000'}; f.state.loseLink = true;
-  ex.apiStep(); ex.freeze(); await executeApi(ex);
+  f.config.testManagement = {provider: 'xray', clientIdRef: 'XRAY_ID', clientSecretRef: 'XRAY_SECRET'};
+  f.issues.set(story.key, structuredClone(story)); f.config.bugs = {storyLink: true, linkType: '10000'}; f.state.loseLink = true; f.state.loseAt = loseAt;
+  ex.apiStep(); ex.apiStep(0, 1); ex.freeze(); await executeApi(ex); await executeApi(ex, {scenarioIndex: 1});
   const deps = {...dependencies(f), management};
-  await assert.rejects(deliverExecution(ex.roots, ex.executionId, 'file-bugs', {execute: true}, deps), /uncertain|lost|Jira/i);
-  const recovered = await deliverExecution(ex.roots, ex.executionId, 'file-bugs', {execute: true}, deps);
-  assert.equal(recovered.bugs[0].state, 'COMPLETED'); assert.equal(f.writes.filter(row => row.route === 'issue').length, 1); assert.equal(f.writes.filter(row => row.route === 'issueLink').length, 1);
+  const {planHash: approval} = await deliverExecution(ex.roots, ex.executionId, 'file-bugs', {}, deps);
+  await assert.rejects(deliverExecution(ex.roots, ex.executionId, 'file-bugs', {execute: true, approval}, deps), /uncertain|lost|Jira/i);
+  const recovered = await deliverExecution(ex.roots, ex.executionId, 'file-bugs', {execute: true, approval}, deps);
+  assert.deepEqual(recovered.bugs.map(row => row.state), ['COMPLETED', 'COMPLETED']);
+  assert.equal(f.writes.filter(row => row.route === 'issue').length, 2);
+  assert.equal(f.writes.filter(row => row.route === 'issueLink').length, 2);
   f.issues.get(story.key).fields.summary = 'Changed acceptance';
   await assert.rejects(deliverExecution(ex.roots, ex.executionId, 'file-bugs', {}, deps), /source changed/);
 });

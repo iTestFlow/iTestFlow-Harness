@@ -39,8 +39,8 @@ function xmlNodes(xml) {
   }
   fail(stack.length === 0); return roots;
 }
-function formatted(html) {
-  fail(bounded(html) && !hasParameter(htmlToText(html)));
+function formatted(html, preserveParameters = false) {
+  fail(bounded(html) && (preserveParameters || !hasParameter(htmlToText(html))));
   // HTML fragments may use bare ampersands, NBSP and void BR. Validate a bounded
   // XHTML equivalent, but preserve the exact reviewed fragment in the payload.
   const validation = html.replace(/&nbsp;/g, '&#160;').replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/g, '&amp;').replace(/<br[ \t\r\n]*>/gi, '<br/>');
@@ -68,38 +68,75 @@ function content(value, action = false) {
   return `<parameterizedString isformatted="${value.html !== undefined}">${escape(text)}</parameterizedString>`;
 }
 
-export function editableSteps(xml, fields = {}) {
-  requireValue(emptyAdoMetadata(fields['Microsoft.VSTS.TCM.Parameters'], 'parameters') && emptyAdoMetadata(fields['Microsoft.VSTS.TCM.LocalDataSource'], 'NewDataSet'), 'Parameterized case content edits are unsupported; title-only edits preserve metadata.');
-  requireValue(fields['Microsoft.VSTS.TCM.DataSource'] === undefined || fields['Microsoft.VSTS.TCM.DataSource'] === null || fields['Microsoft.VSTS.TCM.DataSource'] === '', 'Shared parameter data sources are unsupported for content editing.');
+export function editableSteps(xml, fields = {}, {preserveOpaque = false} = {}) {
+  const hasData = !emptyAdoMetadata(fields['Microsoft.VSTS.TCM.Parameters'], 'parameters') || !emptyAdoMetadata(fields['Microsoft.VSTS.TCM.LocalDataSource'], 'NewDataSet')
+    || Boolean(fields['Microsoft.VSTS.TCM.DataSource']);
+  requireValue(preserveOpaque || !hasData, 'Parameterized or shared-data case content edits are unsupported; title-only edits preserve metadata.');
+  if (preserveOpaque && hasData) {
+    for (const [name, container] of [['Microsoft.VSTS.TCM.Parameters', 'parameters'], ['Microsoft.VSTS.TCM.LocalDataSource', 'NewDataSet']]) {
+      const value = fields[name];
+      requireValue(emptyAdoMetadata(value, container) || typeof value === 'string' && new RegExp(`^<${container}(?:[ \\t\\r\\n>])`).test(value.trim()), 'Unrecognized parameter metadata is unsupported.');
+    }
+    const shared = fields['Microsoft.VSTS.TCM.DataSource'];
+    requireValue(!shared || /^[1-9]\d*$/.test(String(shared)), 'Unrecognized shared parameter data source is unsupported.');
+  }
   const roots = xmlNodes(xml); fail(roots.length === 1);
   const root = roots[0]; fail(root.name === 'steps' && !root.text && Object.keys(root.attrs).every(key => ['id', 'last'].includes(key)) && root.attrs.id === '0' && /^\d+$/.test(root.attrs.last));
   const last = Number(root.attrs.last); fail(Number.isSafeInteger(last) && last <= 2147483647);
   const rows = root.children.map(node => {
+    const raw = xml.slice(node.start, node.end);
+    if (preserveOpaque && node.name === 'compref') {
+      const id = adoId(node.attrs.id), ref = adoId(node.attrs.ref);
+      fail(id <= last && ref && !node.text && !node.children.length && Object.keys(node.attrs).every(key => ['id', 'ref'].includes(key)));
+      return {id, node, raw, opaque: true};
+    }
     fail(node.name === 'step' && !node.text && Object.keys(node.attrs).every(key => ['id', 'type'].includes(key)) && ['ActionStep', 'ValidateStep'].includes(node.attrs.type));
     const id = adoId(node.attrs.id); fail(id <= last);
     const [action, expected, description, ...extra] = node.children;
     fail(action?.name === 'parameterizedString' && expected?.name === 'parameterizedString' && !extra.length && (!description || description.name === 'description' && !description.text && !description.children.length && !Object.keys(description.attrs).length));
+    let opaque = false;
     for (const part of [action, expected]) {
       fail(Object.keys(part.attrs).every(key => key === 'isformatted') && (part.attrs.isformatted === undefined || ['true', 'false'].includes(part.attrs.isformatted)));
       const inner = xml.slice(part.openEnd, part.closeStart);
       const html = part.children.length ? inner : decode(inner);
-      if (part.children.length || part.attrs.isformatted === 'true') formatted(html);
-      fail(!hasParameter(part.children.length || part.attrs.isformatted === 'true' ? htmlToText(html) : html));
+      if (part.children.length || part.attrs.isformatted === 'true') formatted(html, preserveOpaque);
+      if (hasParameter(part.children.length || part.attrs.isformatted === 'true' ? htmlToText(html) : html)) {
+        fail(preserveOpaque); opaque = true;
+      }
     }
-    return {id, node, action, expected, raw: xml.slice(node.start, node.end)};
+    return {id, node, action, expected, raw, opaque};
   });
   fail(rows.length <= 1000 && new Set(rows.map(row => row.id)).size === rows.length);
   return {root, rows, last};
 }
 
-export function editStepsXml(xml, fields, desired, removed = []) {
+export function sameStepsXml(expected, actual) {
+  if (expected === actual) return true;
+  if (typeof expected !== 'string' || typeof actual !== 'string') return false;
+  // Retain the entire XML, including step IDs, types, order and rich content.
+  const key = xml => xml.replace(/<[^>]+>|[^<]+/g, token => {
+    if (token.startsWith('<')) return token === '<description />' ? '<description/>' : token;
+    return token.replace(/&(?:apos|#0*39|#x0*27);/g, "'");
+  });
+  if (key(expected) !== key(actual)) return false;
+  try {editableSteps(actual, {}, {preserveOpaque: true}); return true;} catch {return false;}
+}
+
+export function editStepsXml(xml, fields, desired, removed = [], options = {}) {
   requireValue(Array.isArray(desired) && desired.length > 0 && desired.length <= 1000 && Array.isArray(removed) && removed.length <= 1000, 'Supply 1–1000 ordered steps and bounded explicit removals.');
-  const source = editableSteps(xml, fields), byId = new Map(source.rows.map(row => [row.id, row]));
+  const source = editableSteps(xml, fields, options), byId = new Map(source.rows.map(row => [row.id, row]));
   const ids = desired.map(row => {keys(row, ['id', 'action', 'expected'], 'case step'); return adoId(row.id);}), removals = removed.map(adoId);
   requireValue(new Set(ids).size === ids.length && new Set(removals).size === removals.length, 'Step IDs and removals must be unique.');
   requireValue(removals.every(id => byId.has(id) && !ids.includes(id)) && source.rows.every(row => ids.includes(row.id) || removals.includes(row.id)), 'Omitted steps require explicit removals; unknown or contradictory removals are invalid.');
+  const opaque = source.rows.filter(row => row.opaque);
+  requireValue(opaque.every((row, index) => ids.filter(id => byId.get(id)?.opaque)[index] === row.id)
+    && opaque.every(row => !removals.includes(row.id)), 'Shared and parameterized steps must be preserved in order.');
   const raw = desired.map((change, index) => {
     const id = ids[index], old = byId.get(id);
+    if (old?.opaque) {
+      requireValue(change.action === undefined && change.expected === undefined, 'Shared and parameterized steps must be preserved unchanged.');
+      return old.raw;
+    }
     if (!old) {
       requireValue(id > source.last && change.action !== undefined && change.expected !== undefined, 'Inserted steps need new IDs above last, an action and an expected result.');
       const action = content(change.action, true), expected = content(change.expected);
@@ -124,5 +161,5 @@ export function editStepsXml(xml, fields, desired, removed = []) {
   if (ids.length === source.rows.length && source.rows.every((row, i) => row.id === ids[i] && row.raw === raw[i])) return xml;
   const last = Math.max(source.last, ...ids), opening = xml.slice(source.root.start, source.root.openEnd).replace(/\blast\s*=\s*(?:"\d+"|'\d+')/, `last="${last}"`).replace(/\/>$/, '>');
   const result = `${opening}${raw.join('')}</steps>`;
-  editableSteps(result, fields); return result;
+  editableSteps(result, fields, options); return result;
 }

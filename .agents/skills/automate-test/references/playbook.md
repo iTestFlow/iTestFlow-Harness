@@ -251,6 +251,8 @@ count as coverage). Create a new method only when nothing covers the intent, via
 owning skill. The PR description lists the methods newly created per case; the
 independent framework-review re-checks every new method against the inventory.
 
+For technical helpers, apply the [consumer utility reuse rule](../../utility-classes/references/playbook.md#13-extend-by-pattern-matching-the-canonical-facades).
+
 1. `pom-architecture` — layer decisions; which pages/services exist vs. are new.
 2. `test-data` — `resources/testData/<Feature>TestJsonFile.json`: inputs and expected
    values from the ADO steps (copy expected strings EXACTLY as the app renders them,
@@ -442,7 +444,7 @@ silently skipped:
    first — anything else in the tree is REPORTED to the user, never swept into the
    suite PR. Message: suite, cases automated, verify matrix. Never on master (the
    harness guard warns about master pushes; remote branch policy must enforce them).
-4. **Push**: `git push -u origin <branch>`.
+4. **Push**: Compare `git rev-parse HEAD` to `git ls-remote --heads origin refs/heads/<branch>` for the approved feature branch and remote. If they match, the commit is already published. Otherwise use `git push -u origin <branch>` and verify the remote ref resolves to that commit before creating the PR.
 5. **Pull request** (authorized external delivery; preview without `--execute` first):
    ```
    npx --no pom-harness pr --title "Automate ADO suite <suiteId> — <suiteName>" --description-file <path> --json --execute

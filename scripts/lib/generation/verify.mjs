@@ -1,12 +1,12 @@
 import {spawn, spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
-import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {data, fingerprint, requireThat, integer, frozen} from '../execution-core/data.mjs';
 import {transaction, relativeFile, snapshot} from './storage.mjs';
-import {approvedCandidate} from './index.mjs';
+import {approvedCandidate, finishVerifiedPageMaps} from './index.mjs';
 import {readJson} from '../project-config.mjs';
 import {allureLinkTemplates} from '../convention-source.mjs';
 import {generationBlocker} from './reasons.mjs';
@@ -87,7 +87,7 @@ export async function verifyGeneration(roots, sourceId, {timeoutMs = 120000, all
   requireThat(integer(timeoutMs, 5000, 600000), 'Verification timeout must be bounded.');
   requireThat(typeof allure === 'boolean', 'Allure capture is an explicit boolean option.');
   // Persist invocation intent before dispatch. A crash never turns into an absent attempt.
-  return transaction(roots, sourceId, async (state, save, directory) => {
+  const verified = await transaction(roots, sourceId, async (state, save, directory) => {
     const candidate = approvedCandidate(roots, state), prior = state.runs.filter(r => r.revision === candidate.revision);
     requireThat(!prior.some(r => r.status !== 'PASS'), 'Repair/review the failed or interrupted candidate before another verification; no retry-to-green.');
     requireThat(prior.length < 2, 'Two independent green runs are already recorded.');
@@ -121,7 +121,10 @@ export async function verifyGeneration(roots, sourceId, {timeoutMs = 120000, all
         record.reporting = {status: 'STARTED', directory: captureDirectory}; save(state);
       }
       const executionArgs = [...shared, '--test-list', testList];
-      if (allure) executionArgs[executionArgs.indexOf('--reporter') + 1] = reportingReporter;
+      const screenshotReporter = join(roots.projectRoot, 'src/utils/ScreenshotReporter.ts');
+      const reporters = [allure ? reportingReporter : reporter];
+      if (existsSync(screenshotReporter)) reporters.unshift(screenshotReporter);
+      executionArgs[executionArgs.indexOf('--reporter') + 1] = reporters.join(',');
       const execution = await command(roots, native.cli, executionArgs, {...env, HARNESS_GENERATION_RECEIPT: runReceipt,
         HARNESS_ALLURE_DIRECTORY: allure ? captureDirectory : ''}, timeoutMs);
       const report = data(readJson(runReceipt));
@@ -146,6 +149,16 @@ export async function verifyGeneration(roots, sourceId, {timeoutMs = 120000, all
           ...(record.failureClass ? {failureClass: record.failureClass} : {})}), {flag: 'wx', mode: 0o600});
       } catch {record.reporting = {status: 'FAILED', links: links.state, reason: 'Optional Allure capture unavailable; verification verdict unchanged.'};}
     }
-    record.endedAt = Date.now(); save(state); return frozen(record);
+    const deliver = Boolean(candidate.pageMapPlan && prior.length === 1 && record.status === 'PASS');
+    record.endedAt = Date.now(); save(state);
+    return {record: frozen(record), deliver};
   });
+  if (!verified.deliver) return verified.record;
+  try {
+    const paths = await finishVerifiedPageMaps(roots, sourceId, verified.record.revision);
+    requireThat(paths.length > 0, 'Verified page-map delivery is unavailable.');
+    return {...verified.record, pageMaps: {status: 'SAVED', paths}};
+  } catch {
+    return {...verified.record, pageMaps: {status: 'PENDING', reason: 'Approved page-map delivery is pending. Check for a changed map or active write, then resume with generate page-maps.'}};
+  }
 }

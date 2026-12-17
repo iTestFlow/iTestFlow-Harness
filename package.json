@@ -1,6 +1,6 @@
 {
   "name": "playwright-pom-harness",
-  "version": "4.3.1",
+  "version": "4.7.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -37,7 +37,7 @@
     "probe:browser": "node scripts/probes/browser.mjs",
     "probe:observed-api": "node scripts/probes/observed-api.mjs",
     "test:api": "node --test harness-tests/api-runtime.test.mjs",
-    "test:database": "node --test harness-tests/database-runtime.test.mjs",
+    "test:database": "node --test harness-tests/database-runtime.test.mjs harness-tests/database-scope.test.mjs",
     "probe:database": "node scripts/probes/sqlserver.mjs",
     "test:db-discovery": "node --test --test-concurrency=1 harness-tests/database-schema.test.mjs harness-tests/database-discovery.test.mjs harness-tests/database-discovery-report.test.mjs",
     "probe:discovered-db": "node scripts/probes/sqlserver.mjs --discovery",
@@ -95,7 +95,7 @@
     "!**/node_modules/**"
   ],
   "dependencies": {
-    "@azure/identity": "4.14.0",
+    "@azure/identity": "4.14.1",
     "@azure/msal-browser": "5.23.0",
     "@js-joda/core": "6.1.0",
     "@playwright/cli": "0.1.22",
@@ -106,5 +106,6 @@
     "readable-stream": "4.7.0",
     "tedious": "20.3.8",
     "wsl-utils": "1.0.1"
-  }
+  },
+  "bundleDependencies": true
 }

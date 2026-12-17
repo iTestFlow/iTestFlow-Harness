@@ -37,12 +37,12 @@ removed IDs cannot also appear in `steps`. New IDs must exceed the source's
 `last` allocation counter and provide both action and expected result. At least
 one step remains. Each content value has exactly one of `text` or `html`.
 Plain text is XML-escaped; supported formatted HTML is validated and XML-escaped.
-Ordinary email addresses remain literal text; standalone `@Parameter` references
-are unsupported for content editing.
+Ordinary email addresses remain literal text. Include shared and parameterized
+step IDs without changing their content or their order relative to one another.
 Insertion advances `last`; removal/reordering never reuse previously allocated IDs.
 
 Unknown fields, duplicate IDs, empty or over-255-character titles, empty actions, malformed XML, contradictory
-removals, parameters/shared references and unsupported embedded content refuse
+removals, changes to shared or parameterized steps, and unsupported embedded content refuse
 content editing. Title-only changes do not parse or rewrite steps/parameter data.
 Input is limited to 2 MiB, 100 selected cases and 1,000 steps per case; individual
 content values to 64 KiB. Requests also respect configured ADO body bounds.
@@ -57,9 +57,9 @@ Preview is the default; `--dry-run` is its explicit alias. It performs authentic
 reads and zero remote mutations. Its JSON contains case content: retain it only
 in private consumer artifacts. Obtain explicit authorization for that exact
 preview before using `--execute`; the flag alone supplies no approval fingerprint.
-Execution rereads every selected case and validates the whole batch before the
-first write. Destination, proposal, current revisions and before/after content
-are fingerprint-bound; changed inputs or sources require a new preview/approval.
+The approval binds the destination, proposal, and before/after content for each
+case. Execution rereads the targeted fields and uses the current revision as its
+write guard. A change to an unrelated field, such as a tag, keeps the approval valid.
 
 ## Outcomes and recovery
 
@@ -71,13 +71,11 @@ and fsynced, sanitized delivery receipts under `.harness/state/integrations/`.
 
 Execution returns per-case `completed`, `no-op`, `failed`, `uncertain` or
 `not-executed`, plus the receipt. Incomplete batches exit 1, including acknowledged
-writes whose readback is unavailable or mismatched. A batch is not atomic: stop
-at the first failed/uncertain write and retain earlier completed outcomes. There
-is no automatic replay or rollback. After interruption or lost acknowledgement,
-inspect the receipt and refetch the affected cases before retrying. Reconcile
-their current revisions/content, omit completed edits, then prepare and authorize
-a fresh proposal for only remaining work. Original revision tests prevent replay
-of an already applied batch.
+writes whose readback is unavailable or mismatched. Independent approved cases
+can finish while an affected case awaits review. Retry with the original proposal
+and fingerprint. The harness skips completed edits and verifies outstanding work.
+Use `--selected 101,102` to resume a subset. For a revised edit, preview and approve
+only the affected case and leave it out of the selection for the earlier proposal.
 
 ## Refetch and maintenance
 

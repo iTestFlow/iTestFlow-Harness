@@ -43,6 +43,13 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     requireThat(Array.isArray(linked) && linked.length <= 500 && new Set(linked.map(item => item.key)).size === linked.length, 'Zephyr story-linked cases are incomplete.');
     const results = []; for (const item of linked) results.push(await readCase(key(item.key))); return results;
   }
+  async function readCycle(id, approved) {
+    const cycle = await owned(await transport.read(`testcycles/${id}`));
+    key(cycle.key, 'R');
+    requireThat(numberId(cycle.id) && (numberId(id) ? String(cycle.id) === String(id) : cycle.key === id), 'Zephyr cycle identity differs from the selected destination.');
+    if (approved) requireThat(String(cycle.id) === approved.cycleId && approved.region === config.testManagement.region, 'Approved Zephyr cycle or region changed.');
+    return cycle;
+  }
   async function groupCases({kind, id}) {
     requireThat(['cycle', 'plan', 'folder'].includes(kind), 'Select a Zephyr cycle, plan or test-case folder.'); await projectIdentity();
     if (kind === 'folder') {
@@ -59,10 +66,12 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     } else cycles.push(key(id, 'R'));
     const selected = new Map();
     for (const cycleId of cycles) {
-      const cycle = await owned(await transport.read(`testcycles/${cycleId}`)); key(cycle.key, 'R');
+      const cycle = await readCycle(cycleId);
       const executions = await transport.list(`testexecutions?projectKey=${config.project}&testCycle=${encodeURIComponent(cycle.key)}&onlyLastExecutions=true`, {maxItems: 500});
       for (const execution of executions) {
-        await owned(execution); const caseKey = caseFromLink(execution.testCase); selected.set(caseKey, caseKey); requireThat(selected.size <= 500, 'Zephyr grouping exceeds 500 cases.');
+        await owned(execution);
+        requireThat(String(execution.testCycle?.id) === String(cycle.id) && (!execution.testCycle.key || execution.testCycle.key === cycle.key), 'Execution belongs to a different Zephyr cycle.');
+        const caseKey = caseFromLink(execution.testCase); selected.set(caseKey, caseKey); requireThat(selected.size <= 500, 'Zephyr grouping exceeds 500 cases.');
       }
     }
     const result = []; for (const id of selected.keys()) result.push(await readCase(id)); return result;
@@ -101,6 +110,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     return {customFields, fieldReview, fieldSchemaFingerprint: fingerprint(schema)};
   }
   async function unchangedSchema(plan) {
+    requireThat(plan.region === config.testManagement.region, 'Approved Zephyr region changed.');
     const {schema, fields} = validateZephyrCaseFieldSchema(config.testManagement.caseFieldSchema, config);
     requireThat(fingerprint(schema) === plan.fieldSchemaFingerprint, 'Zephyr case field schema changed after approval; review the fields and renew approval.');
     if (plan.kind === 'case') requireThat(schema.requiredStepFields.length === 0, 'Required Zephyr step fields need native review before writing steps.');
@@ -125,7 +135,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     let story; if (input.storyKey) {story = await jira.issue(input.storyKey); requireThat(numberId(story.id), 'Jira story identity is incomplete.');}
     const requests = before ? [nativeRequest('update-case', `testcases/${before.id}`, 'PUT', metadata(before, {name: desired.title, labels: desired.labels, customFields})), ...stepRequests(before.id, desired)]
       : [nativeRequest('create-case', 'testcases', 'POST', {projectKey: config.project, name: desired.title, labels: desired.labels, customFields})];
-    return data({kind: 'case', provider, ...fieldApproval, ...(before ? {id: before.id, beforeFingerprint: before.fingerprint, beforeCase: {metadata: metadata(before, {labels: [...before.labels].sort()}), steps: before.steps}} : {}), marker: input.marker, desired, requests,
+    return data({kind: 'case', provider, region: config.testManagement.region, ...fieldApproval, ...(before ? {id: before.id, beforeFingerprint: before.fingerprint, beforeCase: {metadata: metadata(before, {labels: [...before.labels].sort()}), steps: before.steps}} : {}), marker: input.marker, desired, requests,
       ...(story ? {storyKey: story.key, storyId: String(story.id)} : {})}, 4 * 1024 * 1024);
   }
   async function writeCase(plan, delivery, {onIdentity} = {}) {
@@ -200,7 +210,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     return {complete: requests.length === 0, requests};
   }
   async function prepareResults(input) {
-    key(input.groupId, 'R'); await owned(await transport.read(`testcycles/${input.groupId}`));
+    const cycle = await readCycle(key(input.groupId, 'R'));
     requireThat(/^pom-harness-[a-z0-9-]{16,80}$/.test(input.marker ?? ''), 'Result delivery needs a stable owned marker.');
     const statuses = await transport.list(`statuses?projectKey=${config.project}&statusType=TEST_EXECUTION`, {maxItems: 1000}), results = validateResults(input.results), requests = [], desired = [];
     for (const row of results) {
@@ -208,12 +218,13 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
       requireThat(input.automated === true && row.steps === undefined || Array.isArray(row.steps) && row.steps.length === item.steps.length, 'Every Zephyr manual case step needs an explicit result.');
       const testScriptResults = row.steps?.map(step => ({statusName: mappedStatus(step.outcome, input.stepStatuses ?? input.statuses, statuses), actualResult: step.actual ?? ''}));
       const comment = `${row.comment ?? ''}\n[${input.marker}:${row.caseId}]`, body = {projectKey: config.project, testCaseKey: row.caseId, testCycleKey: input.groupId, statusName, ...(testScriptResults ? {testScriptResults} : {}), comment, automated: input.automated === true};
-      requests.push(nativeRequest('create-result', 'testexecutions', 'POST', body)); desired.push({caseId: row.caseId, beforeFingerprint: item.fingerprint, body});
+      requests.push(nativeRequest('create-result', 'testexecutions', 'POST', body)); desired.push({caseId: row.caseId, nativeId: item.nativeId, beforeFingerprint: item.fingerprint, body});
     }
-    return data({kind: 'results', provider, groupId: input.groupId, marker: input.marker, desired, requests}, 4 * 1024 * 1024);
+    return data({kind: 'results', provider, region: config.testManagement.region, groupId: input.groupId, cycleId: String(cycle.id), marker: input.marker, desired, requests}, 4 * 1024 * 1024);
   }
   async function writeResults(plan, delivery, {onIdentity} = {}) {
     requireThat(plan.provider === provider && plan.kind === 'results', 'Invalid Zephyr results plan.'); const identities = [];
+    await readCycle(key(plan.groupId, 'R'), plan);
     for (const row of plan.desired) requireThat((await readCase(row.caseId)).fingerprint === row.beforeFingerprint, 'Zephyr source case changed after results preview.');
     for (let index = 0; index < plan.requests.length; index++) {
       let acknowledged = false;
@@ -226,11 +237,13 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
   async function verifyResults(plan, identities) {
     requireThat(Array.isArray(identities) && identities.length === plan.desired.length && new Set(identities.map(row => row.id)).size === identities.length, 'Result readback needs distinct acknowledged identities.');
     const statuses = await transport.list(`statuses?projectKey=${config.project}&statusType=TEST_EXECUTION`, {maxItems: 1000});
+    const cycle = await readCycle(key(plan.groupId, 'R'), plan);
     const name = value => statuses.find(status => String(status.id) === String(value?.id))?.name;
     for (const desired of plan.desired) {
       const identity = identities.find(row => row.caseId === desired.caseId); requireThat(identity && numberId(identity.id), 'Missing acknowledged case result.');
-      const value = await owned(await transport.read(`testexecutions/${identity.id}`)), cycle = await owned(await transport.read(`testcycles/${plan.groupId}`));
-      requireThat(caseFromLink(value.testCase) === desired.caseId && String(value.testCycle?.id) === String(cycle.id) && name(value.testExecutionStatus) === desired.body.statusName && value.comment === desired.body.comment && value.automated === desired.body.automated, 'Zephyr result readback differs from the approved destination or outcome.');
+      const value = await owned(await transport.read(`testexecutions/${identity.id}`));
+      requireThat(String(value.id) === String(identity.id) && String(value.testCase?.id) === desired.nativeId && (!value.testCycle?.key || value.testCycle.key === cycle.key)
+        && caseFromLink(value.testCase) === desired.caseId && String(value.testCycle?.id) === String(cycle.id) && name(value.testExecutionStatus) === desired.body.statusName && value.comment === desired.body.comment && value.automated === desired.body.automated, 'Zephyr result readback differs from the approved destination or outcome.');
       if (desired.body.testScriptResults) {
         const steps = await transport.list(`testexecutions/${identity.id}/teststeps`, {maxItems: 500});
         requireThat(steps.length === desired.body.testScriptResults.length && steps.every((step, index) => name(step.inline?.status) === desired.body.testScriptResults[index].statusName && (step.inline?.actualResult ?? '') === desired.body.testScriptResults[index].actualResult), 'Zephyr step-result readback differs from approved outcomes.');
@@ -240,13 +253,14 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
   }
   async function findResults(plan, knownIdentities = []) {
     requireThat(plan.provider === provider && plan.kind === 'results', 'Invalid Zephyr results plan.');
-    const cycle = await owned(await transport.read(`testcycles/${key(plan.groupId, 'R')}`));
+    const cycle = await readCycle(key(plan.groupId, 'R'), plan);
     const rows = await transport.list(`testexecutions?projectKey=${config.project}&testCycle=${encodeURIComponent(plan.groupId)}`, {maxItems: 10000}), identities = [];
     for (const desired of plan.desired) {
       const matches = [];
       for (const row of rows) if (row.comment === desired.body.comment) {
         await owned(row);
-        if (String(row.testCycle?.id) === String(cycle.id) && caseFromLink(row.testCase) === desired.caseId) matches.push(row);
+        requireThat(String(row.testCycle?.id) === String(cycle.id) && String(row.testCase?.id) === desired.nativeId && caseFromLink(row.testCase) === desired.caseId, 'Zephyr marker belongs to a different result destination.');
+        matches.push(row);
       }
       requireThat(matches.length <= 1, 'Zephyr result reconciliation is ambiguous; inspect owned remote results.');
       const known = knownIdentities.find(row => row.caseId === desired.caseId);
@@ -275,7 +289,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     requireThat((await readCase(before.id)).fingerprint === before.fingerprint, 'Zephyr case changed; renew automation approval.');
     const value = automated ? automationIdentity(identity) : null, labels = before.labels.filter(label => label !== AUTOMATED_LABEL); if (automated) labels.push(AUTOMATED_LABEL);
     const desired = {labels, objective: automationObjective(before, value), customFields};
-    return data({kind: 'automation', provider, ...fieldApproval, id: before.id, beforeFingerprint: before.fingerprint, automated, identity: value, desired, requests: [nativeRequest('update-automation', `testcases/${before.id}`, 'PUT', metadata(before, desired))]});
+    return data({kind: 'automation', provider, region: config.testManagement.region, ...fieldApproval, id: before.id, beforeFingerprint: before.fingerprint, stepsFingerprint: fingerprint(before.steps), automated, identity: value, desired, requests: [nativeRequest('update-automation', `testcases/${before.id}`, 'PUT', metadata(before, desired))]});
   }
   async function writeAutomation(plan, delivery) {await unchangedSchema(plan); requireThat((await readCase(plan.id)).fingerprint === plan.beforeFingerprint, 'Zephyr case changed after automation preview.'); for (const request of plan.requests) {await unchangedSchema(plan); await writeRequest(delivery, request);} return plan.id;}
   async function verifyAutomation(plan) {
@@ -284,6 +298,7 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
   }
   async function automationCompletion(plan) {
     const current = await readCase(plan.id), approved = plan.requests[0].body;
+    requireThat(plan.stepsFingerprint === fingerprint(current.steps), 'Zephyr case steps changed outside the approved automation update.');
     if (fingerprint(metadata(current, {labels: [...current.labels].sort()})) === fingerprint({...approved, labels: [...approved.labels].sort()})) return {complete: true, requests: []};
     requireThat(current.fingerprint === plan.beforeFingerprint, 'Zephyr source changed outside the approved automation update.');
     await unchangedSchema(plan);

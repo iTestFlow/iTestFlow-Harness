@@ -54,7 +54,7 @@ try {
       return {scenarioId: c.id, spec: 'tests/ObservationTests.spec.ts', project: 'proof', titlePath: ['Workflow observations', c.title],
         mapping: [{step: 1, actions: [`${owner}.${c.id === 'ui' ? 'navigate' : c.definition ? 'observe' : 'exerciseLifecycle'}`], expectations: [{key: c.key, validations: [`${owner}.verifyObservation`]}]}]};
     }),
-      ...(state.candidates.length ? {repair: 'review-findings'} : {})});
+      ...(state.candidates.length ? {repair: 'review-findings', repairProposalId: read('.harness/state/workflow-repair.json').repairProposalId} : {})});
     const file = save(`.harness/workflow/candidates/${candidate.revision}.json`, {revision: candidate.revision, fingerprint: candidate.snapshot.fingerprint, sourceId: fixture.source.id, round: candidate.round, checks,
       notes: {refinement: digest(readFileSync(join(roots.projectRoot, 'refinement.json'))), knowledge: digest(readFileSync(join(roots.projectRoot, '.harness/knowledge-candidates/workflow.json')))}});
     receipt(file, stage);

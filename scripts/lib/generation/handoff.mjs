@@ -12,7 +12,7 @@ export function sourceExpectations(source) {
 }
 
 /** Reassess actual artifacts, not an agent's claimed verdict. No host, catalog or ADO dependency. */
-export function createGenerationHandoff(sourceInput, executions, bindings) {
+export function createGenerationHandoff(sourceInput, executions, bindings, provenance) {
   const source = validateLocalSource(sourceInput), expectations = sourceExpectations(source);
   requireThat(Array.isArray(executions) && executions.length > 0, 'Generation needs observed execution.');
   const runs = executions.map(({run, roots, observations}) => {
@@ -38,14 +38,14 @@ export function createGenerationHandoff(sourceInput, executions, bindings) {
     scenarios: run.scenarios.map(s => ({id: s.id, status: s.status, stability: s.stability, counts: s.counts, resources: s.resources,
       attempts: s.attempts.map(a => ({identity: a.identity, operationFingerprint: a.operationFingerprint, outcome: a.outcome,
         effect: a.effect, assertions: a.assertions, evidenceIds: a.evidenceIds}))}))}));
-  const content = data({version: 1, source, expectations, bindings, observations});
+  const content = data({version: 1, source, expectations, bindings, observations, ...(provenance ? {provenance} : {})});
   const handoff = frozen({...content, fingerprint: fingerprint(content)}); HANDOFFS.add(handoff); return handoff;
 }
 
 export function validateHandoff(input) {
   requireThat(HANDOFFS.has(input), 'Create the handoff by assessing execution, not by importing a claimed verdict.');
   const {fingerprint: claimed, ...content} = data(input);
-  keys(content, ['version', 'source', 'expectations', 'bindings', 'observations'], 'generation handoff');
+  keys(content, ['version', 'source', 'expectations', 'bindings', 'observations', 'provenance'], 'generation handoff');
   requireThat(content.version === 1 && fingerprint(content) === claimed, 'Generation handoff integrity mismatch.');
   validateLocalSource(content.source);
   requireThat(fingerprint(sourceExpectations(content.source)) === fingerprint(content.expectations), 'Source expectations were changed.');

@@ -15,6 +15,47 @@ function fixture(t) {
 }
 function findings(result) { assert.notEqual(result.status,2,result.stderr);const data=JSON.parse(result.stdout);assert(data.files>0);assert(data.ruleApplications>0);return [...data.fresh,...data.freshWarn]; }
 const spec='tests/ExampleTests.spec.ts', page='src/pages/ExamplePage.ts';
+test('role, label and test ID calls warn only in action and validation bodies', t => {
+ const f=fixture(t);
+ for(const banner of ['Actions','Validations']) {
+  f.put(page,`export class ExamplePage {
+ private readonly save_button = this.page.getByRole('button', {name: 'Save', exact: true});
+ private readonly email_input: Locator;
+ constructor(page: Page) { this.email_input = page.getByLabel('Email', {exact: true}); }
+ private item_row(id: string): Locator { return this.page.getByTestId(id); }
+ ///// ${banner}
+ async ${banner === 'Actions' ? 'save' : 'verifySave'}() {
+  const button = this.dialog_modal.getByRole('button', {name: 'Save', exact: true});
+  const input = this.page.getByLabel(
+    'Email', {exact: true});
+  const item = this.page.getByTestId(itemId);
+  // this.page.getByRole('button')
+  const sample = "page.getByLabel('Email')";
+  this.page.getByTestId('legacy'); // conventions-ok: Existing exception.
+  this.item_row(itemId);
+  const example = \`page.getByRole("button") \${itemId} page.getByLabel('Email')\`;
+  const a = \`Text \${await this.page.getByLabel('Email').inputValue()}\`;
+  const b = \`\${itemId}: \${this.page.getByRole('button', { name: 'Save', exact: true })}\`;
+  const c = \`\${this.page.getByTestId(\`row-\${itemId}\`)}\`;
+  const d = \`\${this.page.locator('#submit')}\`;
+  const e = \`\${/\\//.test(url) ? this.page.getByLabel('Path') : ''}\`;
+ }
+}`);
+  const result=f.run();
+  assert.equal(result.status,0,result.stderr);
+  const hits=findings(result).filter(hit=>hit.rule==='locator-literal-in-body');
+  assert.deepEqual(hits.map(hit=>hit.line),[8,9,11,17,18,19,20,21],banner);
+  assert(hits.every(hit=>hit.severity==='warn'));
+  assert.equal(f.run('--fail-on-warn').status,1);
+ }
+});
+test('UI action screenshot titles follow the existing credential rule', t => {
+ const f=fixture(t);
+ f.put(page,'allure.step(`Log in with ${password}`, async()=>{});');
+ assert(findings(f.run()).some(item=>item.rule==='secret-in-title'));
+ f.put(page,'allure.step("Log in", async()=>{});');
+ assert(!findings(f.run()).some(item=>item.rule==='secret-in-title'));
+});
 test('without --root the checker validates the project folder it runs in', t => {
  const f=fixture(t), run=cwd=>spawnSync(process.execPath,[checker,'--json'],{cwd,encoding:'utf8',timeout:15000});
  const result=run(f.root);assert.equal(result.status,0,result.stderr);assert.equal(JSON.parse(result.stdout).files,1);
@@ -145,6 +186,25 @@ test('navigation warnings locate constructor, action and spec-hook goto without 
  f.put(page,"// readonly url='/fake'; page.goto('/fake');\nconst documentation = 'page.goto(\"/fake\")';\nconst pattern = /page.goto/;\nexport class ExamplePage { readonly page: Page; }");
  f.put(spec,"const documentation = 'page.goto(\"/fake\")';\n// page.goto('/fake');\nawait examplePage.navigate();");
  assert.deepEqual(navigationFindings(f.run()),[]);
+});
+
+test('UiActions navigation uses the same ownership and URL rules as page.goto', t => {
+ const f=fixture(t);
+ f.put(page,`export class ExamplePage {
+ readonly page: Page;
+ readonly url = '/example';
+ constructor(page: Page) { ui.goto(page, this.url); }
+ async navigate() { await this.ui.goto(this.page, '/literal'); }
+ async login() { await this.ui
+  .goto(this.page, this.url); }
+ async verifyArrival() { await this.ui.goto(this.page, this.url); }
+ }`);
+ const warnings = navigationFindings(f.run());
+ assert.deepEqual(warnings.filter(hit=>hit.rule==='page-goto-owner').map(hit=>hit.line),[4,6,8]);
+ assert(warnings.some(hit=>hit.rule==='page-navigation-url' && hit.line===5));
+ f.put(page,"export class ExamplePage { readonly page: Page; readonly url = '/example'; async navigate() { await this.ui.goto(this.page, route(this.url), {waitUntil: 'load'}); } }");
+ f.put(spec,"test.beforeEach(async ({page}) => {\n await ui.goto(page, configuredUrl);\n});\nawait actions.goto(page, configuredUrl);\n// ui.goto(page, '/fake');\nconst sample = \"this.ui.goto(this.page, '/fake')\";");
+ assert.deepEqual(navigationFindings(f.run()).map(hit=>[hit.rule,hit.line]),[['no-goto-in-spec',2],['no-goto-in-spec',4]]);
 });
 
 test('navigation warnings retain advisory exits and reviewed line exemptions', t => {

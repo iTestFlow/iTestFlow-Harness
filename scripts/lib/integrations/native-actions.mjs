@@ -6,7 +6,7 @@ import {fingerprint} from '../execution-core/data.mjs';
 import {deliveryProgress, requestFingerprint} from './delivery.mjs';
 
 /** One approved batch: recover verified effects, resume only proven undispatched requests. */
-export async function nativeActions(roots, {kind, binding, input, execute, approval, prepare, delivery, write, verify, completion, results, lockOptions = {}}) {
+export async function nativeActions(roots, {kind, binding, input, execute, approval, prepare, delivery, write, verify, completion, results, beforeWrite, lockOptions = {}}) {
   const inputFingerprint = fingerprint({binding, input}), path = `.harness/state/integrations/compat-${kind}-${inputFingerprint}.json`;
   const activePath = `.harness/state/integrations/compat-${kind}-${fingerprint(binding)}-active.json`;
   async function run() {
@@ -21,6 +21,7 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
     const preview = {...plan, mode: 'dry-run', fingerprint: approved};
     if (!execute) return preview;
     requireValue(approval === approved, 'Execute needs --approval matching the exact reviewed preview fingerprint.');
+    if (row?.state === 'COMPLETED' && !results) return {...preview, mode: 'resumed', receipt: row.receipt};
     if (!row) {row = {version: 1, inputFingerprint, approval: approved, plan, state: 'INTENT', identities: [], completed: [], receipts: []}; writeJson(consumerPath(roots, path), row, {exclusive: true, maximum: 16 * 1024 * 1024, maxNodes: 200000});}
     writeJson(consumerPath(roots, activePath), {inputFingerprint, path});
     const save = () => writeJson(consumerPath(roots, path), row, {maximum: 16 * 1024 * 1024, maxNodes: 200000});
@@ -42,6 +43,7 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
             const route = request.channel ? `${request.channel}/${request.route}` : request.route, prior = progress.get(requestFingerprint(route, request.method, request.body));
             requireValue(!prior || !prior.confirmed && (!prior.dispatched || prior.rejected), 'A missing effect was already dispatched; preserve uncertainty rather than repeat it.');
           }
+          await beforeWrite?.(plan.plans);
           recovery = delivery(approved); row.receipts = [...receipts, recovery.receipt]; save();
           for (const part of pending) {
             if (!completion) await write(part.item, recovery);
@@ -53,6 +55,7 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
         row.state = 'COMPLETED'; save(); return {...preview, mode: 'resumed', receipt: recovery?.receipt ?? row.receipt};
       } catch {row.state = 'UNCERTAIN'; save(); return {...preview, mode: 'reconciliation-required', receipt: recovery?.receipt ?? row.receipt, detail: 'Stored native batch is incomplete or changed; unresolved dispatched effects are never repeated.'};}
     }
+    await beforeWrite?.();
     const receipt = delivery(approved); row.receipt = receipt.receipt; row.receipts = [receipt.receipt]; row.state = 'DISPATCHING'; save();
     try {
       for (const [index, item] of plan.plans.entries()) {await write(item, receipt); await verify(item); receipt.verified({workItemId: item.id}); row.completed.push(index); save();}

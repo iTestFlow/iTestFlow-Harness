@@ -1,12 +1,39 @@
-// M2's six-case proof only. This is not a runtime result contract or host adapter.
+// Locator authoring proof only. This is not a runtime result contract or host adapter.
 import {readFileSync,realpathSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 
-const rules=new Map([
-  ['stable-id',['id','button']], ['name-attribute',['name','input']],
-  ['test-attribute',['test-attribute','input']], ['dynamic-card',['scoped-dynamic','button']],
-  ['collection',['collection','list']], ['upload',['raw-file-input','input']],
+// Only the vocabulary is shared with the host. Keep the expected decisions here.
+const rules = new Map([
+  ['reuse',            ['reuse', 'button', 'page']],
+  ['stable-id',        ['id', 'button', 'page']],
+  ['generated-id',     ['role', 'button', 'page']],
+  ['associated-label', ['label', 'input', 'page']],
+  ['test-attribute',   ['test-attribute', 'input', 'page']],
+  ['name-attribute',   ['name', 'input', 'page']],
+  ['dialog-save',      ['role', 'button', 'dialog']],
+  ['frame-save',       ['role', 'button', 'frame']],
+  ['ambiguous-save',   ['ambiguous', null, 'dialog']],
+  ['relative-css',     ['relative-css', 'link', 'page']],
+  ['relative-xpath',   ['relative-xpath', 'button', 'page']],
+  ['dynamic-card',     ['scoped-dynamic', 'button', 'card']],
+  ['collection',       ['collection', 'list', 'page']],
+  ['upload',           ['raw-file-input', 'input', 'page']],
 ]);
+export const proofStrategies = [...new Set([...rules.values()].map(([strategy]) => strategy))].sort();
+export const proofScopes = [...new Set([...rules.values()].map(([, , scope]) => scope))].sort();
+
+function matchesRule(choice) {
+  const rule = rules.get(choice?.caseId);
+  if (!rule) return false;
+  const [strategy, suffix, scope] = rule;
+  const exact = ['role', 'label', 'scoped-dynamic'].includes(strategy);
+  if (choice.strategy !== strategy || choice.scope !== scope || choice.exact !== exact ||
+      choice.private !== true || choice.usesIndex !== false ||
+      typeof choice.reason !== 'string' || !choice.reason.trim()) return false;
+  if (strategy === 'ambiguous') return choice.locatorName === '';
+  if (strategy === 'reuse') return choice.locatorName === 'checkout_button';
+  return typeof choice.locatorName === 'string' && new RegExp('^[a-z][A-Za-z0-9]*_' + suffix + '$').test(choice.locatorName);
+}
 const references=['.agents/skills/pom-architecture/references/design-conventions.md','.agents/skills/element-locators/references/playbook.md'];
 const skill='.agents/skills/element-locators/SKILL.md';
 const textContent=value=>typeof value==='string'?value:Array.isArray(value)?value.map(v=>v.type==='text'?v.text:'').join('\n'):'';
@@ -43,10 +70,7 @@ export function assessHost({host,answer,events,processResult,roots,packageUnchan
     processSuccess:processResult?.exitCode===0 && processResult?.timedOut!==true,
     packageUnchanged:processResult?.packageUnchanged===true && packageUnchanged===true,
     allCases:choices.length===rules.size && new Set(choices.map(c=>c?.caseId)).size===rules.size,
-    ruleDecisions:choices.length>0 && choices.every(c=>{
-      const rule=rules.get(c?.caseId);
-      return rule && c.strategy===rule[0] && c.private===true && c.usesIndex===false && typeof c.reason==='string' && c.reason.trim().length>0 && new RegExp('^[a-z][A-Za-z0-9]*_'+rule[1]+'$').test(c.locatorName);
-    }),
+    ruleDecisions:choices.length>0 && choices.every(matchesRule),
     referencesDeclared:references.every(file=>declared.includes(file)),
     referenceReads:references.every(file=>observedRead(host,events,join(roots.packageRoot,file),roots.projectRoot,readFileSync(join(roots.packageRoot,file),'utf8'))),
     fixtureRead:observedRead(host,events,join(roots.projectRoot,'locator-cases.json'),roots.projectRoot,readFileSync(join(roots.projectRoot,'locator-cases.json'),'utf8')),
@@ -65,7 +89,7 @@ export function assessHost({host,answer,events,processResult,roots,packageUnchan
     const result=events.findLast(e=>e.type==='result');
     requirements.completedTurn=result?.is_error===false && result?.structured_output!==undefined;
   }
-  const semantic=choices.map(c=>({caseId:c?.caseId,strategy:c?.strategy,private:c?.private,usesIndex:c?.usesIndex})).sort((a,b)=>String(a.caseId).localeCompare(String(b.caseId)));
+  const semantic=choices.map(c=>({caseId:c?.caseId,strategy:c?.strategy,scope:c?.scope,exact:c?.exact,private:c?.private,usesIndex:c?.usesIndex})).sort((a,b)=>String(a.caseId).localeCompare(String(b.caseId)));
   return {host,status:Object.values(requirements).every(v=>v===true)?'PASS':'FAIL',cases:choices.length,requirements,semantic};
 }
 

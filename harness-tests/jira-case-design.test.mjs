@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {parseMarkdown} from '../scripts/lib/markdown-source.mjs';
 import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -19,7 +20,7 @@ const adf = text => ({type: 'doc', version: 1, content: [{type: 'paragraph', con
 async function jiraDesign(t, provider = 'none', {existing = false, localCaseSource} = {}) {
   const {roots} = fixture(t), items = new Map(), history = [], control = {writes: 0, lose: false, hide: false, afterWrite: null};
   const story = {id: '100', key: 'DEMO-1', fields: {project: {id: '10', key: 'DEMO'}, updated: '2026-10-29T08:00:00Z', summary: 'Save name', description: '', customfield_10001: adf('Saving a display name shows confirmation.'), attachment: []}};
-  const client = {configuration: {siteUrl: 'https://example.atlassian.net', project: 'DEMO', fields: {acceptanceCriteria: 'customfield_10001'}, testManagement: {provider, ...(provider === 'zephyr-scale' ? {caseFieldSchema: zephyrCaseSchema()} : {})}},
+  const client = {configuration: {siteUrl: 'https://example.atlassian.net', project: 'DEMO', fields: {acceptanceCriteria: 'customfield_10001'}, testManagement: {provider, ...(provider === 'zephyr-scale' ? {region: 'eu', caseFieldSchema: zephyrCaseSchema()} : {})}},
     async projectIdentity() {return {id: '10', key: 'DEMO', name: 'Demo'};}, async issue(key) {assert.equal(key, story.key); return structuredClone(story);}, async list(route) {return route.endsWith('/changelog') ? structuredClone(history) : [];}};
   function native(id, desired) {const value = {provider, siteUrl: client.configuration.siteUrl, project: 'DEMO', id, nativeId: '300', title: desired.title, steps: desired.steps.map((row, index) => ({id: String(index + 1), data: '', ...row})), labels: desired.labels, externalReferences: [{system: provider, id: `${client.configuration.siteUrl}/browse/${id}`}], raw: {}}; value.revision = value.fingerprint = fingerprint(value); return value;}
   const testManagement = {provider, capabilities: {remoteCases: provider !== 'none'}, async storyCases() {return [...items.values()].map(item => structuredClone(item));}, async readCase(id) {assert(items.has(id)); return structuredClone(items.get(id));},
@@ -179,6 +180,9 @@ for (const provider of ['xray', 'zephyr-scale']) test(`${provider} native fields
   assert.notEqual(state.proposal, original.proposal);
   assert.deepEqual(state.draft.cases[0].nativeFields, nativeFields);
   const rendered = renderDesign(state.draft).markdown;
+  const parsed = parseMarkdown('review.md', rendered + '\n\n## Review identity\n\nStory: DEMO-1; design: names\n');
+  assert.deepEqual(parsed.cases.map(row => row.id), [f.caseId]);
+  assert.equal(parsed.design.markdown, rendered);
   assert(rendered.includes(provider === 'xray' ? 'customfield\\_12345' : 'Risk')); assert(rendered.includes(provider === 'xray' ? '12' : 'High')); assert.match(rendered, /Native fields/);
   assessDesign(f.roots, 'names', retainAssessment(f.roots, state, {...original.review, proposal: state.proposal}));
   const prepare = f.testManagement.prepareCase; let received;
@@ -214,4 +218,24 @@ test('native field inputs cannot silently enter Azure, local or unchanged-reuse 
   const existing = await jiraDesign(t, 'xray', {existing: true}), reuse = structuredClone(existing.proposal);
   reuse.head = readDesign(existing.roots, 'names').head; reuse.cases[0].proposedAction = 'Reuse unchanged'; reuse.cases[0].nativeFields = {customfield_12345: 'Portal'};
   assert.throws(() => saveDesign(existing.roots, 'names', reuse), /Native|native|unchanged/);
+});
+
+test('a failed native preflight allows revalidation without duplicating a write', async t => {
+  const f = await jiraDesign(t, 'xray'), preview = await previewDesign(f.roots, 'names', f.options);
+  const execute = () => publishDesign(f.roots, 'names', {...f.options, approval: preview.fingerprint});
+  const write = f.testManagement.writeCase;
+  f.testManagement.writeCase = async () => {throw Error('permission check failed before dispatch');};
+  assert.equal((await execute()).outcomes[0].status, 'failed');
+  assert.equal(f.control.writes, 0);
+  f.testManagement.writeCase = write;
+  assert.equal((await execute()).mode, 'completed');
+  assert.equal(f.control.writes, 1);
+});
+
+test('native field review identifies the affected case and field before approval', async t => {
+  const f = await jiraDesign(t, 'xray');
+  f.testManagement.prepareCase = async () => {throw Object.assign(Error('missing field'), {fieldProblems: [{field: 'Risk', code: 'required'}], fieldReview: [{field: 'Risk'}]});};
+  await assert.rejects(previewDesign(f.roots, 'names', f.options), error =>
+    /NEW-name: Risk \(required\)/.test(error.message) && error.fieldReview[0].caseId === f.caseId);
+  assert.equal(f.control.writes, 0);
 });

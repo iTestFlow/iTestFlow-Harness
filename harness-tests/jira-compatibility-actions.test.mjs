@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {prepared, recorded, put} from './fixtures/generation-report.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync, writeFileSync, readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
@@ -30,6 +31,7 @@ test('shared Jira tag preview and approved write preserve labels in no-plugin mo
   await assert.rejects(runCompatibility('tag-workitem', [...args, '--execute', '--approval', '0'.repeat(64)], f), /approval|preview/i);
   const done = await runCompatibility('tag-workitem', [...args, '--execute', '--approval', preview.fingerprint], f);
   assert.equal(done.mode, 'execute'); assert.deepEqual(f.issues.get('DEMO-2').fields.labels, ['keep', 'smoke']);
+  f.issues.get('DEMO-2').fields.labels.push('later');
   assert.equal((await runCompatibility('tag-workitem', [...args, '--execute', '--approval', preview.fingerprint], f)).mode, 'resumed'); assert.equal(f.writes.length, 1);
 });
 
@@ -93,9 +95,30 @@ test('local automation status uses the same two-green gate, records identity, an
   const args = [...f.args, '--source', 'source.json', '--verification', 'verify.json', '--test-map', 'map.json', '--mark-automated'];
   await assert.rejects(runCompatibility('publish-results', args, f), /two scoped green/);
   json(f.roots, 'verify.json', {sourceFingerprint: hash(source), cases: {buy: {status: 'passed', greens: 2}}});
+  for (const declaration of ["test.skip('Buy', async () => {});", "// test('Buy', async () => {});", "/* test('Buy', async () => {}); */"]) {
+    put(f.roots.projectRoot, 'tests/Checkout.spec.ts', declaration);
+    await assert.rejects(runCompatibility('publish-results', args, f), /title|Skipped/);
+  }
+  put(f.roots.projectRoot, 'tests/Checkout.spec.ts', "test('Buy', async () => {});");
   const preview = await runCompatibility('publish-results', args, f), done = await runCompatibility('publish-results', [...args, '--execute', '--approval', preview.fingerprint], f);
   const marked = JSON.parse(readFileSync(join(f.roots.projectRoot, done.metadata), 'utf8')); assert.equal(marked.cases.buy.automated, true); assert.equal(marked.cases.buy.identity.storage, 'tests/Checkout.spec.ts');
   const clearArgs = [...f.args, '--source', 'source.json', '--verification', 'verify.json', '--mark-automated', '--value', 'Not Automated'];
   const clear = await runCompatibility('publish-results', clearArgs, f); await runCompatibility('publish-results', [...clearArgs, '--execute', '--approval', clear.fingerprint], f);
   const cleared = JSON.parse(readFileSync(join(f.roots.projectRoot, done.metadata), 'utf8')); assert.equal(cleared.cases.buy.automated, false); assert.equal(cleared.cases.buy.identity, null); assert.equal(cleared.history.length, 2); assert.equal(f.writes.length, 0);
+});
+
+test('current generation uses the exact reviewed source, spec and two scoped receipts without legacy summaries', async t => {
+  const f = await prepared(t), path = '.harness/source.json';
+  put(f.roots.projectRoot, path, f.source);
+  const args = ['--project-root', f.roots.projectRoot, '--source', path, '--mark-automated'];
+  const preview = () => runCompatibility('publish-results', args, f);
+  await recorded(f, 'PASS', 'first');
+  await assert.rejects(preview(), /two scoped green/);
+  const second = await recorded(f, 'PASS', 'second');
+  const result = await preview(), identity = result.desired[f.source.scenarios[0].id].identity;
+  assert.equal(identity.storage, f.candidate.tests[0].spec);
+  assert.equal(identity.name, f.candidate.tests[0].titlePath.at(-1));
+  await assert.rejects(runCompatibility('publish-results', [...args, '--verification', 'legacy.json'], f), /without --verification/);
+  put(f.roots.projectRoot, second.path, {...second.receipt, tests: []});
+  await assert.rejects(preview(), /two scoped green/);
 });

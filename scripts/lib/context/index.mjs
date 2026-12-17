@@ -281,7 +281,11 @@ export async function retrieveContext(roots, input, options = {}) {
   validateRequest(input);
   if (manifest) requireThat(fingerprint(manifest.identity) === fingerprint(input.identity) && fingerprint(manifest.scope) === fingerprint(input.scope), 'Captured context identity/scope differs; choose the matching context identifier.');
   // Bind the configured project before loading evidence or querying metadata/content.
-  const bound = await bindProject(roots, input, manifest, options), jiraBound = await bindJiraProject(roots, input, manifest, options), previous = loadSnapshot(roots, manifest); if (previous && !previous.facts) previous.facts = facts(previous.sources);
+  // A partial refresh must not authenticate to a provider whose saved evidence is only retained.
+  const legacy = manifest?.version === 1 && manifest.sources.some(source => source.collection);
+  const bound = refreshAll || input.ado || legacy ? await bindProject(roots, input, manifest, options) : {project: manifest?.adoProject};
+  const jiraBound = refreshAll || input.jira ? await bindJiraProject(roots, input, manifest, options) : {project: manifest?.jiraProject};
+  const previous = loadSnapshot(roots, manifest); if (previous && !previous.facts) previous.facts = facts(previous.sources);
   if (options.persist && manifest?.version === 1) requireThat(fingerprint(facts(previous.sources)) === fingerprint(previous.facts), 'Legacy facts differ from their source evidence; preserve and repair the original snapshot before migration.');
   const originalBaseline = baseline(roots, manifest), original = new Map((previous?.sources ?? []).map(source => [source.id, source]));
   const existing = new Map([...original].map(([id, source]) => [id, businessSource(source) ? source : {...source, status: 'out-of-scope', reason: 'business-selection-required', contributions: []}])), checked = [], selections = structuredClone(previous?.selections ?? {});

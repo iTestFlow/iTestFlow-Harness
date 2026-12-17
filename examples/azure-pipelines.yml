@@ -58,35 +58,57 @@ steps:
     #   SQLCMDPASSWORD: $(SQLCMDPASSWORD)
     #   APP_LOGIN_PASSWORD: $(APP_LOGIN_PASSWORD)
 
-  - task: PublishTestResults@2
+  - pwsh: |
+      $base = "$($env:SYSTEM_COLLECTIONURI.TrimEnd('/'))/$env:SYSTEM_TEAMPROJECTID/_apis"
+      $headers = @{ Authorization = "Bearer $env:ADO_BUILD_TOKEN" }
+      $buildUri = [uri]::EscapeDataString("vstfs:///Build/Build/$env:BUILD_BUILDID")
+      $runTitle = "Playwright build $env:BUILD_BUILDID"
+      $runs = (Invoke-RestMethod "$base/test/runs?buildUri=$buildUri&includeRunDetails=true&api-version=7.1" -Headers $headers).value
+      $matching = @($runs | Where-Object { $_.name -eq $runTitle -and $_.build.id -eq $env:BUILD_BUILDID })
+      $artifacts = (Invoke-RestMethod "$base/build/builds/$env:BUILD_BUILDID/artifacts?api-version=7.1" -Headers $headers).value
+      Write-Host "##vso[task.setvariable variable=harnessJUnitPending]$($matching.Count -eq 0)"
+      Write-Host "##vso[task.setvariable variable=harnessHTMLPending]$($artifacts.name -notcontains 'playwright-report')"
+      Write-Host "##vso[task.setvariable variable=harnessAllurePending]$($artifacts.name -notcontains 'allure-report')"
+      Write-Host "##vso[task.setvariable variable=harnessCTRFPending]$($artifacts.name -notcontains 'ctrf-report')"
+      if ($matching.Count -gt 1 -or ($matching.Count -eq 1 -and $matching[0].state -ne 'Completed')) {
+        throw 'JUnit publishing for this build needs reconciliation before another attempt.'
+      }
     condition: always()
+    displayName: Check this build's published results and artifacts
+    env:
+      ADO_BUILD_TOKEN: $(System.AccessToken)
+
+  - task: PublishTestResults@2
+    condition: and(always(), eq(variables['harnessJUnitPending'], 'True'))
     displayName: Publish results to the Tests tab
     inputs:
       testResultsFormat: JUnit
       testResultsFiles: reports/junit/results.xml
       searchFolder: $(System.DefaultWorkingDirectory)
-      testRunTitle: Playwright — $(Build.SourceBranchName)
+      testRunTitle: Playwright build $(Build.BuildId)
       mergeTestResults: true
       failTaskOnFailedTests: true
 
   - publish: reports/playwright-report
     artifact: playwright-report
-    condition: always()
+    condition: and(always(), eq(variables['harnessHTMLPending'], 'True'))
     displayName: Publish HTML report
 
   - publish: reports/allure-report/index.html
     artifact: allure-report
-    condition: always()
+    condition: and(always(), eq(variables['harnessAllurePending'], 'True'))
     displayName: Publish current Allure report
 
   - publish: ctrf
     artifact: ctrf-report
-    condition: always()
+    condition: and(always(), eq(variables['harnessCTRFPending'], 'True'))
     displayName: Publish CTRF results
 
-  # Round-trip to ADO test points (opt-in): enable after linking the variable group,
-  # and per automated suite. VERIFY writes _verify-state.json locally, so CI-side
-  # publishing instead maps CTRF results; wire this only once a suite is stable.
-  # - script: AZURE_PAT=$(AZURE_PAT) npx --no pom-harness publish-results --suite <suiteId>
-  #   displayName: Publish outcomes to ADO
+  # Round-trip to ADO test points (opt-in). Run this once in the single publishing job.
+  # Supply a configured ADO credential with Build Read and Test Management Write
+  # and a case map such as {"101":{"test":"exact CTRF test name","pointId":11}}.
+  # - script: npx --no pom-harness publish-results --plan <planId> --suite <suiteId> --ctrf ctrf/ctrf-report.json --point-map .harness/ci-test-points.json --build "$(Build.BuildId)" --execute
+  #   displayName: Publish outcomes to Azure Test Plans
   #   condition: always()
+  #   env:
+  #     AZURE_PAT: $(AZURE_PAT)

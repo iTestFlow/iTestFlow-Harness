@@ -18,21 +18,44 @@ async function fixture(t, {fail = false} = {}) {
   const deliver = (command, options = {}) => deliverExecution(execution.roots, execution.executionId, command, options, {client: client(), inventory}); return {ado, execution, run, deliver};
 }
 test('bug preview validates fully with zero writes; create identities are acknowledged and repeated filing resumes', async t => {
-  const f = await fixture(t, {fail: true}), preview = await f.deliver('file-bugs'); assert.equal(preview.bugs.length, 1); assert.equal(writes(f.ado).length, 0); assert(f.ado.state.requests.some(request => request.query.includes('validateOnly=true')));
+  const f = await fixture(t, {fail: true});
+  f.ado.state.fault = ({path, body, send}) => {
+    if (path === 'wit/workitems/$bug' && body.some(row => ['/fields/System.Tags', '/fields/System.History'].includes(row.path))) {send({}, 403); return true;}
+  };
+  const preview = await f.deliver('file-bugs'); assert.equal(preview.bugs.length, 1); assert.equal(writes(f.ado).length, 0); assert(f.ado.state.requests.some(request => request.query.includes('validateOnly=true')));
+  assert(!Object.hasOwn(preview.bugs[0].fields, 'System.Tags'), 'A standard bug preview does not require new tag definitions.');
   const actual = await f.deliver('file-bugs', {execute: true}); assert.equal(actual.bugs[0].state, 'COMPLETED'); await f.deliver('file-bugs', {execute: true}); assert.equal(writes(f.ado).filter(request => request.path === 'wit/workitems/$bug').length, 1);
 });
-test('lost bug create response adopts its filing tag without creating twice', async t => {
-  const f = await fixture(t, {fail: true}); f.ado.state.afterBugCreate = ({res}) => res.destroy(); await assert.rejects(f.deliver('file-bugs', {execute: true}), /incomplete/); f.ado.state.afterBugCreate = null;
+test('lost execution bug response requires user confirmation and never creates twice', async t => {
+  const f = await fixture(t, {fail: true}); f.ado.state.afterBugCreate = ({res}) => res.destroy();
+  const lost = (await f.deliver('file-bugs', {execute: true})).bugs[0]; assert.equal(lost.state, 'UNCERTAIN'); f.ado.state.afterBugCreate = null;
+  const {fingerprint, requestFingerprint} = lost;
+  assert.equal((await f.deliver('file-bugs', {reconcile: true})).bugs[0].state, 'UNCERTAIN');
+  const recovered = await f.deliver('file-bugs', {reconcile: true, confirmation: {fingerprint, requestFingerprint, adoId: 800}});
+  assert.equal(recovered.bugs[0].confirmation.source, 'user'); assert.equal(writes(f.ado).filter(request => request.path === 'wit/workitems/$bug').length, 1);
   const resumed = await f.deliver('file-bugs', {execute: true}); assert.equal(resumed.bugs[0].state, 'COMPLETED'); assert.equal(writes(f.ado).filter(request => request.path === 'wit/workitems/$bug').length, 1);
 });
-test('explicit recreation after an unacknowledged non-create binds its new plan and resumes unchanged', async t => {
+test('an acknowledged receipt recovers the bug ID when the local outcome did not retain it', async t => {
+  const f = await fixture(t, {fail: true}), preview = await f.deliver('file-bugs');
+  f.ado.state.afterBugCreate = ({item}) => {item.fields['System.Title'] = 'Unexpected title';};
+  await assert.rejects(f.deliver('file-bugs', {execute: true}), /approved value at readback/);
+  f.ado.state.items.get(800).fields['System.Title'] = preview.bugs[0].fields['System.Title'];
+  const path = ownedFile(f.execution.roots, f.execution.executionId, 'delivery/bugs.json');
+  const journal = JSON.parse(readFileSync(path, 'utf8'));
+  delete journal.entries[0].workItemId;
+  writeJson(path, journal);
+  const recovered = (await f.deliver('file-bugs', {reconcile: true})).bugs[0];
+  assert.equal(recovered.id, 800); assert.equal(recovered.writes[0].status, 'confirmed'); assert.equal(recovered.confirmation, undefined);
+  assert.equal((await f.deliver('file-bugs', {execute: true})).bugs[0].state, 'COMPLETED');
+  assert.equal(writes(f.ado).filter(request => request.path === 'wit/workitems/$bug').length, 1);
+});
+test('an unacknowledged create never replays even when the old recreation flag is supplied', async t => {
   const f = await fixture(t, {fail: true}), initial = await f.deliver('file-bugs');
   f.ado.state.fault = ({req, res, path, url}) => {if (req.method === 'POST' && path === 'wit/workitems/$bug' && url.searchParams.get('validateOnly') !== 'true') {res.destroy(); return true;}};
-  await assert.rejects(f.deliver('file-bugs', {execute: true}), /incomplete/); f.ado.state.fault = null;
-  await assert.rejects(f.deliver('file-bugs', {execute: true, recreate: initial.bugs[0].fingerprint, approvedPlan: (await f.deliver('file-bugs')).planHash}), /new preview/i);
-  const recreated = await f.deliver('file-bugs', {execute: true, recreate: initial.bugs[0].fingerprint}); assert.equal(recreated.bugs[0].state, 'COMPLETED');
-  const resumed = await f.deliver('file-bugs', {execute: true}); assert.equal(resumed.bugs[0].id, recreated.bugs[0].id); assert.equal(resumed.bugs[0].state, 'COMPLETED');
-  assert.equal([...f.ado.state.items.values()].filter(item => item.fields['System.WorkItemType'] === 'Bug').length, 1);
+  assert.equal((await f.deliver('file-bugs', {execute: true})).bugs[0].state, 'UNCERTAIN'); f.ado.state.fault = null;
+  assert.equal((await f.deliver('file-bugs', {execute: true, recreate: initial.bugs[0].fingerprint, approvedPlan: initial.planHash})).bugs[0].state, 'UNCERTAIN');
+  assert.equal(writes(f.ado).filter(request => request.path === 'wit/workitems/$bug').length, 1);
+  assert.equal([...f.ado.state.items.values()].filter(item => item.fields['System.WorkItemType'] === 'Bug').length, 0);
 });
 test('publication preview is read-only, lost create reconciles using paged client-side names, and new-run is unique', async t => {
   const f = await fixture(t); const preview = await f.deliver('publish-results'); assert.equal(preview.cases[0].outcome, 'Passed'); assert.equal(writes(f.ado).length, 0);
@@ -132,11 +155,21 @@ test('D8 S7: lost attachment-link acknowledgement reuses the verified upload and
     lost = true; const item = f.ado.state.items.get(800); item.relations ??= []; item.relations.push(body.find(row => row.value?.rel === 'AttachedFile').value); item.rev++; res.destroy(); return true;
   };
   await assert.rejects(f.deliver('file-bugs', {execute: true}), /incomplete/); assert(lost); f.ado.state.fault = null;
+  const journalPath = ownedFile(f.execution.roots, f.execution.executionId, 'delivery/bugs.json');
+  const journal = JSON.parse(readFileSync(journalPath, 'utf8')), attachment = journal.entries[0].attachments[0];
+  delete attachment.id;
+  attachment.state = 'DISPATCHING';
+  writeJson(journalPath, journal);
+  const writesBefore = writes(f.ado).length;
+  const reconciled = (await f.deliver('file-bugs', {reconcile: true})).bugs[0];
+  assert.equal(reconciled.state, 'ATTACHMENTS_PENDING');
+  assert.deepEqual(reconciled.writes.map(row => [row.operation, row.status]), [['create-bug', 'confirmed'], ['upload-attachment', 'confirmed'], ['attach-evidence', 'confirmed']]);
+  assert.equal(writes(f.ado).length, writesBefore);
   assert.equal((await f.deliver('file-bugs', {execute: true})).bugs[0].state, 'COMPLETED');
   assert.equal(f.ado.state.attachments.size, 1); assert.equal(f.ado.state.items.get(800).relations.filter(row => row.rel === 'AttachedFile').length, 1);
 });
 
-test('D8: an uncertain upload does not block another defect; recreation is scoped to its exact hash', async t => {
+test('D8: an uncertain upload does not block another defect and is recovered by ID and hash', async t => {
   const ado = await adoFixture(t), execution = await executionFixture(t, {organizationUrl: ado.config.organizationUrl, cases: [101, 102].map(id => ({id, rev: 1, title: `Case ${id}`, parameters: null, steps: [{action: 'Read status', expected: 'Status is 200'}]})), handler: (_, res) => {res.writeHead(500); res.end('{}');}});
   execution.apiStep(0, 0); execution.apiStep(0, 1); execution.freeze();
   for (let i = 0; i < 2; i++) {
@@ -144,11 +177,16 @@ test('D8: an uncertain upload does not block another defect; recreation is scope
     const path = 'evidence/context.png'; writeFileSync(join(executed.roots.runRoot, path), Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(String(i))]));
     const record = registerEvidence(executed.run, executed.roots, {id: 'context', kind: 'screenshot', identity: attempt.identity, path, sanitized: true}); observations.evidence.push(record); attempt.evidenceIds.push(record.id); writeJson(join(executed.roots.runRoot, 'observations.json'), observations);
   }
-  let uploads = 0; ado.state.fault = ({path, res}) => {if (path === 'wit/attachments' && ++uploads === 1) {res.destroy(); return true;}};
+  let uploads = 0, lostId; ado.state.afterAttachmentUpload = ({id, res}) => {if (++uploads === 1) {lostId = id; res.destroy();}};
   const deliver = options => deliverExecution(execution.roots, execution.executionId, 'file-bugs', options, {client: createAdoClient({configuration: ado.config, roots: execution.roots, resolveCredential: () => ado.credential, fetchImpl: ado.fetchImpl}), inventory: async () => [{pid: process.pid, identity: '1'}]});
   const first = await deliver({execute: true}); assert.deepEqual(first.bugs.map(item => item.state), ['ATTACHMENTS_PENDING', 'COMPLETED']); assert.equal(uploads, 2);
   const second = await deliver({execute: true}); assert.equal(second.bugs[0].state, 'ATTACHMENTS_PENDING'); assert.equal(uploads, 2);
-  const third = await deliver({execute: true, recreate: first.bugs[0].uncertainAttachments[0]}); assert(third.bugs.every(item => item.state === 'COMPLETED')); assert.equal(uploads, 3); assert.equal(writes(ado).filter(item => item.path === 'wit/workitems/$bug').length, 2);
+  const request = first.bugs[0].writes.find(row => row.operation === 'upload-attachment');
+  const confirmation = {fingerprint: first.bugs[0].fingerprint, requestFingerprint: request.requestFingerprint, attachmentId: lostId};
+  await deliver({reconcile: true, confirmation});
+  const third = await deliver({execute: true});
+  assert(third.bugs.every(item => item.state === 'COMPLETED')); assert.equal(uploads, 2);
+  assert.equal(writes(ado).filter(item => item.path === 'wit/workitems/$bug').length, 2);
 });
 
 test('U4: publication indexes visit 500 cases and 50 defects once', () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {writeFileSync, readFileSync, mkdirSync, symlinkSync, existsSync} from 'node:fs';
+import {writeFileSync, readFileSync, mkdirSync, symlinkSync, existsSync, unlinkSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {adoFixture, xml} from './fixtures/ado.mjs';
@@ -63,6 +63,12 @@ test('explicit configuration resolves only consumer environment references, neve
 test('legacy configuration remains supported with explicit plan and custom field; no private defaults', t => {
   const f = fixture(t); put(f.roots.projectRoot, 'config/project.json', {azure: {orgUrl: 'https://ado.example.test/collection', project: 'demo', testPlanId: 1, automationField: 'Custom.TestAutomation'}});
   const cfg = loadAdoConfiguration(f.roots, {}, {}); assert.equal(cfg.configuration.planId, 1); assert.equal(cfg.configuration.automationField, 'Custom.TestAutomation'); assert.equal(cfg.resolveCredential(), undefined);
+});
+
+test('Test Case create defaults accept bounded scalar native fields and reject malformed configuration', () => {
+  const base = {organizationUrl: 'https://ado.example.test/collection', project: 'demo', credentialRef: 'ADO_TEST_CREDENTIAL'}, fields = {'Custom.Count': 0, 'Custom.Enabled': false, 'Custom.Empty': '', 'System.AreaPath': 'demo\\Catalog'};
+  assert.deepEqual(validateAdoConfiguration({...base, testCases: {fields}}).testCases.fields, fields);
+  for (const testCases of [{extra: true}, {fields: []}, {fields: {'Custom.Bad': Infinity}}, {fields: {'../fields': 'bad'}}, {fields: {'Custom.Bad': {nested: true}}}, {fields: {'Custom.Bad': 'x'.repeat(32769)}}]) assert.throws(() => validateAdoConfiguration({...base, testCases}));
 });
 for (const change of [config => config.organizationUrl = 'http://ado.example.test', config => config.organizationUrl = 'https://ado.example.test/path?x=1', config => config.organizationUrl = ['https:', '', 'user' + '@ado.example.test'].join('/'), config => config.project = '../other', config => config.credentialRef = 'env:VALUE', config => config.automationField = 'System.Tags', config => config.extra = true, config => config.timeoutMs = 0]) {
   test(`configuration rejects unsafe or unsupported values: ${change}`, () => { const config = {organizationUrl: 'https://ado.example.test/collection', project: 'demo', credentialRef: 'ADO_TEST_CREDENTIAL'}; change(config); assert.throws(() => validateAdoConfiguration(config)); });
@@ -285,8 +291,14 @@ test('tag updates retain existing tags, use revision tests, verify reads and ski
   assert.equal((await adapter.tag({ids: [101], tag: 'synthetic', execute: true})).mode, 'no-op'); assert.equal(writes(f).length, 1);
 });
 test('concurrent work-item revision conflict leaves update incomplete without replay', async t => {
-  const f = await adoFixture(t); f.state.fault = ({req, path, send}) => {if (req.method === 'PATCH' && path.startsWith('wit/')) {send({}, 412); return true;}};
-  await assert.rejects(createAdoTestManagement(f.client).tag({ids: [101, 102], tag: 'synthetic', execute: true}), /incomplete/); assert.equal(writes(f).length, 1); assert.equal(f.receipts()[0].at(-1).event, 'verification-incomplete');
+  const f = await adoFixture(t); f.state.fault = ({req, path, send}) => {if (req.method === 'PATCH' && path === 'wit/workitems/101') {send({}, 412); return true;}};
+  const input = {ids: [101, 102], tag: 'synthetic', execute: true};
+  const result = await createAdoTestManagement(f.client).tag(input);
+  assert.equal(result.mode, 'incomplete'); assert.deepEqual(result.items.map(row => row.status), ['rejected', 'completed']);
+  const resumed = await createAdoTestManagement(f.client).tag(input);
+  assert.deepEqual(resumed.items.map(row => row.status), ['rejected', 'satisfied']);
+  assert.equal(writes(f).filter(row => row.path.endsWith('/102')).length, 1);
+  assert(f.receipts().some(events => events.at(-1).event === 'verification-incomplete'));
 });
 test('relation conversion preserves unrelated links and verifies exact collection identity', async t => {
   const f = await adoFixture(t), management = createAdoTestManagement(f.client);
@@ -298,6 +310,8 @@ test('automation marking needs verified script identity and has no private custo
   await assert.rejects(management.markAutomation({publication: publication(), tests: {}, execute: true}), /pointer/); assert.equal(writes(f).length, 0);
   const tests = {101: {title: 'Synthetic positive', file: 'tests/SyntheticTests.spec.ts'}, 102: {title: 'Synthetic defect', file: 'tests/SyntheticTests.spec.ts'}};
   await management.markAutomation({publication: publication(), tests, execute: true}); assert.equal(writes(f).length, 2); assert(writes(f).every(req => req.body.every(op => !op.path.includes('Custom.'))));
+  assert.equal((await management.markAutomation({publication: publication(), tests, execute: true})).mode, 'no-op');
+  assert.equal(writes(f).length, 2);
 });
 test('PR delivery uses repository default main, checks both refs, previews and verifies writes', async t => {
   const f = await adoFixture(t), adapter = createAdoSourceControl(f.client), input = {repository: 'harness', source: 'feature/synthetic', title: 'Synthetic change', description: 'Synthetic description'};
@@ -309,6 +323,120 @@ test('PR delivery refuses unknown repository and missing refs before mutation', 
   await assert.rejects(adapter.createPullRequest(input), /repository/);
   f.state.fault = ({path, send}) => {if (path.endsWith('/refs')) {send({value: []}); return true;}};
   await assert.rejects(adapter.createPullRequest({...input, repository: 'harness', execute: true}), /branches/); assert.equal(writes(f).length, 0);
+});
+test('PR recovery uses the acknowledged ID without a new create or approval', async t => {
+  const f = await adoFixture(t), input = {repository: 'harness', source: 'feature/synthetic', title: 'Recover PR', description: 'Approved text'};
+  const adapter = createAdoSourceControl(f.client);
+  assert.equal((await adapter.createPullRequest(input)).description, input.description);
+  f.state.fault = ({path, send}) => {if (path.endsWith('/pullrequests/77')) {send({}, 503); return true;}};
+  await assert.rejects(adapter.createPullRequest({...input, execute: true}), /incomplete.*pullRequestId=77.*HTTP 503/);
+  f.state.fault = undefined;
+  const resumes = await Promise.all([createAdoSourceControl(f.client), createAdoSourceControl(f.client)].map(adapter => adapter.createPullRequest({...input, execute: true})));
+  assert.deepEqual(resumes.map(result => result.id), [77, 77]);
+  assert.equal(writes(f).length, 1);
+});
+test('automatic result publication recovers a lost create response and writes only unfinished results', async t => {
+  const f = await adoFixture(t);
+  let receiptPath;
+  f.state.afterRunCreate = ({res}) => {
+    receiptPath = join(f.roots.projectRoot, '.harness/state/integrations', f.receipts()[0][0].deliveryId + '.jsonl');
+    unlinkSync(receiptPath);
+    res.destroy();
+  };
+  await assert.rejects(publish(f, {execute: true}), /incomplete/);
+  assert.equal(existsSync(receiptPath), false);
+  f.state.afterRunCreate = undefined;
+  Object.assign(f.state.results[0], {state: 'Completed', outcome: publication()[0].outcome, comment: publication()[0].comment});
+  const conflict = legacy();
+  conflict.state.cases[101] = {status: 'blocked', classification: 'environment'};
+  const rejected = prepareLegacyPublication(conflict.manifest, conflict.state);
+  assert.deepEqual((await publish(f, {publication: rejected})).approvalRequired, [101]);
+  await assert.rejects(publish(f, {publication: rejected, execute: true}), /different completed result/);
+  assert.deepEqual((await publish(f, {publication: rejected})).approvalRequired, [101]);
+  assert.equal((await publish(f, {execute: true})).runId, 55);
+  assert.equal((await publish(f, {execute: true})).runId, 55);
+  assert.equal(writes(f).filter(row => row.method === 'POST').length, 1);
+  assert.deepEqual(writes(f).find(row => row.path.endsWith('/results')).body.map(row => row.id), [72]);
+  assert.equal(writes(f).length, 3);
+});
+test('automated publication previews only a changed pending outcome and completes the original run', async t => {
+  const f = await adoFixture(t);
+  f.state.afterRunCreate = ({res}) => res.destroy();
+  await assert.rejects(publish(f, {execute: true}), /incomplete/);
+  f.state.afterRunCreate = undefined;
+  Object.assign(f.state.results[0], {state: 'Completed', outcome: publication()[0].outcome, comment: publication()[0].comment});
+  const {manifest, state} = legacy();
+  state.cases[102] = {status: 'blocked', classification: 'environment'};
+  const revised = prepareLegacyPublication(manifest, state);
+  assert.deepEqual((await publish(f, {publication: revised})).approvalRequired, [102]);
+  assert.equal((await publish(f, {publication: revised, execute: true})).runId, 55);
+  assert.equal((await publish(f, {publication: revised, execute: true})).runId, 55);
+  assert.equal(f.state.runs.size, 1);
+  assert.equal(writes(f).filter(row => row.path.endsWith('/results')).length, 1);
+  assert.equal(f.state.results[1].outcome, 'Blocked');
+});
+test('reordering the same approved cases after a lost run acknowledgement cannot create a second run', async t => {
+  const f = await adoFixture(t), {manifest, state} = legacy();
+  f.state.afterRunCreate = ({res}) => res.destroy();
+  await assert.rejects(publish(f, {execute: true}), /incomplete/);
+  f.state.afterRunCreate = undefined;
+  manifest.cases.reverse();
+  const publication = prepareLegacyPublication(manifest, state);
+  assert.equal((await publish(f, {publication, execute: true})).runId, 55);
+  assert.equal(f.state.runs.size, 1);
+  assert.equal(writes(f).filter(row => row.method === 'POST').length, 1);
+});
+test('a clean CI agent publishes mapped results once per build without a verification-state file', async t => {
+  const f = await adoFixture(t); configure(f);
+  const previous = f.state.fault;
+  const timelineId = 'bbbbbbbb-1111-2222-3333-444444444444', firstJob = '11111111-aaaa-2222-3333-444444444444', secondJob = '22222222-bbbb-2222-3333-444444444444';
+  let jobs = [];
+  f.state.fault = request => {
+    if (request.path === `build/builds/55/timeline/${timelineId}`) {
+      request.send({id: timelineId, records: jobs});
+      return true;
+    }
+    if (request.path === 'test/runs' && request.req.method === 'GET') {
+      const id = request.url.searchParams.get('buildUri')?.split('/').at(-1);
+      const rows = [...f.state.runs.values()].filter(run => String(run.build?.id) === id);
+      request.send({value: rows.slice(Number(request.url.searchParams.get('$skip')), Number(request.url.searchParams.get('$skip')) + 100)});
+      return true;
+    }
+    return previous?.(request);
+  };
+  const args = ['--plan', '1', '--suite', '2', '--build', '55', '--ctrf', 'ctrf/ctrf-report.json', '--point-map', '.harness/ci-points.json'];
+  const inventory = async () => [{pid: process.pid, identity: 'ci-local-fixture'}];
+  const run = async (roots, jobId) => {
+    put(roots.projectRoot, '.harness/integrations.json', {version: 1, ado: f.config});
+    put(roots.projectRoot, 'ctrf/ctrf-report.json', {results: {tests: [{name: 'First case', status: 'passed'}, {name: 'Second case', status: 'failed'}]}});
+    put(roots.projectRoot, '.harness/ci-points.json', {101: {test: 'First case', pointId: 11}, 102: {test: 'Second case', pointId: 12}});
+    const invoke = extra => runCompatibility('publish-ado-results', ['--project-root', roots.projectRoot, ...args, ...extra], {
+      fetchImpl: f.fetchImpl, inventory, environment: {[f.config.credentialRef]: f.credential, SYSTEM_JOBID: jobId, SYSTEM_TIMELINEID: timelineId, BUILD_BUILDID: '55', SYSTEM_TEAMPROJECTID: f.state.project.id}
+    });
+    assert.deepEqual((await invoke([])).cases.map(row => [row.pointId, row.outcome]), [[11, 'Passed'], [12, 'Failed']]);
+    return invoke(['--execute']);
+  };
+  const other = await adoFixture(t);
+  jobs = [firstJob, secondJob].map(id => ({id, type: 'Job', state: 'inProgress'}));
+  const concurrent = await Promise.allSettled([run(f.roots, firstJob), run(other.roots, secondJob)]);
+  assert(concurrent.every(result => result.status === 'rejected' && /single Azure Pipelines job/.test(result.reason.message)));
+  assert.equal(writes(f).length, 0);
+  jobs[1].state = 'pending';
+  assert.equal((await run(f.roots, firstJob)).runId, 55);
+  jobs[0].state = 'completed'; jobs[1].state = 'inProgress';
+  assert.equal((await run(other.roots, secondJob)).runId, 55);
+  assert.equal(writes(f).length, 3);
+  assert.equal(f.state.runs.size, 1);
+});
+test('a fresh test run acknowledgement must identify the intended run before results can change', async t => {
+  const f = await adoFixture(t);
+  const other = {id: 99, name: 'Someone else’s test run', plan: {id: '1'}, state: 'InProgress'};
+  f.state.runs.set(other.id, other);
+  f.state.resultsByRun.set(other.id, [{id: 71, testPoint: {id: 11}}, {id: 72, testPoint: {id: 12}}]);
+  f.state.fault = ({path, req, send}) => {if (path === 'test/runs' && req.method === 'POST') {send(other); return true;}};
+  await assert.rejects(publish(f, {execute: true}), /runId=99.*approved run identity/);
+  assert.deepEqual(writes(f).map(request => request.method), ['POST']);
+  assert.equal(other.state, 'InProgress');
 });
 test('all six entrypoints reject package-as-consumer without network', () => {
   for (const name of ['fetch-ado-suite', 'fetch-ado-story', 'publish-ado-results', 'ado-pr', 'tag-ado-workitem', 'relink-ado-story']) {
@@ -419,13 +547,25 @@ test('acknowledged work-item write with wrong readback stays incomplete', async 
   const f = await adoFixture(t); f.state.fault = ({req, path, send}) => {
     if (req.method === 'GET' && path === 'wit/workitems/101' && writes(f).length) { send({...f.state.items.get(101), fields: {'System.Tags': 'wrong'}}); return true; }
   };
-  await assert.rejects(createAdoTestManagement(f.client).tag({ids: [101], tag: 'synthetic', execute: true}), /verification incomplete/);
+  assert.equal((await createAdoTestManagement(f.client).tag({ids: [101], tag: 'synthetic', execute: true})).items[0].status, 'uncertain');
   assert.equal(writes(f).length, 1); assert(f.receipts()[0].some(event => event.event === 'acknowledged')); assert.equal(f.receipts()[0].at(-1).event, 'verification-incomplete');
 });
 test('lost PR response records uncertainty and never issues a second create', async t => {
-  const f = await adoFixture(t); f.state.fault = ({path, req, res}) => {if (path.endsWith('/pullrequests') && req.method === 'POST') {res.destroy(); return true;}};
-  await assert.rejects(createAdoSourceControl(f.client).createPullRequest({repository: 'harness', source: 'feature/synthetic', title: 'Synthetic', description: 'Synthetic', execute: true}), /incomplete/);
-  assert.equal(writes(f).length, 1); assert(f.receipts()[0].some(event => event.effect === 'uncertain'));
+  const f = await adoFixture(t);
+  let receiptPath;
+  f.state.fault = ({path, req, res}) => {
+    if (path.endsWith('/pullrequests') && req.method === 'POST') {
+      receiptPath = join(f.roots.projectRoot, '.harness/state/integrations', f.receipts()[0][0].deliveryId + '.jsonl');
+      unlinkSync(receiptPath);
+      res.destroy(); return true;
+    }
+  };
+  const input = {repository: 'harness', source: 'feature/synthetic', title: 'Synthetic', description: 'Synthetic', execute: true};
+  await assert.rejects(createAdoSourceControl(f.client).createPullRequest(input), /incomplete/);
+  assert.equal(writes(f).length, 1); assert.equal(existsSync(receiptPath), false);
+  f.state.fault = undefined;
+  await assert.rejects(createAdoSourceControl(f.client).createPullRequest(input), /uncertain/);
+  assert.equal(writes(f).length, 1);
 });
 test('consumer fetch rejects conflicting destination and escaping output before filesystem writes', async t => {
   const f = await adoFixture(t); configure(f);
@@ -489,7 +629,7 @@ test('final result readback after completing a run must still match the verified
 });
 test('partial work-item delivery records each known identity before its dispatch, including a lost response', async t => {
   const f = await adoFixture(t); f.state.fault = ({req, path, res}) => {if (req.method === 'PATCH' && path === 'wit/workitems/102') {res.destroy(); return true;}};
-  await assert.rejects(createAdoTestManagement(f.client).tag({ids: [101, 102], tag: 'synthetic', execute: true}), /incomplete/);
+  assert.equal((await createAdoTestManagement(f.client).tag({ids: [101, 102], tag: 'synthetic', execute: true})).mode, 'incomplete');
   const events = f.receipts()[0], dispatched = events.flatMap((event, index) => event.event === 'dispatching' ? [index] : []);
   assert.equal(dispatched.length, 2);
   assert.equal(events.slice(0, dispatched[0]).findLast(event => event.event === 'identified').identity.workItemId, 101);

@@ -5,10 +5,11 @@ import {fingerprint, id, requireThat} from '../execution-core/data.mjs';
 import {contextData} from '../context/model.mjs';
 import {readBounded, writeJson} from '../execute/storage.mjs';
 import {validateLocalSource} from '../local-source.mjs';
+import {checkReviewedSteps} from '../markdown-source.mjs';
 import {readRequirements} from '../requirements/index.mjs';
 import {consumerIdentity} from '../requirements/sources.mjs';
 import {captureDesign, requireFreshDesign} from './sources.mjs';
-import {validateDesign, validateAssessment, renderDesign, coverage, selectedIds, proposalFingerprint, preparationSteps, nativeDesignSteps, confirmedOutcomes, exactDuplicates, duplicateGaps} from './review.mjs';
+import {validateDesign, validateAssessment, renderDesign, coverage, selectedIds, proposalFingerprint, preparationSteps, nativeDesignSteps, confirmedOutcomes, exactDuplicates, duplicateGaps, readableReference} from './review.mjs';
 import {retainReviewEvidence, reviewEvidenceStatus} from './review-evidence.mjs';
 import {dependencyGaps} from './references.mjs';
 import {withReviewCopy} from './review-copy.mjs';
@@ -54,11 +55,11 @@ export function saveDesign(roots, designId, input) {
   try {
     const state = readDesign(roots, designId); requireThat(state, 'Prepare design before reviewing.');
     requireThat(!state.draft || input.head === state.head, 'Design edit needs the current head.');
-    requireThat(!state.delivery || state.delivery.outcomes.every(row => ['applied', 'unchanged', 'failed'].includes(row.status)), 'Reconcile pending or uncertain writes before changing content.');
+    requireThat(!state.delivery || state.delivery.outcomes.every(row => ['applied', 'unchanged', 'failed', 'pending'].includes(row.status)), 'Reconcile uncertain writes before changing content.');
     const requirements = readRequirements(roots, state.analysisId); requireThat(requirements?.head === state.requirements.head, 'Acceptance/source changed; prepare and revalidate the design.');
-    const draft = validateDesign(input, state, requirements), proposal = proposalFingerprint(state.source, draft, requirements);
+    const draft = validateDesign(input, state, requirements, {roots}), proposal = proposalFingerprint(state.source, draft, requirements);
     if (proposal === state.proposal) return state;
-    return saveDesignState(roots, designId, {...state, draft, proposal, review: null, assessment: null, approvalGeneration: (state.approvalGeneration ?? 0) + 1, delivery: null, deliveryHistory: [],
+    return saveDesignState(roots, designId, {...state, draft, proposal, review: null, assessment: null, approvalGeneration: (state.approvalGeneration ?? 0) + 1, delivery: null, deliveryHistory: [...(state.deliveryHistory ?? []), ...(state.delivery ? [state.delivery] : [])],
       history: [...state.history, ...(state.proposal ? [{head: state.head, source: state.source, proposal: state.proposal, reason: 'proposal-edit'}] : [])]});
   } finally {release();}
 }
@@ -79,8 +80,48 @@ export function rejectDesign(roots, designId) {
 }
 export function designView(roots, designId, selected, options = {}) {
   const state = readDesign(roots, designId); requireThat(state, 'Design is not prepared.');
+  return stateToDesignView(roots, state, selected, options);
+}
+/** Reuse the just-saved immutable state; the copy writer still checks the current head under lock. */
+export function stateToDesignView(roots, state, selected, options = {}) {
   if (!state.draft) return state;
-  return withReviewCopy(roots, {...state, rendered: renderDesign(state.draft), coverage: coverage(state, selected, {roots}), duplicates: exactDuplicates(state), ...(state.delivery || state.deliveryHistory?.length ? {confirmedCoverage: coverage(state, selected, {confirmed: true, roots})} : {})}, options);
+  return withReviewCopy(roots, {...state, rendered: renderDesign(state.draft, state), coverage: coverage(state, selected, {roots}), duplicates: exactDuplicates(state), ...(state.delivery || state.deliveryHistory?.length ? {confirmedCoverage: coverage(state, selected, {confirmed: true, roots})} : {})}, options);
+}
+/** Readable diagnostics from already-loaded state; presentation never changes immutable coverage records. */
+export function compactCoverage(value, state) {
+  const reference = requirementId => readableReference(state, requirementId);
+  const caseIds = row => [...new Set([...(row.caseIds ?? []), ...(state?.draft?.mappings ?? []).filter(mapping => mapping.requirementId === row.requirementId || row.requirementIds?.includes(mapping.requirementId)).map(mapping => mapping.caseId)])];
+  const dependency = row => {
+    const captured = state?.evidence?.references?.items.find(item => item.id === row.referenceId), excerpt = captured?.source?.parts[0]?.text;
+    return {reference: captured?.workItemId ? `Referenced work item #${captured.workItemId}${excerpt ? ' — ' + (excerpt.length > 240 ? excerpt.slice(0, 237) + '...' : excerpt) : ''}` : 'Required reference evidence',
+      requirements: (row.requirementIds ?? []).map(reference), caseIds: caseIds(row), status: row.status, reason: row.reason};
+  };
+  return {complete: value.complete, basis: value.basis,
+    gaps: (value.gaps ?? []).map(row => ({reference: reference(row.requirementId), caseIds: caseIds(row), status: row.status, reason: row.reason})),
+    dependencies: (value.dependencies ?? []).map(dependency)};
+}
+/** Opt-in CLI projection. Full state and all detailed renderings remain available through default JSON. */
+export function compactDesignResult(result) {
+  const presentation = result.presentation ?? result;
+  const assessedCoverage = result.coverage && (result.presentation?.coverage ?? compactCoverage(result.coverage, result.requirements && result.evidence ? result : undefined));
+  const rejected = !result.review && result.history?.at(-1)?.reason === 'rejected';
+  const status = result.mode ?? (rejected ? 'rejected' : result.review ? 'assessed' : result.draft ? 'draft' : result.operations ? 'publication-preview' : result.path ? 'handoff' : 'prepared');
+  const coverageNote = assessedCoverage ? assessedCoverage.complete ? ' Accepted coverage is complete.' : ' Accepted coverage is incomplete; resolve the affected case and source decisions below.' : '';
+  const summary = result.mode === 'completed' ? `Publication delivery is confirmed for ${result.outcomes.length} cases.${coverageNote} Execution has not run.`
+    : result.mode === 'reconciliation-required' ? `Publication needs reconciliation. Reconcile uncertain outcomes before further delivery.${coverageNote} Execution has not run.`
+    : result.mode === 'incomplete' ? `Publication delivery is incomplete. Review the failed or pending case outcomes before continuing.${coverageNote} Execution has not run.`
+    : rejected ? 'Proposal rejected. Edit the proposal and obtain fresh independent review before handoff or publication.'
+    : result.path ? `Reviewed main cases ${(result.selected ?? []).join(', ')} saved for handoff.${coverageNote} Execution has not run.`
+    : result.draft ? 'Proposal saved. Independent assessment is required before handoff or publication.'
+    : 'Selected sources prepared. Save a source-grounded proposal, then obtain independent assessment.';
+  const bindings = Object.fromEntries(['head', 'source', 'sourceFingerprint', 'proposal', 'assessment', 'approval', 'fingerprint', 'approvalGeneration'].filter(key => typeof result[key] === 'string' || typeof result[key] === 'number').map(key => [key, result[key]]));
+  const outcomes = result.outcomes?.map(({caseId, action, status, adoId, url, reason, confirmation}) => ({caseId, action, status, adoId, ...(url ? {url} : {}), ...(reason ? {reason} : {}), ...(confirmation ? {confirmation} : {})}));
+  return { ...(result.id ? {id: result.id} : {}), status,
+    summary: presentation.rendered?.chatSummary ? (rejected ? summary + '\n\n' : '') + presentation.rendered.chatSummary : result.note ?? summary,
+    ...(presentation.rendered?.summary ? {counts: presentation.rendered.summary} : {}), ...(presentation.reviewFile ? {reviewFile: presentation.reviewFile} : {}), ...(presentation.nativePreview ? {nativePreview: presentation.nativePreview} : {}), bindings,
+    ...(assessedCoverage ? {coverage: assessedCoverage} : {}),
+    ...(presentation.previewFile ? {previewFile: presentation.previewFile} : {}), ...(outcomes ? {outcomes} : {}),
+    ...Object.fromEntries(['destination', 'selected', 'fieldPreview', 'preparationPreview', 'confirmed', 'carried', 'approvalRequired', 'candidateSearch', 'execution', 'path', 'note'].filter(key => result[key] !== undefined).map(key => [key, result[key]]))};
 }
 export function requireReviewed(state, selected, roots) {
   requireThat(state?.draft && state.review, 'Independent source-grounding and semantic coverage assessment is required.');
@@ -90,7 +131,7 @@ export function requireReviewed(state, selected, roots) {
     const row = state.draft.cases.find(row => row.id === id);
     requireThat(state.review.cases.find(row => row.id === id)?.verdict === 'pass', 'Affected case needs independent review corrections.');
     const gaps = dependencyGaps(state, row.coverageReferences.map(ref => ref.requirementId));
-    requireThat(!gaps.length, `Resolve required reference evidence before delivering case ${id}: ${gaps.map(row => `${row.referenceId} (${row.status})`).join(', ')}.`);
+    requireThat(!gaps.length, `Resolve required reference evidence before delivering case ${id}: ${gaps.map(row => `${row.requirementIds.map(requirementId => readableReference(state, requirementId)).join('; ')} (${row.status})`).join(', ')}.`);
     requireThat(!duplicateGaps(state, [id]).length, 'Affected exact-content duplicate needs an independent retain or revise decision.');
     for (const ref of row.coverageReferences) requireThat(state.requirements.inventory.find(row => row.id === ref.requirementId)?.disposition === 'accepted', 'Resolve required business decisions before accepting or publishing the affected case.');
   }
@@ -100,6 +141,10 @@ export async function designHandoff(roots, designId, options = {}) {
   const release = lockDesign(roots, designId);
   try {
   const state = readDesign(roots, designId), ids = requireReviewed(state, options.selected, roots);
+  if (options.reviewMarkdown !== undefined) {
+    requireThat(renderDesign(state.draft, state).markdown === options.reviewMarkdown.markdown, 'Markdown differs from the current design. Refresh the review before handoff.');
+    requireThat(!state.evidence.requirements.origin || options.client, 'Tracker-backed designs need an explicitly configured online design handoff to check freshness.');
+  }
   requireThat(readRequirements(roots, state.analysisId)?.head === state.requirements.head, 'Requirements changed; revalidate before handoff.');
   await requireFreshDesign(roots, state, {...options, selected: ids});
   const source = validateLocalSource({version: 1, id: designId, title: `Reviewed cases: ${designId}`, scenarios: ids.map(id => {
@@ -111,6 +156,7 @@ export async function designHandoff(roots, designId, options = {}) {
     return {id, title: row.title, steps: preserved.map(step => ({action: step.action + (step.data ? '\nTest data:\n' + step.data : ''), expected: [step.expected]})),
       ...(references.length ? {externalReferences: references} : {})};
   })});
+  if (options.reviewMarkdown) checkReviewedSteps(source, options.reviewMarkdown.locations);
   const mappings = state.draft.mappings.filter(row => ids.includes(row.caseId)).map(mapping => {
     const stepOffset = source.scenarios.find(row => row.id === mapping.caseId).steps.length - state.draft.cases.find(row => row.id === mapping.caseId).steps.length;
     return {...mapping, checks: mapping.checks.map(check => ({...check, step: check.step + stepOffset}))};
@@ -122,6 +168,6 @@ export async function designHandoff(roots, designId, options = {}) {
     if (!existsSync(file)) writeJson(file, value, {exclusive: true});
     else requireThat(fingerprint(readBounded(file)) === fingerprint(value), 'Saved handoff artifact differs from its content-bound identity.');
   }
-  return result;
+  return {...result, presentation: {coverage: compactCoverage(result.coverage, state)}};
   } finally {release();}
 }

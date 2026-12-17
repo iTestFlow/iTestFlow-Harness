@@ -25,7 +25,7 @@ export async function createDesignTarget(roots, origin, options = {}) {
   if (origin.provider !== 'jira') {
     requireThat(origin.organizationUrl === client.configuration.organizationUrl && origin.projectId.toLowerCase() === project.id.toLowerCase(), 'Source and configured publication destination differ.');
     return {client, project, destination: {organizationUrl: client.configuration.organizationUrl, projectId: project.id, project: project.name, storyId: origin.storyId},
-      prepare: (state, row) => prepareCaseOperation(client, state, row), verify: (operation, id, options) => verifyCaseOperation(client, operation, id, options),
+      prepare: (state, row, fields) => prepareCaseOperation(client, state, row, fields), verify: (operation, id, options) => verifyCaseOperation(client, operation, id, options),
       delivery: approval => client.delivery('case-design', true, approval),
       async write(operation, delivery, onIdentity) {const item = await delivery.write(operation.adoId ? 'edit-case' : 'create-case', operation.request.route, operation.request.body, {method: operation.request.method, patch: true, onIdentity: value => onIdentity({adoId: value.workItemId})}); return adoId(item.id);},
       outcome: item => ({adoId: item.id, revision: item.rev, url: `${origin.organizationUrl}/${encodeURIComponent(project.name)}/_workitems/edit/${item.id}`}), verified: item => ({workItemId: item.id, revision: item.rev}),
@@ -44,11 +44,11 @@ export async function createDesignTarget(roots, origin, options = {}) {
           const classifications = (before.labels ?? []).filter(label => [...TEST_TYPES, ...SCENARIO_TYPES].some(value => value.toLowerCase() === label.toLowerCase())).map(label => label.toLowerCase()).sort();
           requireThat(fingerprint(classifications) === fingerprint([row.testType.toLowerCase(), row.scenarioType.toLowerCase()].sort()), 'Reuse unchanged requires the same native test and scenario classifications.');
         }
-        return {caseId: row.id, identity, provider: management?.provider ?? 'local', ...(management ? {externalId: before.id} : {}), revision: before.revision, beforeFingerprint: before.fingerprint, desired, request: null};
+        return {caseId: row.id, action: row.proposedAction, identity, provider: management?.provider ?? 'local', ...(management ? {externalId: before.id} : {}), revision: before.revision, beforeFingerprint: before.fingerprint, desired, request: null};
       }
-      if (!management) return {caseId: row.id, identity, provider: 'local', revision: identity, desired, request: null};
+      if (!management) return {caseId: row.id, action: row.proposedAction, identity, provider: 'local', revision: identity, desired, request: null};
       const nativePlan = await management.prepareCase({...(before ? {before} : {}), ...desired, ...(row.nativeFields === undefined ? {} : {nativeFields: row.nativeFields}), storyKey: origin.storyId, marker: 'pom-harness-' + identity, removeLabels: [...TEST_TYPES, ...SCENARIO_TYPES], labels: [row.testType, row.scenarioType]});
-      return {caseId: row.id, identity, provider: management.provider, ...(before ? {externalId: before.id, revision: before.revision} : {}), nativePlan, request: {fingerprint: fingerprint(nativePlan)}};
+      return {caseId: row.id, action: row.proposedAction, identity, provider: management.provider, ...(before ? {externalId: before.id, revision: before.revision} : {}), nativePlan, request: {fingerprint: fingerprint(nativePlan)}};
     },
     async verify(operation, id) {
       if (!management) return {revision: operation.revision};

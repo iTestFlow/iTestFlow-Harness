@@ -3,7 +3,7 @@ import {draftMetadata, renderBugNarrative} from '../execute/bug-narrative.mjs';
 import {ordinaryHtmlText} from '../requirements/sources.mjs';
 import {jiraTextDocument} from './jira-adf.mjs';
 import {jiraIssueKey} from './jira-config.mjs';
-import {requestFingerprint} from './delivery.mjs';
+import {requestFingerprint, receiptEvents} from './delivery.mjs';
 import {jiraStoryRevision} from './jira-requirements.mjs';
 import {validateFieldMetadata, validateNativeFields, sameFieldValue as sameValue} from './native-fields.mjs';
 
@@ -17,9 +17,9 @@ export function matchesJiraBugSource(original, current, row, target) {
   return current.content === original.content && current.links.some(owned) && fingerprint(current.links.filter(link => !owned(link))) === fingerprint(original.links);
 }
 /** Ignore only this delivery's verified new backlinks; business edits still invalidate the captured source. */
-export async function reconcileJiraBugStory(client, source, entries) {
+export async function reconcileJiraBugStory(client, source, entries, observed) {
   if (!source.story || !entries.length) return source;
-  const original = source.story.version, current = jiraStoryRevision(client, await client.issue(source.story.id));
+  const original = source.story.version, current = observed ?? jiraStoryRevision(client, await client.issue(source.story.id));
   if (current.revision === original.revision || current.content !== original.content) return source;
   const introduced = current.links.filter(link => !original.links.some(previous => fingerprint(previous) === fingerprint(link)));
   if (!introduced.length) return source;
@@ -53,10 +53,10 @@ export function createJiraBugs(client) {
     const schema = {project, type: {id: type.id, name: type.name}, fields, permissions: {attachments: permissions.permissions.CREATE_ATTACHMENTS?.havePermission === true, links: permissions.permissions.LINK_ISSUES?.havePermission === true}, limitations: ['Conditional Jira workflow rules are validated by Jira when creating the issue.']};
     return {...schema, fingerprint: fingerprint({destination, ...schema, configuration: client.configuration.bugs ?? {}})};
   }
-  async function prepare(view, defect, revisions, metadata, drafts, intent) {
+  async function prepare(view, defect, revisions, metadata, drafts, intent, narrativeOptions, batch = []) {
     const defaults = client.configuration.bugs ?? {}, edited = draftMetadata(drafts, defect.fingerprint, defaults, defect.title, {structuredFields: true}), changed = revisions.find(row => row.caseId === defect.caseId);
     requireThat(edited.severity === undefined, 'Use the configured Jira field ID for severity.');
-    const narrative = renderBugNarrative(view, defect, edited, changed);
+    const narrative = renderBugNarrative(view, defect, edited, changed, narrativeOptions);
     const fields = {...defaults.fields, ...edited.fields, project: {id: metadata.project.id}, issuetype: {id: metadata.type.id}, summary: edited.title,
       description: jiraTextDocument(ordinaryHtmlText(narrative.html), {links: narrative.references}), labels: [...new Set([...(defaults.labels ?? []), defect.fingerprint, marker(intent)])]};
     if (edited.priority !== undefined) fields.priority = typeof edited.priority === 'object' ? edited.priority : {id: String(edited.priority)};
@@ -76,8 +76,13 @@ export function createJiraBugs(client) {
       const available = await client.read('issueLinkType'), types = available.issueLinkTypes?.filter(type => type.id === defaults.linkType || type.name === defaults.linkType);
       requireThat(types?.length === 1 && scalarId(types[0].id), 'Configured Jira bug link type is unavailable or ambiguous.');
       for (const target of targets) {
-        const issue = await read(target), current = jiraStoryRevision(client, issue), original = intent.sourceLinks?.find(link => link.target === target && link.typeId === types[0].id)?.sourceVersion;
-        requireThat(!original || matchesJiraBugSource(original, current, intent, target), 'Jira bug link source changed; reconcile the original preview.');
+        const issue = await read(target), current = jiraStoryRevision(client, issue);
+        const baseline = row => row.sourceLinks?.find(link => link.target === target && link.typeId === types[0].id)?.sourceVersion;
+        const original = baseline(intent) ?? batch.map(baseline).find(Boolean);
+        if (original && original.revision !== current.revision) {
+          const checked = await reconcileJiraBugStory(client, {story: {id: target, version: original}}, batch, current);
+          requireThat(checked.story.version.revision === current.revision, 'Jira bug link source changed; reconcile the original preview.');
+        }
         links.push({typeId: types[0].id, target: id(issue), sourceVersion: original ?? current});
       }
     }
@@ -97,7 +102,8 @@ export function createJiraBugs(client) {
       requireThat(entry.state === 'INTENT', 'Jira issue-link acknowledgement is uncertain; reconcile the selected link before retrying.');
       const body = {type: {id: target.typeId}, inwardIssue: {key: row.workItemId}, outwardIssue: {key: target.target}};
       entry.state = 'DISPATCHING'; entry.receipt = delivery.receipt; entry.requestFingerprint = requestFingerprint('issueLink', 'POST', body); save();
-      await delivery.write('link-bug', 'issueLink', body, {method: 'POST'});
+      try {await delivery.write('link-bug', 'issueLink', body, {method: 'POST'});}
+      catch (error) {if (error.delivery?.effect === 'not-executed') {entry.state = 'INTENT'; save();} throw error;}
       requireThat(matches(await read(row.workItemId)), 'Jira bug link did not verify.'); entry.state = 'VERIFIED'; save();
     }
   }
@@ -111,8 +117,64 @@ export function createJiraBugs(client) {
     const matched = matches[0]; requireThat(matched.filename === name && matched.size === record.bytes, 'Jira attachment identity or size differs from the approved evidence.');
     requireThat(digest(await client.attachment(String(matched.id))) === record.sha256, 'Jira attachment bytes differ from the approved evidence.'); return String(matched.id);
   }
-  return {destination, identityKey: 'issueKey', marker, metadata, read, tags: labels, find, id, prepare, verify, completeLinks,
-    createRequest: item => ({route: 'issue', body: item.body, options: {method: 'POST'}}),
+  // A preview and its later dispatch must use the same marker, including across processes.
+  function filingId(executionId, defect, view) {
+    const hex = fingerprint({destination, executionId, source: view.execution.freezeFingerprint, defect: defect.fingerprint});
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join('-');
+  }
+  async function identify(row, roots) {
+    if (row.workItemId) return;
+    const events = receiptEvents(roots, row.receipt);
+    requireThat(events[0]?.sourceFingerprint === row.approval && events[0].kind === 'bugs', 'Jira receipt differs from approved bug delivery.');
+    const acknowledged = events.find(event => event.operation === 'create-bug' && event.event === 'acknowledged' && event.requestFingerprint === row.requestFingerprint);
+    if (acknowledged?.identity?.issueKey) row.workItemId = acknowledged.identity.issueKey;
+    else {
+      const found = await find(marker(row));
+      requireThat(found.length === 1, 'Jira creation uncertain. No unique filing marker found. Do not recreate.');
+      row.workItemId = id(found[0]);
+    }
+  }
+  async function ensureBug(item, row, {save, source, planHash, requestFingerprint, approval, roots}) {
+    if (row.operation) {
+      requireThat(row.planHash === planHash && row.requestFingerprint === requestFingerprint && row.operation.source === source
+        && fingerprint(row.operation.destination) === fingerprint(destination), 'Previously dispatched Jira bug plan changed. Reconcile the original request.');
+      if (row.state === 'DUPLICATE' || row.state === 'COMPLETED') return;
+      if (row.state !== 'INTENT') {await identify(row, roots); save();}
+    }
+    row.operation = {request: item.request, destination, source};
+    Object.assign(row, {planHash, requestFingerprint, sourceLinks: item.links});
+    if (!row.workItemId && item.duplicates.open.length) {
+      row.state = 'DUPLICATE'; row.workItemId = item.duplicates.open[0]; save(); return;
+    }
+    const delivery = client.delivery('bugs', true, approval);
+    if (!row.workItemId) {
+      Object.assign(row, {state: 'DISPATCHING', receipt: delivery.receipt, approval}); save();
+      try {
+        const created = await delivery.write('create-bug', item.request.route, item.request.body, {method: 'POST', onIdentity(identity) {
+          row.workItemId = identity.issueKey; row.state = 'IDENTIFIED'; save();
+        }});
+        row.workItemId = id(created); row.state = 'IDENTIFIED'; save();
+      } catch (error) {
+        row.state = error.delivery?.effect === 'not-executed' ? 'INTENT' : 'UNCERTAIN'; save(); throw error;
+      }
+    }
+    verify(await read(row.workItemId), item, row);
+    await completeLinks(delivery, row, item, save);
+    return delivery;
+  }
+  async function reconcile(journal, view, roots) {
+    for (const row of journal.value.entries) {
+      requireThat(row.operation?.source === view.execution.freezeFingerprint && fingerprint(row.operation.destination) === fingerprint(destination)
+        && requestFingerprint('issue', 'POST', row.operation.request.body) === row.requestFingerprint, 'Jira bug request or destination changed.');
+      if (['DUPLICATE', 'INTENT', 'COMPLETED'].includes(row.state)) continue;
+      await identify(row, roots);
+      journal.save(journal.value);
+      verify(await read(row.workItemId), row.operation.request.body, row);
+      row.state = 'IDENTIFIED'; journal.save(journal.value);
+    }
+    return {mode: 'reconciled', bugs: journal.value.entries.map(row => ({fingerprint: row.fingerprint, id: row.workItemId ?? null, state: row.state}))};
+  }
+  return {destination, metadata, prepare, ensureBug, filingId, reconcile,
     attachmentRequest: (row, record, bytes) => client.attachmentRequest(row.workItemId, bytes, attachmentName(row, record)),
     attachmentIdentity(result) {requireThat(Array.isArray(result) && result.length === 1 && /^[1-9]\d{0,19}$/.test(String(result[0]?.id)), 'Jira attachment upload returned an invalid identity.'); return String(result[0].id);},
     recoverAttachment, async verifyAttachment(delivery, row, attachment, record) {requireThat(await recoverAttachment(row, record, attachment) === String(attachment.id), 'Jira bug attachment did not verify.'); attachment.url = `${destination.siteUrl}/rest/api/3/attachment/content/${attachment.id}`;}

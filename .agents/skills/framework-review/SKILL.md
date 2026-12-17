@@ -41,5 +41,7 @@ layer instead of repeating themselves.
 - Bug hunting (logic errors, race conditions) → the generic `code-review` skill.
 - Fixing a failed box → the owning specialist skill (the procedure maps every §6 box
   to its owner); this skill never restates their content.
-- The three open team decisions (`getBy*` stance, test-title grammar, raw-context
-  retention) are flagged as OPEN-DECISION notes when touched, never as findings.
+- Review `getByRole`, `getByLabel` and `getByTestId` against the
+  [locator playbook](../element-locators/references/playbook.md#3-choose-the-selector-by-the-evaluation-order).
+  Flag unresolved decisions about other `getBy*` APIs, test-title grammar or
+  raw-context retention as OPEN-DECISION notes.

@@ -8,6 +8,8 @@ import {captureRequirements, prepareRequirements, readRequirements, readChatRevi
 import {readStoryComments} from '../scripts/lib/requirements/sources.mjs';
 import {previewRequirementsComment, publishRequirementsComment, reconcileRequirementsComment} from '../scripts/lib/requirements/comments.mjs';
 import {digest, fingerprint} from '../scripts/lib/execution-core/data.mjs';
+import {normalizeParagraphSpacing} from '../scripts/lib/integrations/ado-html.mjs';
+import {adoRequestFingerprint} from '../scripts/lib/integrations/ado-client.mjs';
 
 async function setup(t) {
   const fixture = await adoFixture(t), {state} = fixture;
@@ -48,6 +50,21 @@ test('story capture automatically includes criteria/discussion, and acceptance s
   const plan = planningHandoff(f.roots, 'checkout'); assert.equal(plan.inventory, accepted.inventoryPath); assert.equal(plan.analysisInvocations, 1);
   assert.equal(plan.requirements.find(item => item.id === entry.id).disposition, 'accepted');
   assert.equal(plan.requirements.find(item => item.id === state.inventory.find(item => item.kind === 'discussion').id).disposition, 'needs-decision');
+});
+
+test('one comment approval survives an unrelated tag edit and an unselected attachment', async t => {
+  const f = await setup(t), options = {client: f.client};
+  const snapshot = await captureRequirements(f.roots, {...f.request, attachmentIds: []}, options);
+  prepareRequirements(f.roots, 'checkout', snapshot); bindChatReview(f.roots);
+  const preview = await previewRequirementsComment(f.roots, 'checkout', options);
+  const story = f.state.items.get(200);
+  story.rev++;
+  story.fields['System.Tags'] = 'unrelated';
+  story.relations.push({rel: 'AttachedFile', url: `${f.config.organizationUrl}/_apis/wit/attachments/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`});
+  const approval = {...options, approval: preview.fingerprint};
+  assert.equal((await publishRequirementsComment(f.roots, 'checkout', approval)).commentId, 2);
+  assert.equal((await publishRequirementsComment(f.roots, 'checkout', approval)).commentId, 2);
+  assert.equal(f.posts().length, 1);
 });
 
 test('ordinary ADO HTML intake preserves literal tags, plain titles and one layer of entity decoding', async t => {
@@ -330,14 +347,36 @@ test('older rated drafts with internal-looking text preview and post after norma
 });
 
 const legacyComment = '<p>Approved questions.</p><ul>' + ['password-policy', 'address-format', 'retry-limit', 'expiry-time'].map(value => `<li data-q="${value}">Clarify ${value}.</li>`).join('') + '</ul>';
+
+test('Azure paragraph spacing verifies on an approved requirements comment', async t => {
+  const f = await setup(t), options = {client: f.client};
+  edit(f, {comment: 'Please confirm the approved retry limit.'});
+  f.control.transformComment = html => html.replace('retry limit.</p>', 'retry limit. </p>');
+  const preview = await previewRequirementsComment(f.roots, 'checkout', options);
+  const posted = await publishRequirementsComment(f.roots, 'checkout', {...options, approval: preview.fingerprint});
+  assert.equal(posted.mode, 'completed');
+  assert.equal(f.posts().length, 1);
+  assert.match(f.discussion.at(-1).text, /retry limit\. <\/p>/);
+});
+
+test('ADO formatting comparison preserves spacing in styled and preformatted markup', () => {
+  const pre = '<pre><span title="literal </pre>"></span><p>value </p></pre>';
+  const styled = '<div style="white-space&#58; pre"><p>value </p></div>';
+  const literal = '<a title="<p>value </p>">literal</a>';
+  const foreign = '<svg><![CDATA[</svg><p>value </p>]]></svg>';
+  for (const html of [pre, styled, literal, foreign]) {
+    assert.equal(normalizeParagraphSpacing(html + '<p>ordinary </p>'), html + '<p>ordinary</p>');
+  }
+});
 const removeDataQuotes = html => html.replace(/(data-(?:q|vss-mention))="([^"\s<>]+)"/g, '$1=$2');
 const numericSeverityIcons = (html, hex = false) => html.replace(/[🔴🟠🔵]/gu, icon => `&#${hex ? 'X000' + icon.codePointAt(0).toString(16).toUpperCase() : '000' + icon.codePointAt(0)};`);
 async function pendingLegacyComment(f, sent, stored, {acknowledged = true, receipt = false} = {}) {
   const {mode, differences, fingerprint: previousFingerprint, ...payload} = await previewRequirementsComment(f.roots, 'checkout', {client: f.client});
   payload.writes[0].body.text = sent;
-  const attempt = {version: 1, status: 'uncertain', plan: {...payload, fingerprint: fingerprint(payload)}, beforeIds: f.discussion.map(comment => comment.id), receipt: '.harness/state/integrations/legacy-comment.jsonl'};
+  const attempt = {version: 1, status: 'uncertain', plan: {...payload, fingerprint: fingerprint(payload)}, beforeIds: f.discussion.map(comment => comment.id), receipt: '.harness/state/integrations/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee.jsonl'};
   if (acknowledged && !receipt) attempt.commentId = 2;
-  put(f.roots, attempt.receipt, JSON.stringify(receipt ? {event: 'acknowledged', operation: 'create-comment', identity: {commentId: 2}} : {event: 'authorized'}) + '\n');
+  const {route, method, body} = payload.writes[0];
+  put(f.roots, attempt.receipt, JSON.stringify(receipt ? {event: 'acknowledged', operation: 'create-comment', requestFingerprint: adoRequestFingerprint(route, method, body), identity: {commentId: 2}} : {event: 'authorized'}) + '\n');
   put(f.roots, '.harness/state/requirements/checkout/comment-attempt.json', attempt);
   f.discussion.push({id: 2, workItemId: 200, version: 1, text: stored, mentions: []});
   return attempt;

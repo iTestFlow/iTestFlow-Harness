@@ -13,10 +13,10 @@ project's `package.json`, or the folder to adopt). In Codex, approve the network
 npm-cache prompts.
 
 1. **Resolve one release tag.** Use the tag the user named. Otherwise read `tag_name`
-   from `https://api.github.com/repos/MahmoudElSharkawy/Playwright-Harness/releases/latest`.
+   from `https://api.github.com/repos/iTestFlow/iTestFlow-Harness/releases/latest`.
    The version is the tag without a leading `v`.
 2. **Download both assets from that same tag** into the project folder:
-   `https://github.com/MahmoudElSharkawy/Playwright-Harness/releases/download/<tag>/playwright-pom-harness-<version>.tgz`
+   `https://github.com/iTestFlow/iTestFlow-Harness/releases/download/<tag>/playwright-pom-harness-<version>.tgz`
    and the same URL with `.sha256` appended. Never combine files from different tags.
 3. **Verify the checksum.** The SHA-256 of the archive must equal the first field of the
    `.sha256` file. Setup checks it again when the file sits next to the archive.
@@ -40,7 +40,7 @@ npm-cache prompts.
      counts, each feature's readiness, the notes, the upgrade actions and the next steps.
 
    After installation, ask the user to set up
-   [ChaosEngine Core](https://github.com/ShaftHQ/SHAFT_ENGINE/tree/main/chaos-engine#install)
+   [ChaosEngine Core](https://github.com/ShaftHQ/chaosengine-harness#quick-start)
    in the same project if they have not already.
 
    Then show `git status --short`.

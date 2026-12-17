@@ -1,15 +1,47 @@
-import {createHash} from 'node:crypto';
-import {createDelivery, requestFingerprint} from './delivery.mjs';
+import {constants, mkdirSync, openSync, writeSync, fsyncSync, closeSync, existsSync, readdirSync} from 'node:fs';
+import {dirname} from 'node:path';
+import {randomUUID, createHash} from 'node:crypto';
+import {consumerPath} from '../consumer-paths.mjs';
 import {validateAdoConfiguration, requireValue, adoGuid} from './config.mjs';
+import {withTransition} from '../execute/lock.mjs';
+import {readOptional, writeJson} from '../execute/storage.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
-export const adoRequestFingerprint = requestFingerprint;
+import {requestFingerprint as adoRequestFingerprint, receiptEvents as adoReceiptEvents} from './delivery.mjs';
+export {adoRequestFingerprint, adoReceiptEvents};
 export class AdoError extends Error {
-  constructor(code, status) { super(`ADO ${code}${status ? ` (HTTP ${status})` : ''}.`); this.code = code; this.status = status; }
+  constructor(code, status, {adoCode, fieldReference} = {}) {
+    const hint = adoCode === 'TF401289' ? 'Creating tags requires Create tag definition permission and a supported access level; private-project Stakeholders cannot create tags. Delivery remains blocked until access is corrected.'
+      : adoCode === 'TF51535' ? 'Field metadata is unavailable; check the field reference and selected work-item type.'
+      : status === 403 ? 'Check operation permissions and access level.' : [400, 422].includes(status) ? 'Check required fields, values, identities, paths and process rules.' : '';
+    super(`ADO ${code}${status ? ` (HTTP ${status})` : ''}.${adoCode ? ` ${adoCode}:` : ''}${hint ? ` ${hint}` : ''}`);
+    this.code = code; this.status = status;
+    if (adoCode) this.adoCode = adoCode;
+    if (fieldReference) this.fieldReference = fieldReference;
+  }
+}
+
+/** Error text is untrusted. Keep only bounded codes and a strict field identity, never raw server messages. */
+async function responseError(response, code, bound, route) {
+  let adoCode, fieldReference;
+  try {
+    const limit = Math.min(bound, 8192), chunks = []; let length = 0;
+    if (Number(response.headers.get('content-length')) > limit) throw new Error('Bounded diagnostic');
+    for await (const chunk of response.body ?? []) {
+      length += chunk.length; if (length > limit) throw new Error('Bounded diagnostic'); chunks.push(chunk);
+    }
+    const {message} = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (typeof message === 'string') {
+      adoCode = /^(TF\d{5,7}):/.exec(message)?.[1];
+      const requestedField = /^wit\/fields\/([A-Za-z][A-Za-z0-9_.]{0,199})\?api-version=7\.1$/.exec(route)?.[1];
+      if (requestedField && message === `TF51535: Cannot find field ${requestedField}.`) fieldReference = requestedField;
+    }
+  } catch { /* Diagnostic failure must preserve the received status and delivery certainty. */ }
+  return new AdoError(code, response.status, {adoCode, fieldReference});
 }
 
 /** ADO transport only; no application executor or host dependency. No write retries. */
-export function createAdoClient({configuration, roots, resolveCredential, fetchImpl = fetch}) {
+export function createAdoClient({configuration, roots, resolveCredential, fetchImpl = fetch, inventory}) {
   const config = validateAdoConfiguration(configuration);
   const base = `${config.organizationUrl}/${encodeURIComponent(config.project)}/_apis/`;
   function destination(route, projectLookup = false, teamLookup = false) {
@@ -37,9 +69,9 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
       beforeDispatch?.();
       response = await fetchImpl(url, {method, redirect: 'manual', signal: controller.signal,
         headers: {Authorization: `Basic ${Buffer.from(`:${credential}`).toString('base64')}`, Accept: binary ? 'application/octet-stream' : 'application/json', 'Content-Type': raw ? contentType : patch ? 'application/json-patch+json' : 'application/json'}, body: serialized});
-      if (response.status === 203 || [401, 403].includes(response.status)) throw new AdoError('authentication-rejected', response.status);
+      if (response.status === 203 || [401, 403].includes(response.status)) throw await responseError(response, 'authentication-rejected', config.maxResponseBytes, route);
       if (response.status >= 300 && response.status < 400) throw new AdoError('redirect-refused', response.status);
-      if (!response.ok) throw new AdoError('request-rejected', response.status);
+      if (!response.ok) throw await responseError(response, 'request-rejected', config.maxResponseBytes, route);
       if (Number(response.headers.get('content-length')) > config.maxResponseBytes) throw new AdoError('response-too-large');
       const chunks = []; let length = 0;
       for await (const chunk of response.body ?? []) {
@@ -74,6 +106,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
       const extra = pagination === 'offset' ? `&$skip=${skip}&$top=100` : continuation ? `&continuationToken=${encodeURIComponent(continuation)}` : '';
       const result = await request(`${route}${extra}`, {teamLookup}), rows = result.data.value ?? (Array.isArray(result.data) ? result.data : undefined);
       requireValue(Array.isArray(rows), 'ADO list response is incomplete.');
+      requireValue(result.data.count === undefined || result.data.count === rows.length, 'ADO list page count is incomplete or mismatched.');
       if (teamLookup) requireValue(rows.length <= 100 && (result.data.count === undefined || result.data.count === rows.length), 'ADO team page is incomplete or exceeds its bound.');
       values.push(...rows); requireValue(values.length <= 10000, 'ADO list exceeds bounded scope.');
       if (pagination === 'offset') {
@@ -87,19 +120,90 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
     throw new Error('ADO pagination exceeds 100 pages.');
   }
   function delivery(kind, execute, sourceFingerprint) {
-    const valid = value => (Number.isSafeInteger(value) && value > 0) || adoGuid(value);
-    return createDelivery({roots, provider: 'ADO', kind, execute, sourceFingerprint, base, destination,
-      methods: ['PATCH', 'POST'], validIdentity: valid, validVerified: value => Number.isSafeInteger(value) && value > 0,
-      isRemoteError: error => error instanceof AdoError, send: async (route, options) => (await request(route, options)).data,
-      identityFor(operation, data) {
-        const key = {'create-run': 'runId', 'create-bug': 'workItemId', 'create-case': 'workItemId', 'upload-attachment': 'attachmentId', 'create-pull-request': 'pullRequestId', 'create-comment': 'commentId'}[operation];
-        const value = key === 'pullRequestId' ? data?.pullRequestId : key === 'commentId' ? data?.id ?? data?.commentId : data?.id;
-        return key && valid(value) ? {[key]: value} : undefined;
-      }});
+    requireValue(execute === true, 'External ADO writes require explicit execution authorization.');
+    requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment'].includes(kind), 'Unknown ADO delivery kind.');
+    const id = randomUUID(), receipt = `.harness/state/integrations/${id}.jsonl`;
+    const file = consumerPath(roots, receipt); mkdirSync(dirname(file), {recursive: true});
+    // Recheck after mkdir and use exclusive creation; each event is flushed before dispatch.
+    const fd = openSync(consumerPath(roots, receipt), 'wx', 0o600); closeSync(fd);
+    function record(event) {
+      const descriptor = openSync(consumerPath(roots, receipt), constants.O_WRONLY | constants.O_APPEND);
+      try { writeSync(descriptor, JSON.stringify({deliveryId: id, at: new Date().toISOString(), ...event}) + '\n'); fsyncSync(descriptor); } finally { closeSync(descriptor); }
+    }
+    function recordIncomplete(event) {
+      try {record(event);} catch (error) {if (error.code !== 'ENOENT') throw error;}
+    }
+    requireValue(sourceFingerprint === undefined || /^[a-f0-9]{64}$/.test(sourceFingerprint), 'Invalid publication fingerprint.');
+    record({event: 'authorized', kind, destinationFingerprint: digest(base), ...(sourceFingerprint ? {sourceFingerprint} : {})});
+    let stopped = false;
+    return Object.freeze({id, receipt,
+      async write(operation, route, body, {method = 'PATCH', patch = false, raw = false, contentType, onIdentity} = {}) {
+        requireValue(!stopped && ['PATCH', 'POST'].includes(method), 'ADO delivery is stopped or method unsupported.');
+        requireValue(/^[a-z-]+$/.test(operation), 'Invalid ADO operation label.');
+        destination(route); const requestFingerprint = adoRequestFingerprint(route, method, body, raw); let dispatched = false;
+        record({event: 'prepared', operation, requestFingerprint}); let data, identity;
+        try {
+          const result = await request(route, {method, body, patch, raw, contentType, beforeDispatch() {record({event: 'dispatching', operation, requestFingerprint, effect: 'uncertain'}); dispatched = true;}});
+          const key = {'create-run': 'runId', 'create-bug': 'workItemId', 'create-case': 'workItemId', 'upload-attachment': 'attachmentId', 'create-pull-request': 'pullRequestId', 'create-comment': 'commentId'}[operation], value = key === 'pullRequestId' ? result.data.pullRequestId : key === 'commentId' ? result.data.id ?? result.data.commentId : result.data.id;
+          identity = key && ((Number.isSafeInteger(value) && value > 0) || adoGuid(value)) ? {[key]: value} : undefined;
+          record({event: 'acknowledged', operation, requestFingerprint, effect: 'confirmed', ...(identity ? {identity} : {})});
+          data = result.data;
+        } catch (error) {
+          stopped = true;
+          const rejected = error instanceof AdoError && [400, 401, 403, 404, 409, 412, 413, 415, 422].includes(error.status);
+          const effect = dispatched && !rejected ? 'uncertain' : 'not-executed';
+          recordIncomplete({event: 'incomplete', operation, requestFingerprint, effect, code: error instanceof AdoError ? error.code : 'local-failure'});
+          const diagnostic = error instanceof AdoError ? error.message : '';
+          throw Object.assign(new Error(`ADO delivery incomplete; inspect receipt ${receipt}. No automatic replay.${diagnostic ? ` ${diagnostic}` : ''}`), {delivery: {effect, ...(diagnostic ? {diagnostic} : {})}});
+        }
+        // The acknowledgement is durable. A local callback failure must not rewrite a confirmed effect as uncertain.
+        if (identity) await onIdentity?.(identity); return data;
+      },
+      verified(identity) {
+        requireValue(!stopped && identity && Object.values(identity).every(value => Number.isSafeInteger(value) && value > 0), 'Invalid ADO verification identity.');
+        record({event: 'verified', identity});
+      },
+      identified(identity) {
+        requireValue(!stopped && identity && Object.values(identity).every(value => (Number.isSafeInteger(value) && value > 0) || adoGuid(value)), 'Invalid ADO response identity.');
+        record({event: 'identified', identity});
+      },
+      finish() { requireValue(!stopped, 'Cannot complete a stopped ADO delivery.'); record({event: 'completed'}); stopped = true; return {mode: 'execute', receipt}; },
+      incomplete(error, identity) {
+        stopped = true;
+        recordIncomplete({event: 'verification-incomplete', ...(identity ? {identity} : {})});
+        const reason = error?.delivery?.diagnostic ?? (error instanceof AdoError || error && !error.code && !error.delivery ? error.message : '');
+        return new Error(`ADO verification incomplete; inspect receipt ${receipt}.${identity ? ` Saved ${Object.entries(identity).map(([key, value]) => `${key}=${value}`).join(', ')}.` : ''}${reason ? ` ${reason}` : ''} Reconcile before another delivery.`);
+      }
+    });
   }
   const cache = new Map();
   const cached = (key, action) => {if (!cache.has(key)) {const pending = Promise.resolve().then(action); cache.set(key, pending); pending.catch(() => {if (cache.get(key) === pending) cache.delete(key);});} return cache.get(key);};
+  async function deliveryJournal(kind, scope) {
+    const project = await projectIdentity();
+    const key = digest(JSON.stringify({organization: config.organizationUrl, project: project.id.toLowerCase(), kind, scope}));
+    return {key, file: consumerPath(roots, `.harness/state/ado-delivery/${key}.json`)};
+  }
   return Object.freeze({configuration: config, read, list, delivery, projectIdentity, requireWorkItemProject,
+    receiptEvents: receipt => adoReceiptEvents(roots, receipt),
+    previousReceipt(kind, matches) {
+      const directory = '.harness/state/integrations', path = consumerPath(roots, directory);
+      if (!existsSync(path)) return undefined;
+      const files = readdirSync(path).filter(name => /^[a-f\d-]{36}\.jsonl$/i.test(name));
+      requireValue(files.length <= 10000, 'Review retained ADO receipts before starting another delivery.');
+      let newest;
+      for (const name of files) {
+        const receipt = `${directory}/${name}`, events = adoReceiptEvents(roots, receipt), first = events[0];
+        if (first?.kind === kind && first.destinationFingerprint === digest(base) && matches(events)
+          && (!newest || first.at >= newest.events[0].at)) newest = {receipt, events};
+      }
+      return newest;
+    },
+    async savedDelivery(kind, scope) {return readOptional((await deliveryJournal(kind, scope)).file, 8 * 1024 * 1024);},
+    async resume(kind, scope, action) {
+      consumerPath(roots, '.harness/state/integrations');
+      const {key, file} = await deliveryJournal(kind, scope);
+      return withTransition(roots, () => action(readOptional(file, 8 * 1024 * 1024), value => writeJson(file, value, {maximum: 8 * 1024 * 1024, maxNodes: 300000, compact: true})), {key: `ado-${key.slice(0, 32)}`, ...(inventory ? {inventory} : {})});
+    },
     async projectTeams() {const project = await projectIdentity(); return list(`projects/${project.id}/teams?api-version=7.1`, 'offset', true);},
     async teamMembers(teamId) {requireValue(adoGuid(teamId), 'Invalid ADO team identity.'); const project = await projectIdentity(); return list(`projects/${project.id}/teams/${teamId}/members?api-version=7.1`, 'offset', true);},
     cachedRead: route => cached(`read:${route}`, () => read(route)),

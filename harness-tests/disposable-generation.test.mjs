@@ -23,7 +23,7 @@ const nativeResults = suite => [
 test('simple domain cleanup reconciles owned attempts and preserves foreign records after failures', {timeout: 240000}, async t => {
   const f = fixture(t), root = f.roots.projectRoot, packageRoot = f.roots.packageRoot;
   cpSync(join(packageRoot, 'harness-tests/fixtures/disposable-consumer'), root, {recursive: true});
-  for (const file of ['src/utils/ApiActions.ts', 'src/utils/Expects.ts', 'src/config/reporting.ts']) {
+  for (const file of ['src/utils/ApiActions.ts', 'src/utils/Expects.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/Logger.ts', 'src/config/logging.ts', 'src/config/reporting.ts']) {
     mkdirSync(dirname(join(root, file)), {recursive: true});
     cpSync(join(packageRoot, 'examples', file), join(root, file));
   }
@@ -37,7 +37,7 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
   const compiled = await command(root, process.execPath, [join(packageRoot, 'examples/node_modules/typescript/bin/tsc'), '--project', join(root, 'tsconfig.json')]);
   assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
   assert(!existsSync(join(root, '.env')));
-  assert.deepEqual(readdirSync(join(root, 'src/utils')).sort(), ['ApiActions.ts', 'Expects.ts'], 'This consumer needs only the existing technical facades, with no replacement lifecycle or telemetry utility.');
+  assert.deepEqual(readdirSync(join(root, 'src/utils')).sort(), ['ApiActions.ts', 'Expects.ts', 'Logger.ts', 'ScreenshotImage.ts', 'UiScreenshot.ts'], 'This consumer needs only its technical facades and their shared logger.');
   for (const name of readdirSync(join(root, 'tests'))) {
     const source = readFileSync(join(root, 'tests', name), 'utf8');
     assert.match(source, /import\s*\{\s*test\s*\}\s*from\s*'@playwright\/test'/);

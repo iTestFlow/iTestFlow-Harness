@@ -17,17 +17,36 @@ export function jiraCasesToSource(cases, scope, title) {
     scenarios: cases.map(item => ({id: 'case-' + identity(scope, item.id), title: item.title, steps: stepsFor(item),
       externalReferences: item.externalReferences ?? [{system: scope.testManagement, id: `${scope.siteUrl}/browse/${item.id}`}]}))});
 }
+export async function selectedJiraCases(management, selection) {
+  if (selection.kind === 'case') return [await management.readCase(selection.id)];
+  if (selection.kind === 'story') return management.storyCases(selection.id);
+  const kind = selection.kind === 'suite' ? management.provider === 'xray' ? 'test-set' : 'cycle'
+    : selection.kind === 'execution' && management.provider === 'zephyr-scale' ? 'cycle' : selection.kind;
+  return management.groupCases({kind, id: selection.id});
+}
+export function jiraRegion(client) {
+  const selected = client.configuration.testManagement;
+  return selected?.provider === 'zephyr-scale' && selected.region ? {region: selected.region} : {};
+}
 export async function captureJiraExecution(client, management, selection) {
-  requireThat(management.capabilities.remoteCases, 'Jira without a test-management plugin uses local cases: prepare local <source.json>.');
+  requireThat(management.capabilities.remoteCases, 'Jira without a test-management plugin uses local cases: prepare local <path>.');
   requireThat(selection && ['story', 'case', 'suite', 'plan', 'execution', 'folder'].includes(selection.kind) && typeof selection.id === 'string' && selection.id.length > 0 && selection.id.length <= 200, 'Select an explicit native Jira test scope.');
+  requireThat(client.configuration.testManagement?.provider === management.provider, 'Configured plugin differs from the selected test source.');
   const project = await client.projectIdentity();
   const story = selection.kind === 'story' ? {id: selection.id, version: jiraStoryRevision(client, await client.issue(selection.id))} : undefined;
-  const groupKind = selection.kind === 'suite' ? management.provider === 'xray' ? 'test-set' : 'cycle' : selection.kind === 'execution' && management.provider === 'zephyr-scale' ? 'cycle' : selection.kind;
-  const cases = selection.kind === 'story' ? await management.storyCases(selection.id) : selection.kind === 'case' ? [await management.readCase(selection.id)] : await management.groupCases({kind: groupKind, id: selection.id});
-  const scope = {kind: 'jira', siteUrl: client.configuration.siteUrl, project: project.key, projectId: String(project.id), testManagement: management.provider, selection};
+  const cases = await selectedJiraCases(management, selection);
+  const scope = {kind: 'jira', siteUrl: client.configuration.siteUrl, project: project.key, projectId: String(project.id), testManagement: management.provider, ...jiraRegion(client), selection};
   const neutral = jiraCasesToSource(cases, scope), source = prepareNeutralSource(neutral, scope);
+  const validId = id => typeof id === 'string' && id.trim().length > 0 && id.length <= 200;
+  requireThat(project.key === client.configuration.project && validId(scope.projectId) && project.id != null, 'Jira project identity differs from the selected destination.');
+  requireThat(selection.kind !== 'case' || cases[0].id === selection.id, 'Native case differs from the selected ID.');
+  requireThat(new Set(cases.map(item => item.nativeId)).size === cases.length, 'Duplicate native case identity.');
+  for (const item of cases) {
+    requireThat(validId(item.nativeId) && validId(item.id) && validId(item.revision) && item.steps.length && item.steps.every(step => validId(step.id))
+      && new Set(item.steps.map(step => step.id)).size === item.steps.length, 'Missing or duplicate native case, revision or step identity.');
+  }
   source.cases = cases.map((item, index) => ({id: item.id, nativeId: item.nativeId, revision: item.revision, nativeFingerprint: item.fingerprint,
-    contentSha256: source.cases[index].contentSha256, sharedIds: [], setupSteps: (item.preconditions ?? []).some(value => value.text) ? 1 : 0,
+    contentSha256: fingerprint({content: source.cases[index].contentSha256, nativeId: item.nativeId, revision: item.revision, nativeFingerprint: item.fingerprint, stepIds: item.steps.map(step => step.id)}), sharedIds: [], setupSteps: (item.preconditions ?? []).some(value => value.text) ? 1 : 0,
     stepIds: item.steps.map(step => step.id)}));
   source.scenarios.forEach((scenario, index) => {scenario.caseId = cases[index].id;});
   if (story) {requireThat(jiraStoryRevision(client, await client.issue(story.id)).revision === story.version.revision, 'Jira story changed during test capture.'); source.story = story;}
@@ -35,11 +54,20 @@ export async function captureJiraExecution(client, management, selection) {
 }
 export async function checkJiraSourceRevisions(source, management, client) {
   requireThat(source.scope.testManagement === management.provider, 'Test-management provider changed since source capture.');
+  const {scope} = source, project = await client.projectIdentity();
+  requireThat(client.configuration.siteUrl === scope.siteUrl && client.configuration.project === scope.project && project.key === scope.project
+    && String(project.id) === scope.projectId && client.configuration.testManagement?.provider === management.provider
+    && jiraRegion(client).region === scope.region, 'Jira site, project, plugin or region changed since capture.');
+  if (scope.selection.kind !== 'case') {
+    const members = await selectedJiraCases(management, scope.selection);
+    const expected = source.memberIds ?? source.cases.map(item => item.id);
+    requireThat(fingerprint(members.map(item => item.id).sort()) === fingerprint([...expected].sort()), 'Jira test membership changed. Refresh the captured group or story.');
+  } else requireThat(source.cases.length === 1 && source.cases[0].id === scope.selection.id, 'Captured Jira case selection changed.');
   const changes = [];
   for (const item of source.cases) {
     const current = await management.readCase(item.id);
-    requireThat(current.siteUrl === source.scope.siteUrl && current.project === source.scope.project && current.id === item.id, 'Test source destination changed.');
-    if (current.revision !== item.revision || current.fingerprint !== item.nativeFingerprint) changes.push({caseId: item.id, executed: item.revision, current: current.revision, executedContent: item.nativeFingerprint, currentContent: current.fingerprint});
+    requireThat(current.siteUrl === source.scope.siteUrl && current.project === source.scope.project && current.provider === management.provider && current.id === item.id && current.nativeId === item.nativeId, 'Test source destination changed.');
+    if (current.revision !== item.revision || current.fingerprint !== item.nativeFingerprint || item.stepIds && fingerprint(current.steps.map(step => step.id)) !== fingerprint(item.stepIds)) changes.push({caseId: item.id, executed: item.revision, current: current.revision, executedContent: item.nativeFingerprint, currentContent: current.fingerprint});
   }
   if (source.story) {
     requireThat(client?.configuration.siteUrl === source.scope.siteUrl && client?.configuration.project === source.scope.project, 'Jira story freshness requires the captured source client.');

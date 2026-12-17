@@ -127,7 +127,8 @@ function revisions(view) {
 function exclusions(rows) {
   if (!rows.length) return '';
   const reasons = {'no-steps': 'No test steps are available.', 'step-limit': 'The case exceeds the supported step limit.', 'shared-parameter-set': 'Shared parameter sets need to be resolved before execution.', 'parameters-without-data': 'Parameter values are missing.', 'iteration-limit': 'The case exceeds the supported iteration limit.', 'data-table-unparsable': 'The parameter table could not be read.', 'shared-step-parameters-unbound': 'Shared-step parameter values are missing.', 'credential-in-expected': 'Expected results contain a credential and need to be sanitized.', 'credential-in-source': 'Test actions contain a credential and need to be sanitized.', 'unparsable-steps': 'The test steps could not be read.'};
-  return `<details class="panel supporting"><summary>Cases excluded from execution · ${rows.length}</summary><div class="supporting-body"><p class="scope">These source cases could not enter the execution scope.</p><ul>${rows.map(row => `<li><strong>Case ${h(row.id)}</strong>: ${h(reasons[row.reason] ?? row.reason)}</li>`).join('')}</ul></div></details>`;
+  const label = row => [row.id && `Case ${row.id}`, row.path && (row.line ? `${row.path}:${row.line}` : row.path)].filter(Boolean).join(' · ');
+  return `<details class="panel supporting"><summary>Cases excluded from execution · ${rows.length}</summary><div class="supporting-body"><ul>${rows.map(row => `<li><strong>${h(label(row))}</strong>: ${h(reasons[row.reason] ?? row.reason)}</li>`).join('')}</ul></div></details>`;
 }
 
 /** Presentation only. The caller supplies assessed cases, unchanged rollups and verified images. */

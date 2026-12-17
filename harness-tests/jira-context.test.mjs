@@ -141,4 +141,12 @@ test('one shared context can preserve independent Azure and Jira collections wit
   assert.equal(readContext(roots, 'checkout').sources.filter(source => source.kind === 'work-item').length, 2);
   assert(searchContext(roots, 'checkout', {workItemId: 1}).results.every(hit => hit.citation.url.startsWith('https://dev.azure.com/example-org/')));
   assert(searchContext(roots, 'checkout', {workItemId: 'DEMO-1'}).results.every(hit => hit.citation.url.startsWith('https://example.atlassian.net/')));
+  const offline = {projectIdentity() {assert.fail('Unselected provider must stay offline');}};
+  await updateContext(roots, {version: 1, contextId: 'checkout', jira: input.jira}, {clients: {ado: offline, jira: f.client}});
+  await updateContext(roots, {version: 1, contextId: 'checkout', ado: input.ado}, {clients: {ado, jira: offline}});
+  await updateContext(roots, {version: 1, contextId: 'checkout', sources: []}, {clients: {ado: offline, jira: offline}});
+  const retained = readContext(roots, 'checkout');
+  assert.deepEqual(retained.adoProject, saved.adoProject);
+  assert.deepEqual(retained.jiraProject, saved.jiraProject);
+  assert.equal(retained.sources.filter(source => source.kind === 'work-item').length, 2);
 });

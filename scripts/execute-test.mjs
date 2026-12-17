@@ -3,16 +3,10 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {projectArgument, consumerPath} from './lib/consumer-paths.mjs';
-import {loadEnvironment} from './lib/project-config.mjs';
-import {adoId} from './lib/integrations/config.mjs';
-import {createTrackerClient, trackerProvider, selectedTestManagement} from './lib/integrations/selection.mjs';
-import {captureJiraExecution} from './lib/integrations/jira-source.mjs';
-import {createAdoTestSource} from './lib/integrations/ado-source.mjs';
 import {requireThat, fingerprint} from './lib/execution-core/data.mjs';
-import {prepareSource, prepareNeutralSource} from './lib/execute/source.mjs';
-import {loadLocalSource} from './lib/local-source.mjs';
-import {draftRefinement, freezeExecution, scopedReadiness} from './lib/execute/refinement.mjs';
-import {createExecution, readExecution, readFrozen, readBounded, readOptional, ownedFile, publishExclusive} from './lib/execute/storage.mjs';
+import {prepareExecution, prepareFrozenRerun, prepareLocalExecution} from './lib/execute/prepare.mjs';
+import {freezeExecution, scopedReadiness} from './lib/execute/refinement.mjs';
+import {readExecution, readFrozen, readBounded, readOptional, ownedFile, publishExclusive} from './lib/execute/storage.mjs';
 import {startScenario, runHostedScenario, deleteLogin, importLogin} from './lib/execute/host.mjs';
 import {controlDirectory, sendCommand, delay} from './lib/execute/mailbox.mjs';
 import {isSnapshotRef} from './lib/browser/snapshot.mjs';
@@ -34,28 +28,16 @@ export async function executeMain(roots, args, dependencies = {}) {
   const [command, ...rest] = args;
   if (command === '_host') {await runHostedScenario(roots, ...rest); return undefined;}
   if (command === 'prepare') {
-    const {positional, opt} = options(rest, ['plan', 'provider', 'environment', 'diagnostics'], ['checkpoint']);
-    requireThat(positional.length === 2 && ['suite', 'story', 'case', 'plan', 'execution', 'folder', 'local'].includes(positional[0]) && ['end', 'per-step', 'off'].includes(opt.diagnostics ?? 'end'), 'prepare suite|story|case|plan|execution|folder <id> or prepare local <source.json> [--provider ado|jira] [--plan <ado-plan>] [--environment <name>] [--checkpoint] [--diagnostics end|per-step|off]');
-    const environment = loadEnvironment(roots, opt.environment);
-    let captured;
-    if (positional[0] === 'local') {
-      requireThat(opt.plan === undefined && opt.provider === undefined, 'Local sources do not select a remote provider or test plan.');
-      const source = loadLocalSource(roots, positional[1]);
-      captured = prepareNeutralSource(source, {...source.source, sourceId: source.id});
-    } else {
-      const client = createTrackerClient(roots, {...dependencies, provider: opt.provider});
-      if (trackerProvider(client) === 'jira') {
-        requireThat(opt.plan === undefined, 'Select a Jira plan directly with prepare plan <key>.');
-        captured = await captureJiraExecution(client, selectedTestManagement(roots, client, dependencies), {kind: positional[0], id: positional[1]});
-      } else {
-        requireThat(['suite', 'story'].includes(positional[0]), 'Azure execution selects a suite or story.');
-        const source = createAdoTestSource(client), selected = adoId(positional[1]), planId = positional[0] === 'suite' ? adoId(opt.plan ?? client.configuration.planId) : undefined;
-        const fetched = positional[0] === 'suite' ? await source.fetchSuite(planId, selected, {tolerant: true}) : await source.fetchStory(selected, ['tested-by'], {tolerant: true});
-        captured = prepareSource(fetched, positional[0] === 'suite' ? {kind: 'suite', planId, suiteId: selected} : {kind: 'story', storyId: selected});
-      }
+    const {positional, opt} = options(rest, ['provider', 'plan', 'environment', 'diagnostics', 'from-snapshot', 'selected'], ['checkpoint']);
+    const [kind, selected] = positional;
+    requireThat(positional.length === 2 && ['suite', 'story', 'case', 'plan', 'execution', 'folder', 'local'].includes(kind) && ['end', 'per-step', 'off'].includes(opt.diagnostics ?? 'end'), 'prepare suite|story|case|plan|execution|folder <id> [--provider ado|jira] [--plan <id>] or prepare local <path> [--selected <ids>] [--environment <name>] [--checkpoint] [--diagnostics end|per-step|off] [--from-snapshot <exec>]');
+    if (kind === 'local') {
+      requireThat(!opt.plan && !opt.provider, 'Local sources do not select a remote provider or plan.');
+      return opt['from-snapshot'] ? prepareFrozenRerun(roots, kind, selected, opt) : prepareLocalExecution(roots, selected, opt);
     }
-    const refinement = draftRefinement(captured, environment), result = createExecution(roots, captured, refinement, {checkpoint: opt.checkpoint, diagnostics: opt.diagnostics});
-    return {...result, status: 'PREPARED', refinement: `${result.directory}/refinement.json`, readiness: scopedReadiness(roots, {environment, scenarios: refinement.scenarios})};
+    requireThat(!opt.selected, '--selected requires local scope.');
+    if (opt['from-snapshot']) return prepareFrozenRerun(roots, kind, selected, opt);
+    return prepareExecution(roots, kind, selected, opt, dependencies);
   }
   const executionId = rest[0]; requireThat(executionId, 'An execution ID is required.');
   if (command === 'freeze') return freezeExecution(roots, executionId);
@@ -105,12 +87,17 @@ export async function executeMain(roots, args, dependencies = {}) {
   }
   if (command === 'login-state') {const {positional} = options(rest.slice(1)); requireThat(positional[0] === 'import' && positional.length === 4, 'login-state <exec> import <target> <user> <file>'); return importLogin(roots, executionId, ...positional.slice(1));}
   if (command === 'file-bugs' || command === 'publish-results') {
-    const {opt, positional} = options(rest.slice(1), ['recreate', 'drafts', 'point-map', 'include', 'provider', 'story', 'group', 'statuses', 'step-statuses', 'approval'], ['execute', 'include-changed', 'new-run']); requireThat(!positional.length, 'Unexpected delivery argument.');
+    const bugs = command === 'file-bugs';
+    const {opt, positional} = options(rest.slice(1), ['provider', 'approval', ...(bugs ? ['story', 'drafts', 'include', 'confirmation'] : ['group', 'statuses', 'step-statuses', 'point-map'])],
+      ['execute', 'include-changed', bugs ? 'reconcile' : 'new-run']);
+    requireThat(!positional.length, 'Unexpected delivery argument.');
+    if (command === 'publish-results') requireThat(readExecution(roots, executionId).source.provider !== 'local', 'Local executions have no tracker destination. Results stay in local history and reports.');
+    if (opt.confirmation) opt.confirmation = readBounded(consumerPath(roots, opt.confirmation));
     const {deliverExecution} = await import('./lib/execute/delivery.mjs'); return deliverExecution(roots, executionId, command, opt, dependencies);
   }
   throw new Error('Use execute prepare, freeze, next, do, status, resume, stop, report, login-state, file-bugs or publish-results.');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try {const {roots, args} = projectArgument(); const result = await executeMain(roots, args); if (result) console.log(JSON.stringify(result, null, 2)); if (args[0] === 'report' && result?.status === 'FAILED') process.exitCode = 1;}
+  try {const {roots, args} = projectArgument(); const result = await executeMain(roots, args); if (result) console.log(JSON.stringify(result, null, 2)); if (['reconciliation-required', 'incomplete'].includes(result?.mode) || args[0] === 'report' && result?.status === 'FAILED' || args[0] === 'file-bugs' && result?.bugs?.some(row => ['UNCERTAIN', 'ATTACHMENTS_PENDING', 'DISPATCHING'].includes(row.state))) process.exitCode = 1;}
   catch (error) {console.error(JSON.stringify({status: 'ERROR', reason: String(error.message).slice(0, 4000), ...(error.requestId ? {requestId: error.requestId, seq: error.seq ?? null} : {})})); process.exitCode = 1;}
 }

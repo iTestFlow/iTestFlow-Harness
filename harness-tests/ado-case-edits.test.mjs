@@ -26,6 +26,29 @@ const put = (f, file, data) => {const path = join(f.roots.projectRoot, file); mk
 const cli = (f, command, args) => runCompatibility(command, ['--project-root', f.roots.projectRoot, ...args], {fetchImpl: f.fetchImpl, environment: {[f.config.credentialRef]: f.credential}});
 const apply = async (f, input) => f.management.editCases({input, execute: true, approval: (await f.management.editCases({input})).fingerprint});
 
+test('step readback accepts Azure serialization and still rejects changed content or order', async t => {
+  for (const variant of ['formatting', 'expected result', 'order']) {
+    const f = await setup(t), field = 'Microsoft.VSTS.TCM.Steps', prior = f.state.fault;
+    f.state.items.get(101).fields[field] = steps.replace('>Close<', '>Close the user&#039;s and owner&#x0027;s accounts<');
+    const input = proposal({id: 101, revision: 1, steps: [
+      {id: 2}, {id: 4, expected: {text: "It shows the user's name."}}, {id: 6}
+    ]});
+    f.state.fault = request => {
+      const item = f.state.items.get(101);
+      if (request.path !== 'wit/workitems/101' || request.req.method !== 'GET' || item.rev !== 2) return prior(request);
+      let xml = item.fields[field].replaceAll('<description/>', '<description />').replace(/&apos;|&#039;|&#x0027;/g, "'");
+      if (variant === 'expected result') xml = xml.replace("user's name", "owner's name");
+      if (variant === 'order') xml = xml.replace(/(<step id="2"[\s\S]*?<\/step>)(<step id="4"[\s\S]*?<\/step>)/, '$2$1');
+      request.send({...item, fields: {...item.fields, [field]: xml}});
+      return true;
+    };
+    const result = await apply(f, input);
+    assert.equal(result.cases[0].status, variant === 'formatting' ? 'completed' : 'uncertain', variant);
+    assert.equal(writes(f).length, 1);
+    assert.match(f.state.items.get(101).fields[field], /user&#039;s and owner&#x0027;s accounts/);
+  }
+});
+
 test('case edits preview exact title changes without mutation and execute the reviewed plan only', async t => {
   const f = await setup(t), original = structuredClone(f.state.items.get(101));
   const input = proposal({id: 101, revision: 1, title: 'Updated عنوان'});
@@ -131,7 +154,7 @@ test('stale revision after preflight fails the server CAS and completed batch ca
   assert.equal(result.cases[0].status, 'failed'); assert.equal(f.state.items.get(101).fields['System.Title'], 'Synthetic case 101');
   const g = await setup(t), approved = (await g.management.editCases({input})).fingerprint;
   assert.equal((await g.management.editCases({input, execute: true, approval: approved})).mode, 'execute');
-  assert.equal((await createAdoTestManagement(g.client).editCases({input, execute: true, approval: approved})).mode, 'incomplete');
+  assert.equal((await createAdoTestManagement(g.client).editCases({input, execute: true, approval: approved})).cases[0].status, 'completed');
   assert.equal(writes(g).length, 1);
 });
 
@@ -139,6 +162,22 @@ test('no-op edits issue no PATCH and preserve exact source bytes', async t => {
   const f = await setup(t), input = proposal({id: 101, revision: 1, title: 'Synthetic case 101', steps: [{id: 2}, {id: 4}, {id: 6}]});
   const result = await apply(f, input); assert.equal(result.mode, 'no-op'); assert.equal(result.cases[0].status, 'no-op'); assert.equal(writes(f).length, 0);
   assert.equal(f.state.items.get(101).fields['Microsoft.VSTS.TCM.Steps'], steps);
+});
+
+test('a tag edit before and after dispatch leaves the original title approval valid', async t => {
+  const f = await setup(t), input = proposal({id: 101, revision: 1, title: 'Approved title'});
+  const approval = (await f.management.editCases({input})).fingerprint, item = f.state.items.get(101), prior = f.state.fault;
+  item.fields['System.Tags'] = 'before'; item.rev++;
+  f.state.fault = request => {
+    if (request.req.method === 'GET' && request.path === 'wit/workitems/101' && item.rev === 3) {item.rev++; item.fields['System.Tags'] = 'after';}
+    return prior(request);
+  };
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const {cases} = await f.management.editCases({input, execute: true, approval});
+    assert.equal(cases[0].status, 'completed'); assert.equal(cases[0].updatedRevision, 4);
+  }
+  assert.equal(writes(f).length, 1); assert.equal(writes(f)[0].body[0].value, 2);
+  assert.equal(item.fields['System.Tags'], 'after');
 });
 
 test('explicit unchanged content is a byte-preserving no-op and an empty ordinary container accepts its first step', () => {
@@ -157,8 +196,8 @@ test('custom/localized case category is honored and missing category metadata re
   await assert.rejects(f.management.editCases({input: proposal({id: 102, revision: 1, title: 'Refused'})}), /category/); assert.equal(writes(f).length, 1);
 });
 
-test('unsafe XML, embedded content, parameters and contradictory edits fail the entire batch', async t => {
-  const unsafe = [steps.replace('id="4"', 'id="2"'), steps.replace('last="6"', 'last="2"'), steps.replace('<description/>', '<attachment id="1"/>'), steps.replace('<description/>', '<description>Unknown content</description>'), steps.replace('<step id="6" type="ActionStep">', '<compref id="6" ref="800">').replace('</step></steps>', '</compref></steps>'), steps.replace('Old result', '&unknown;'), steps.replace('Old result', '&lt;img src="private.png"/&gt;'), steps.replace('</steps>', ''), '<!DOCTYPE steps>' + steps, steps.replace('Old result', '@Parameter'), steps.replace('<step id=', '<step\u00a0id='), steps.replace('</step><step', '</step>\u00a0<step')];
+test('unsafe XML, embedded content and contradictory edits fail the entire batch', async t => {
+  const unsafe = [steps.replace('id="4"', 'id="2"'), steps.replace('last="6"', 'last="2"'), steps.replace('<description/>', '<attachment id="1"/>'), steps.replace('<description/>', '<description>Unknown content</description>'), steps.replace('<step id="6" type="ActionStep">', '<compref id="6" ref="800">').replace('</step></steps>', '</compref></steps>'), steps.replace('Old result', '&unknown;'), steps.replace('Old result', '&lt;img src="private.png"/&gt;'), steps.replace('</steps>', ''), '<!DOCTYPE steps>' + steps, steps.replace('<step id=', '<step\u00a0id='), steps.replace('</step><step', '</step>\u00a0<step')];
   for (const source of unsafe) {
     const f = await setup(t); f.state.items.get(102).fields['Microsoft.VSTS.TCM.Steps'] = source;
     await assert.rejects(f.management.editCases({input: proposal({id: 101, revision: 1, title: 'Must not change'}, {id: 102, revision: 1, steps: [{id: 2}, {id: 4}, {id: 6}]})}), /refused/); assert.equal(writes(f).length, 0);
@@ -168,6 +207,19 @@ test('unsafe XML, embedded content, parameters and contradictory edits fail the 
     await assert.rejects(f.management.editCases({input: proposal({id: 101, revision: 1, steps: [{id: 2}] , removeStepIds: [4, 6]})}), /unsupported/);
   }
   for (const [desired, removed] of [[[{id: 2}], []], [[{id: 2}, {id: 2}], [4, 6]], [[{id: 2}], [2, 4, 6]], [[{id: 2}], [4, 6, 99]], [[{id: 2}, {id: 4}, {id: 6}, {id: 7}], []], [[{id: 2, action: {text: '   '}}], [4, 6]], [[{id: 2, action: {html: '<script>no</script>'}}], [4, 6]], [[{id: 2, action: {text: 'a', html: '<b>a</b>'}}], [4, 6]], [[{id: 2, expected: {text: '\u0000'}}], [4, 6]]]) assert.throws(() => editStepsXml(steps, {}, desired, removed));
+});
+
+test('ordinary case edits preserve shared steps and parameterized steps byte for byte', async t => {
+  const f = await setup(t), field = 'Microsoft.VSTS.TCM.Steps', shared = '<compref id="7" ref="800"/>';
+  const source = steps.replace('last="6"', 'last="7"').replace('Old result', '@Parameter').replace('</steps>', shared + '</steps>');
+  f.state.items.get(101).fields[field] = source;
+  const input = proposal({id: 101, revision: 1, steps: [{id: 2}, {id: 4}, {id: 6, action: {text: 'New ordinary action'}}, {id: 7}]});
+  const result = await apply(f, input);
+  assert.equal(result.cases[0].status, 'completed');
+  const actual = f.state.items.get(101).fields[field];
+  assert(actual.includes(shared)); assert(actual.includes('@Parameter')); assert(actual.includes('New ordinary action'));
+  const editedParameter = input.cases[0].steps.map(row => row.id === 4 ? {...row, expected: {text: 'Change parameterized text'}} : row);
+  assert.throws(() => editStepsXml(source, {}, editedParameter, [], {preserveOpaque: true}), /preserved unchanged/);
 });
 
 test('malformed proposals, unknown fields and bounded request failures mutate nothing', async t => {
@@ -202,13 +254,15 @@ test('partial batches retain verified effects and classify rejection, lost respo
       return prior(request);
     };
     const result = await f.management.editCases({input, execute: true, approval: preview.fingerprint});
-    assert.equal(result.mode, 'incomplete'); assert.deepEqual(result.cases.map(row => row.status), ['completed', failure === 'permission' ? 'failed' : 'uncertain', 'not-executed']);
-    assert.equal(writes(f).length, 2); assert.equal(f.state.items.get(101).fields['System.Title'], 'Update 101');
-    const events = f.receipts()[0]; assert.equal(events.at(-1).event, 'verification-incomplete');
+    assert.equal(result.mode, 'incomplete'); assert.deepEqual(result.cases.map(row => row.status), ['completed', failure === 'permission' ? 'failed' : 'uncertain', 'completed']);
+    assert.equal(writes(f).length, 3); assert.equal(f.state.items.get(101).fields['System.Title'], 'Update 101');
+    const receipts = f.receipts(), events = receipts.flat(); assert(receipts.some(records => records.at(-1).event === 'verification-incomplete'));
     assert(events.some(event => event.event === 'verified' && event.identity.workItemId === 101));
     assert(!JSON.stringify(events).includes('Update 101')); assert(!JSON.stringify(events).includes(f.credential));
+    f.state.fault = prior;
     const retry = await createAdoTestManagement(f.client).editCases({input, execute: true, approval: preview.fingerprint});
-    assert.equal(retry.mode, 'incomplete'); assert.equal(writes(f).length, 2);
+    assert.equal(retry.mode, failure === 'mismatch' ? 'incomplete' : 'execute');
+    assert.equal(writes(f).length, ['permission', 'lost-before-write'].includes(failure) ? 4 : 3);
   }
 });
 

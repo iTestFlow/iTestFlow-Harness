@@ -18,6 +18,10 @@ test('search-first POM preserves exact identities, observed scope and pagination
   symlinkSync(join(roots.packageRoot, 'examples/node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   const facade = join(root, 'src/utils/Expects.ts'); mkdirSync(dirname(facade), {recursive: true});
   cpSync(join(roots.packageRoot, 'examples/src/utils/Expects.ts'), facade);
+  for (const file of ['utils/UiActions.ts', 'utils/UiScreenshot.ts', 'utils/ScreenshotImage.ts', 'config/reporting.ts'])
+    cpSync(join(roots.packageRoot, 'examples/src', file), join(root, 'src', file));
+  cpSync(join(roots.packageRoot, 'examples/src/utils/Logger.ts'), join(root, 'src/utils/Logger.ts'));
+  cpSync(join(roots.packageRoot, 'examples/src/config/logging.ts'), join(root, 'src/config/logging.ts'));
   writeFileSync(join(root, 'package.json'), '{"type":"module"}');
   const app = await listSearchFixture(); t.after(() => app.close());
   const cli = join(root, 'node_modules/@playwright/test/cli.js');
@@ -28,6 +32,7 @@ test('search-first POM preserves exact identities, observed scope and pagination
     const result = await command(root, [cli, 'test', '--config', 'playwright.config.ts', ...(grep ? ['--grep', grep] : [])], {
       LIST_SEARCH_ORIGIN: app.origin, LIST_SEARCH_REPORT: report, LIST_SEARCH_ALLURE: allure,
       LIST_SEARCH_PROBES: probes ? '1' : '',
+      LIST_SEARCH_SCREENSHOTS: name === 'first' ? '1' : '',
     });
     assert.notEqual(result.code, 'ETIMEDOUT', result.stderr);
     const data = JSON.parse(readFileSync(report, 'utf8'));
@@ -49,6 +54,17 @@ test('search-first POM preserves exact identities, observed scope and pagination
     const offPage = reports.find(report => report.name.startsWith('Find an off-page'));
     assert.equal(offPage.steps.filter(step => step.name === 'Search orders for ORD-300').length, 1);
     assert.equal(offPage.steps.filter(step => step.name === 'Open order ORD-300 for customer C-300').length, 1);
+    if (name === 'first') {
+      const actions = title => {
+        const step = offPage.steps.find(step => step.name === title);
+        return [...step.attachments, ...step.steps.flatMap(child => child.attachments)]
+          .filter(attachment => attachment.type === 'image/png').map(attachment => attachment.name);
+      };
+      assert.deepEqual(actions('Navigate to orders'), ['Action passed — Navigate']);
+      assert.deepEqual(actions('Search orders for ORD-300'), [
+        'Action passed — Fill', 'Action passed — Click', 'Action passed — Wait for element',
+      ]);
+    }
   }
 
   const rejected = await run('rejected', true, 'An absent identity|An ambiguous identity');

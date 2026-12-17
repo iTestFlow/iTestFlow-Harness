@@ -30,8 +30,12 @@ inventory where available; otherwise capture the accepted sources through
 inventory` to partition compound source statements, preserving IDs across reordering,
 and record actual acceptance evidence. Never invent an owner decision merely to
 make publication possible. Captured headings and setup introductions can remain
-unknown structural context; distinguish them from unresolved business decisions in
-assessment reasons instead of inventing an owner ruling.
+unknown structural context; the independent assessment can classify non-obligation
+slices as `context` without inventing an owner ruling or a coverage gap. Preserve
+actual description obligations and unresolved business decisions. Use shared capture
+and acceptance only for case design; do not invoke requirements analysis or produce
+a general gap audit unless requested. Ask only for missing/conflicting setup, inputs,
+expectations or verification needed by affected cases, and continue supported work.
 After inventory acceptance or partition edits, run design `prepare` again with the
 same analysis ID and selected context/case scope to bind the current acceptance head,
 then save the proposal using the newly returned source fingerprint.
@@ -46,8 +50,9 @@ linked cases. New stories may have no linked cases. Captured history identifies
 superseded statements; it does not revive them. Retrieve related business evidence
 narrowly within authorized scope, using direct links as leads. Consider applicable
 rules, terminology, realistic setup/data and reusable cases from the selected
-captured project context. Missing/stale context permits useful supported design;
-disclose the gap. Do not invoke context-qa, refresh/build context, download unselected
+captured project context. Missing optional context, conventions or existing cases
+alone is no blocker; mention only material limitations. Do not invoke context-qa,
+refresh/build context, download unselected
 attachments or expand neighboring regression scope. Captures with older broad
 attachment ingestion need explicit reselection.
 
@@ -68,9 +73,10 @@ Accepted requirements and current authorized choices override defaults. Missing,
 stale or conflicting profiles permit supported design. Conventions cannot invent
 credentials, fixtures, expectations or locale coverage; preserve case/run ownership.
 
-Only accepted selected-story description/criteria authorize expected outcomes.
-Comments, conventions and neighboring stories can clarify or expose gaps; they do
-not automatically accept rules. Resolve contradictions, missing decisions and
+Accepted selected-story description/criteria and explicitly selected supplemental
+requirements accepted through a real owner decision authorize main-case outcomes.
+Comments, conventions and neighboring stories can clarify or support optional
+drafts; they do not automatically accept rules. Resolve contradictions, missing decisions and
 unaccepted assumptions before delivering affected cases. Empty values, spaces and
 special characters do not automatically imply rejection.
 
@@ -93,34 +99,36 @@ Distinguish explicit requirements, applicable documented standards/design system
 agreed targets, quality risks and assumptions; a retrieved reference alone accepts
 no new behavior and requests no cases.
 
-When useful, place a short optional suggestions section outside the case tables.
-Put material concerns first, consolidate overlaps and explain selection once in a
-short footer. Each suggestion identifies the affected behavior/risk, proposed check
-and any missing scope, rule, standard or observable expected-result decision.
-Omit clearly irrelevant areas; flag material uncertainty instead of guessing.
-Zero suggestions is valid. Suggestions have no case IDs, case counts or accepted
-coverage credit, and never enter publication or execution/automation handoffs.
+For a material scenario the story leaves implicit, find the passage connecting it to this workflow. Before drafting, inspect relevant existing cases and available linked tests for the same trigger and observable outcome, and ask which failure could still pass. Propose only the uncovered behavior, and ask for any missing business decision.
+
+Draft a small relevant set of optional cases on the first pass, without waiting for
+a separate request to design suggestions. Save ordinary case content, actual source
+basis and specific unresolved questions in `optionalDrafts`; see the documented
+schema. Use supported inputs and observable expectations. Where an outcome, target
+or environment is missing, retain the proposed check and specific decision needed;
+never invent an executable expectation. Consolidate overlap; zero drafts is valid.
+Optional IDs and counts stay separate from main cases. They earn no accepted
+coverage and cannot enter publication or execution/automation handoffs.
 
 ### FR-4: Promote only requested, supported suggestions
 
-Create suggestion-derived cases only when the user explicitly requests the selected
-cases **and** their scope and observable expected results are agreed, documented and
-supported through the existing accepted-source workflow. Neither condition alone
-is enough. Reviewing suggestions, confirming relevance, supplying targets or
-approving the original proposal does not request extra cases. A clear selection
-such as “Create cases for responsiveness and accessibility” is sufficient as the
-request; keep it across turns and resolve only remaining essential decisions,
-reusing agreed context without repeated confirmation. One message may satisfy both
-conditions. Generic approval cannot settle an unspecified business rule or target.
+Promote optional drafts into main scope only when the user selects them and their
+scope and observable expectations are supported through the accepted-source workflow.
+Selection can also confirm the clearly presented expectations in one message. Keep
+that choice across turns and resolve only remaining essential decisions; do not
+request another design turn or redundant confirmation. Approving the main proposal
+does not select optional drafts or settle unspecified rules or targets.
 
 Before saving an affected case, capture any agreed addition through the existing
 authorized source-update/inventory acceptance process and prepare again against
 that accepted source. Bind normal mappings to actual inventory identities, steps,
 data and expectations; never invent IDs, messages, rejection behavior, thresholds,
 environments or compliance obligations, or automatically edit remote story fields.
-Add only requested, supported cases to the ordinary proposal and independent review;
-leave unselected or unresolved suggestions advisory. Refresh normal counts and full
-rendering. Existing publication and execution authorizations remain separate.
+Follow the [promotion recipe](../../../docs/test-case-design.md#user-controlled-promotion)
+to reuse saved draft content after preparing the accepted addition. Move only selected,
+supported drafts into main cases with genuine mappings and preparation; retain all
+unselected drafts. Refresh counts, the current file and affected independent review.
+Publication and execution authorizations remain separate.
 
 ## Design and independently evaluate
 
@@ -129,9 +137,27 @@ coverage. Preserve captured native IDs, including opaque Jira/plugin keys; new c
 server assigns one. Reuse suitable cases without copies or cosmetic rewrites.
 Keep one coherent objective and executable path per case. Use meaningful partitions,
 boundaries, decisions and state transitions where accepted behavior needs them.
+When an accepted rule has material input groups, limits, interacting conditions or
+state-dependent outcomes, read [test design techniques](references/design-techniques.md)
+to choose the checks and compare them with existing coverage.
 Consolidate overlap while retaining meaningful role/input/state/integration/outcome
 differences. No category or count quotas. Use consumer setup/data conventions and
 per-case/per-run ownership; include necessary cleanup in the actual ordered steps.
+
+Default to one negative case per field for related required-value, length, format
+and character checks supported by accepted requirements. Give each variation an
+exact input, trigger and observable expectation in the ordered steps. Restore
+the starting field or form state between checks and keep other fields valid.
+Map each requirement to its verifying steps. Cover accepted inputs and valid
+boundaries in positive cases. Split a field's checks when they need materially
+different setup, workflows or independent pass/fail reporting, and record the
+reason in the existing review notes.
+
+Give each distinct uniqueness or other business-rule failure its own case with
+independent starting data and otherwise valid inputs. Use the rule and required
+state to decide grouping. Submit, field blur and API calls describe how to trigger
+a check. Include combined failures only to verify an accepted combined-error or
+precedence rule. See the [registration example](../../../docs/test-case-design.md#registration-example).
 
 Case content is exactly ID, title, prerequisites, test data, coverage references,
 test type, scenario type and ordered action/observable-expectation pairs. Proposed
@@ -153,13 +179,22 @@ not the final business outcome. The overview derives its final result from the l
 mapped verification, so map business verification rather than cleanup as coverage.
 
 After saving the complete proposal, dispatch a fresh independent reviewer with the
-raw selected sources, inventory, context, existing cases and proposal. Ask it to
+raw selected sources, inventory, context, existing cases and complete main/optional
+draft content, source basis and questions, not only the chat summary. Ask it to
 refute source grounding, every rule/condition/branch/outcome, independence, meaningful
 expectations and completeness. Save its actual per-case and per-requirement evidence
-with `assess`; an author-filled reviewer name, schema pass or matching reference is
+with `assess`; include a separate verdict/reason for every optional draft. Optional
+review does not accept additional scope. An author-filled reviewer name, schema pass or matching reference is
 not evidence of independent review. Fix findings and revalidate edited content.
 Record residual gaps after edits, selection and delivery. Never equate publication,
 approval or valid unchanged cases with passing execution.
+
+Ask the reviewer to check field grouping, explicit source-backed variations and
+their step mappings, isolated uniqueness scenarios and reasons for any splits.
+When the techniques reference applies, give it to the reviewer and ask which
+supported input, condition or transition could still fail with all proposed checks passing.
+Use the existing verdicts for gaps, unsupported outcomes or unjustified grouping
+or splits. Unrun variations remain unverified in execution.
 
 Ask the reviewer: “Can another agent identify the actor, starting state, target,
 inputs, action, observable outcome and necessary cleanup without inventing business
@@ -176,32 +211,38 @@ without both conditions in FR-4.
 
 ## Show the agreed chat review
 
-Every complete `review`, `edit`, `assess` or `read` returns `rendered.markdown`
-and a derived Markdown copy under the consumer's `.harness/runs/test-case-design/`.
-Display that full Markdown in chat and provide one link to the current
-`reviewFile.path` through the host's existing local-file/attachment facility, only
-when `reviewFile.status` is `written` and the host can deliver it. Use the new
-returned path after revisions; never substitute an earlier copy.
+Use `--format compact` for routine commands. Default JSON remains available for
+complete source/case reads and independent review. Reuse returned state/bindings;
+use `assess --notes <review-notes-json> --format compact` for a final assessment
+with notes, without a routine second `read --notes`. Batch independent reads, reuse
+unchanged instructions and avoid repeated polling or model-driven formatting.
 
-When adding user-facing gaps or optional suggestions, put the same Markdown in a
-consumer JSON file with optional `gaps` and `suggestions` strings and run
-`read --id <design> --notes <review-notes-json>` for the final view. The notes stay
-outside the unchanged case tables and never become cases, acceptance or coverage
-credit. Omit unused sections. Reuse this notes file explicitly on subsequent
-reviews when still relevant; it is not part of saved proposal state.
+Display the returned chat summary: test-type counts, then Positive/Negative counts,
+then the main-case overview with exactly **Case | Action | Title | Prerequisites |
+Final expected results | Coverage reference | Test type | Scenario type**.
+Both count tables have separate Main cases and Optional drafts columns and zero
+rows; the test-type table includes all eight types and separate totals. These are
+two classifications of the same cases, not additive totals. Zero is not itself a gap.
+Follow with optional titles/counts, material decisions/limitations and one current
+file link. Do not repeat detailed step tables in chat unless explicitly requested.
 
-The copy identifies the design/story, existing proposal/state revision and actual
-recorded review/delivery status. It does not approve or publish cases or establish
-execution readiness. If file creation or host delivery fails, still display the
-full chat review and explain the file-specific limitation; provide no success link
-or download claim. See the [Markdown copy workflow](../../../docs/test-case-design.md#markdown-review-copy).
+The complete review is `.harness/runs/test-case-design/<design-id>/review.md`,
+refreshed atomically after review, edits, assessment and reads. Link `reviewFile.path`
+only when status is `written` and the host can deliver it. Explain that it shows the
+current version. Failed generation/delivery gets a concise limitation, no stale link
+or automatic full-chat dump; detailed reads remain available on request. Preserve
+legacy files and immutable technical history internally. See the
+[Markdown copy workflow](../../../docs/test-case-design.md#markdown-review-copy).
 
-Display the renderer's summary first: distinct-case total, all eight test-type
-counts including zeros, and both scenario counts. Then the overview containing
-every case with exactly ID, Proposed action, Title, Prerequisites, Final expected
-results, Coverage reference, Test type and Scenario type.
+Use readable criterion descriptions or source labels/excerpts in both views.
+Keep real story/case IDs and stable temporary selection IDs, with internal mappings,
+revision/approval hashes and recovery evidence out of the human review. Do not
+replace arbitrary IDs in literal source text or test data. Optional content, source
+basis and review feedback persist with the design; `--notes` is only supplemental
+advisory prose, never the storage for drafts or acceptance.
 
-Display every case completely in one table with three bold section dividers:
+In the Markdown file, display every main and optional case completely in one table
+with three bold section banners:
 case details (ID, Title, Coverage reference, Test type, Scenario type); setup
 (Prerequisites and Test data); complete numbered steps (action and expected result).
 Continue long tables. Never replace steps with summaries, split a case into adjacent
@@ -217,8 +258,28 @@ unapproved cases and gaps.
 
 ## Optional publication
 
-When requested, generate `preview` for selected IDs. Show the complete proposal and
-exact native changes, destination and shared-case effects. Outside the case tables,
+Resolve destination field metadata only when preview/publication is requested;
+missing delivery values never block ordinary design. Support existing standard and
+custom Test Case fields. Use `ado.testCases.fields` as creation defaults and
+`preview --fields <consumer-json>` for reviewed per-case choices; see the
+[publication input](../../../docs/test-case-design.md#preview-approve-publish-and-recover).
+Per-case values override creation defaults. Updates preserve unspecified fields;
+Reuse unchanged with a material field change requires a reviewed Update. Bundle
+unresolved mandatory writable choices into one focused question.
+
+Required read-only/server-managed metadata alone is not a publication blocker.
+Reject attempted assignments to those fields. Use supported AreaPath/IterationPath
+values or verified server defaults and let ADO derive internal IDs. Local metadata
+cannot prove hidden rules, identity or path validity; retain server validate-only
+checks. Explain missing input, local adapter limits and actual server rejection
+distinctly. Populating an existing custom field is supported; creating new field
+definitions or changing the ADO process requires a separate explicit request.
+
+When requested, generate `preview --format compact` for selected main-case IDs.
+Show the summary and full current Markdown link, exact native changes, destination
+and shared-case effects. Show per-case additional
+field values and differences from `fieldPreview`, including verified server defaults,
+outside the case tables, alongside the destination and selected cases. Outside the case tables,
 show each combined Preparation action and its observable readiness expectation;
 these are part of approval, never hidden implementation metadata. Usually one step
 combines the reviewed Prerequisites and Test data. If distinct setup actions each
@@ -226,33 +287,47 @@ need independent verification, resolve their ordering/readiness explicitly befor
 delivery rather than inventing a readiness result. Missing setup/data remains a
 decision. Keep secret references; never publish actual external credentials.
 
+For proposed new ADO cases, use `discover` with one or two short query groups.
+Reuse captured cases, read the compact shortlist first and fetch details only for
+plausible IDs. Compare the covered rule, role, inputs, starting state and expected
+outcome during normal review. Similar steps alone are weak evidence of overlap.
+Select existing cases by real ID only after the user's decision. Search results
+are advisory and carry no publication authority.
+
 Obtain one consolidated approval for this complete unchanged preview. Reuse already
 given authorization when it covers exactly this content, selection, operations and
-destination. Changed content, relevant source/case revisions, destination or missing
-acceptance requires affected revalidation and renewed approval. Use only `publish`
-with its exact fingerprint; do not bypass it with direct provider writes.
+destination. Changed content, relevant source/case revisions, field values/schema,
+destination or missing acceptance requires affected revalidation and renewed approval.
+Use `publish --approval <fingerprint>` for cases listed in `approvalRequired`.
+For cases shown as `carried`, use `publish --selected <case-IDs>` with their retained
+approval. Use the explicit **Link existing case** action for a selected existing
+case that only needs the story’s Tested By relationship.
 
 For Azure, native Title receives the title. Description receives the selected-story coverage
-block while retaining unrelated content. Two separate tags use the exact test/scenario
-values, preserving unrelated tags. Native steps begin with combined Preparation and
+block while retaining unrelated content. Classification stays in the proposal and
+existing tags are preserved. Native steps begin with combined Preparation and
 its readiness check, followed by all reviewed business steps; update reconciles
 existing preparation and preserves stable step IDs. Sequence position is consecutive.
 No duplicate setup in Description or chat steps, separate final result or chat-only
-columns. Required unavailable/read-only fields, tag permissions or custom process
-requirements are explicit publication gaps; never drop fields or create custom ones.
-New cases link to the approved story atomically. Native History carries the previewed
-operation marker needed for unambiguous recovery.
+columns. Resolve missing/invalid writable values and genuine process or permission
+failures before publication; do not silently omit requested fields or invent values.
+New cases link to the approved story atomically. Operation fingerprints stay in
+the local preview, outcomes and receipts.
+
+On partial/interrupted delivery, `reconcile` verifies a known ID against the
+approved fields, expected revision and story link. For a lost creation ID, review
+the candidates and pass the user's explicit case-to-ID mapping for that approval.
+An unconfirmed or mismatched outcome stays uncertain. Resume only remaining work
+with the same approval. To defer a case, publish only the selected approved
+cases. Edit unsent cases only after reconciling any uncertain writes. The next
+preview shows which cases retain approval and which have changes to approve.
+Retain IDs/URLs, outcomes and receipts, and report compact
+per-write status. Use real ADO IDs in subsequent proposals.
 
 For Jira, use the selected Xray or Zephyr Scale adapter through this same pipeline.
 Preview native steps, labels, owned recovery marker and exact story link. Preserve
 opaque keys and source-qualified references. Without a plugin, keep approved cases
 local with Jira story links; publication does not create remote test entities.
-
-On partial/interrupted delivery, `reconcile` reads exact native history, fields and
-story links against durable request fingerprints. Never identify by title, blindly
-retry, recreate uncertain cases or repeat confirmed writes. Resume only remaining
-authorized work using the same approval. Retain returned IDs/URLs, failed/pending/
-uncertain outcomes and immutable receipts. Use returned native IDs in subsequent proposals.
 Reconcile stays read-only unless `--execute --approval <original-fingerprint>` is
 explicit. That continuation may finish only missing native steps/coverage links
 whose readback and receipts prove no dispatch or rejection without execution.
@@ -261,9 +336,10 @@ Never retry an unknown dispatched effect.
 ## Handoff
 
 Use `handoff` to write validated local scenarios and adjacent source/impact mappings
-for [automate-test](../automate-test/SKILL.md) or local
-[execute-test](../execute-test/SKILL.md) intake; published native cases use the
-selected provider's story/group intake. Preserve setup, explicit
+for [automate-test](../automate-test/SKILL.md) and [execute-test](../execute-test/SKILL.md).
+Both accept the [current local review Markdown](../../../docs/configuration.md#markdown-test-cases)
+directly and run the same assessment, selection and freshness checks. The copy
+alone grants no approval. Published native cases also support story or group intake. Preserve setup, explicit
 inputs/variations, every ordered action/expectation and necessary cleanup. Accepted revisions affecting existing
 automation go to [maintain-test](../maintain-test/SKILL.md). Preserve failure history,
 cumulative repair budgets, independent review and two fresh scoped green runs.

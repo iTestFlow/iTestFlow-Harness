@@ -1,10 +1,12 @@
 import {type Page, type Locator} from '@playwright/test';
 import {step} from 'allure-js-commons';
 import {expectToHaveCount, expectToHaveText} from '../utils/Expects.js';
+import {UiActions} from '../utils/UiActions.js';
 
 export class OrdersPage {
   readonly page: Page;
   readonly url: string = '/orders';
+  private readonly ui = new UiActions();
 
   // Locators
   private readonly search_input: Locator;
@@ -52,27 +54,27 @@ export class OrdersPage {
 
   async navigate(): Promise<void> {
     await step('Navigate to orders', async () => {
-      await this.page.goto(this.url);
+      await this.ui.goto(this.page, this.url);
     });
   }
 
   async searchOrders(query: string): Promise<void> {
     await step(`Search orders for ${query}`, async () => {
-      await this.search_input.fill(query);
-      await this.search_button.click();
-      await this.completedSearch_msg(query).waitFor({state: 'visible'});
+      await this.ui.fill(this.search_input, query);
+      await this.ui.click(this.search_button);
+      await this.ui.waitFor(this.completedSearch_msg(query), {state: 'visible'});
     });
   }
 
   async openOrder(orderNumber: string, customer: string): Promise<void> {
     await step(`Open order ${orderNumber} for customer ${customer}`, async () => {
-      await this.openOrder_button(orderNumber, customer).click();
+      await this.ui.click(this.openOrder_button(orderNumber, customer));
     });
   }
 
   async browseNextOrdersPage(): Promise<void> {
     await step('Browse the next orders page', async () => {
-      await this.nextOrders_button.click();
+      await this.ui.click(this.nextOrders_button);
     });
   }
 

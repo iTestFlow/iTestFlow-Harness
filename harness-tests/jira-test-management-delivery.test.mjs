@@ -76,7 +76,7 @@ function zephyrFixture() {
     }
     throw new Error(`Unexpected write ${route}`);
   }};
-  return {adapter: createTestManagement({jira, transport}), raw, requests, delivery, executions};
+  return {adapter: createTestManagement({jira, transport}), transport, jira, raw, requests, delivery, executions};
 }
 
 test('Xray set/clear retains manual test type and unrelated labels while verifying full source identity', async () => {
@@ -156,6 +156,12 @@ test('Zephyr creates manual execution with case/step outcomes, retains acknowled
   const plan = await adapter.prepareResults({groupId: 'DEMO-R1', marker, statuses: {PASS: 'Pass'}, results: [{caseId: 'DEMO-T25', outcome: 'PASS', steps: [{outcome: 'PASS', actual: 'Order 11 appeared'}]}]});
   const ids = await adapter.writeResults(plan, delivery, {onIdentity: value => acknowledged.push(value)});
   await adapter.verifyResults(plan, ids); assert.deepEqual(acknowledged, ids); assert.equal(executions.get('100').value.automated, false);
+  const result = executions.get('100').value;
+  for (const [owner, field, wrong] of [[result, 'id', 101], [result.testCase, 'id', 26], [result.testCycle, 'key', 'DEMO-R2']]) {
+    const original = owner[field]; owner[field] = wrong;
+    await assert.rejects(adapter.verifyResults(plan, ids), /destination or outcome/);
+    owner[field] = original;
+  }
   executions.get('100').value.testCycle.id = 99; await assert.rejects(adapter.verifyResults(plan, ids), /destination or outcome/);
 });
 
@@ -227,4 +233,38 @@ test('Xray result recovery returns only missing approved operations and refuses 
   assert.deepEqual((await adapter.resultCompletion(plan)).requests.map(row => row.operation), ['update-result-comment', 'update-result-status']);
   assert.deepEqual(await adapter.findResults(plan), []);
   run.comment = 'Unrelated user edit'; await assert.rejects(adapter.resultCompletion(plan), /outside the approved/);
+});
+
+test('Xray removes the reviewed step and retains the other step identity through recovery', async () => {
+  const {adapter, delivery, raw, requests} = xrayFixture();
+  raw.steps.push({...raw.steps[0], id: 'step-b', action: 'Pay', data: 'Card'});
+  const before = await adapter.readCase('DEMO-2');
+  const proposal = {before, title: 'Pay', marker, steps: [before.steps[1]]};
+  await assert.rejects(adapter.prepareCase({...proposal, steps: [...before.steps].reverse()}), /reorder/);
+  const plan = await adapter.prepareCase(proposal);
+  assert.equal(plan.requests.find(row => row.operation === 'update-case-step').body.variables.id, 'step-b');
+  assert.equal(plan.requests.find(row => row.operation === 'remove-case-step').body.variables.id, 'step-a');
+  assert.equal(requests.length, 0);
+  await adapter.writeCase(plan, delivery);
+  await adapter.verifyCase(plan, before.id);
+  assert.deepEqual(raw.steps.map(step => step.id), ['step-b']);
+  assert.equal((await adapter.caseCompletion(plan, before.id)).complete, true);
+  raw.steps[0].id = 'step-a';
+  await assert.rejects(adapter.verifyCase(plan, before.id), /step identity/);
+});
+
+test('Zephyr rejects changed cycle or region before any write and validates cycle membership', async () => {
+  const {adapter, transport, jira, requests, delivery, executions} = zephyrFixture();
+  const plan = await adapter.prepareResults({groupId: 'DEMO-R1', marker, statuses: {PASS: 'Pass'}, results: [{caseId: 'DEMO-T25', outcome: 'PASS', steps: [{outcome: 'PASS'}]}]});
+  jira.configuration.testManagement.region = 'us';
+  await assert.rejects(adapter.writeResults(plan, delivery), /region changed/);
+  jira.configuration.testManagement.region = 'eu';
+  const read = transport.read;
+  transport.read = async route => route.startsWith('testcycles/') ? {...await read(route), id: 20} : read(route);
+  await assert.rejects(adapter.writeResults(plan, delivery), /cycle or region changed/);
+  assert.equal(requests.length, 0);
+  transport.read = read;
+  await adapter.writeResults(plan, delivery);
+  executions.get('100').value.testCycle.id = 20;
+  await assert.rejects(adapter.groupCases({kind: 'cycle', id: 'DEMO-R1'}), /different Zephyr cycle/);
 });

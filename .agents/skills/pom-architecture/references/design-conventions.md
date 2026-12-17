@@ -22,7 +22,7 @@ deliberate adaptation from the Java originals, so reviewers can trace why a rule
   - `src/pages/` — one class per HTML page or skeleton area. GUI business services.
   - `src/apis/` — `Apis<Domain>` classes exposing API business operations.
   - `src/dbs/` — `Dbs<Domain>` classes exposing DB business operations.
-  - `src/utils/` — `ApiActions`, `DBActions`, and future facades. Connections, logging,
+  - `src/utils/` — `ApiActions`, `DbActions`, and future facades. Connections, logging,
     Allure attachments, redaction, retries — every technically complex concern.
   - `src/config/` — environment coordinates (applications, databases, integration APIs,
     identity pools); values from `.harness/targets.json` (the starter's `targets.ts`)
@@ -53,7 +53,7 @@ deliberate adaptation from the Java originals, so reviewers can trace why a rule
 
 | Identifier | Rule | Examples |
 |---|---|---|
-| Class | PascalCase noun; role suffix/prefix: `<Name>Page`, `Apis<Domain>`, `Dbs<Domain>`, `<Noun>Actions`. Real words, no acronyms. | `LoginPage`, `HeaderPage`, `ApisUserManagement`, `DbsUserManagement`, `DBActions` |
+| Class | PascalCase noun; role suffix/prefix: `<Name>Page`, `Apis<Domain>`, `Dbs<Domain>`, `<Noun>Actions`. Real words, no acronyms. | `LoginPage`, `HeaderPage`, `ApisUserManagement`, `DbsUserManagement`, `DbActions` |
 | Interface / type | PascalCase, descriptive noun or adjective; no `I` prefix | `DBConnectionConfig`, `ApiRequestOptions` |
 | Method | camelCase verb phrase; starts with a verb | `login()`, `clickOnCartLink()`, `verifyErrorMessage()` |
 | Variable | camelCase; no single letters; no leading `_`, `$`, or other special chars | `testData`, `timestamp`, `deleteResponse` |
@@ -133,7 +133,8 @@ documented exceptions. Direct entry and link/menu journeys follow
    IDs belong directly in Allure calls; domain cleanup postconditions follow §4a.
 6. **Every action and validation method is one Allure step** (`step()` /
    `allure.step()` from `allure-js-commons`) with a business-readable title that
-   interpolates the meaningful parameters.
+   interpolates the meaningful parameters. Page actions use plain Allure `step()`.
+   Eligible `UiActions` calls attach screenshots inside that step.
 7. **Keep secrets out of authored step titles, metadata and unnecessary attachments.**
    Reuse existing redaction, but do not claim it sanitizes native reporting or every
    facade payload. The protection boundary is utility-classes §20. Consumer code must
@@ -342,6 +343,7 @@ Rulings recorded by the team; specialists implement them — a future change her
 | 2026-10-06 | Reporting and focused enforcement | Redaction protects selected headers/structured keys only; value-free titles do not sanitize native artifacts. Await asynchronous metadata with literal real IDs and configure reporter links. Confirmed private Playwright API usage fails without suppression; fixture/import, marker, metadata and link diagnostics are review warnings that alone do not block ordinary CI. | utility-classes §20, harness-setup, test-methods, convention checker |
 | 2026-10-12 | Direct page entry | Every directly routable page owns a public async `navigate()` action, a fixed `url` immediately after `page` when applicable, and configured environment resolution. Route parameters are explicit typed inputs; `goto` stays in the owning navigation action, with one business Allure step and separate arrival validations. Shared areas and unsupported transient entry have documented exceptions; source link/menu/redirect journeys and prerequisites are preserved. Detectable ownership violations are advisory warnings; route eligibility and ambiguous/customized methods require independent review. | page-classes §3, action-methods, test-methods, automate-test, framework-review, convention checker |
 | 2026-10-26 | Observed API knowledge and collection ownership | Extend the 2026-08-26 team-library ruling with a second origin: consumer-owned `<application>-observed.postman_collection.json`, derived from reviewed, sanitized run evidence and configured-runtime-verified API definitions. Reuse business methods first, applicable supplied collections second, reviewed discoveries for missing operations third. Both origins remain derive-only; supplied import sanitization never rewrites request/response semantics. Passive capture grants no execution authority or oracle. Review establishes route, inputs, authentication/session, extraction, effects and lifecycle; missing cleanup or unsupported data remains a gap. Promote incrementally with provenance, sanitization ledger, conflict/drift checks and immutable reviewed records before generation freeze. Collection export is not required for valid definition reuse. Preserve API/DB preparation, GUI journeys/checks, data ownership, cleanup, Allure, independent review and two scoped greens. | resources/apisCollections/README.md, service-classes, automate-test, execute-test, framework-review, docs/reference/api.md |
+| 2026-12-16 | Locator selection (#201) | Reuse verified locators. The [locator playbook](../../element-locators/references/playbook.md#3-choose-the-selector-by-the-evaluation-order) governs `getByRole`, `getByLabel` and `getByTestId` for new and repaired controls. | element-locators §3, reviewed page maps, convention checker |
 
 The 2026-10-29 DB-discovery extension to the 2026-08-24 ruling adds consumer-owned
 `resources/Queries/<application>-discovered.md` documents derived from immutable
@@ -368,7 +370,7 @@ The operational authority is [database discovery](../../../../docs/reference/dat
 | Assertion-message grammar | 2026-09-08 row above | utility-classes playbook §18 (facade) + validation-methods playbook §13 (call sites) |
 | Direct page entry | 2026-10-12 row above | page-classes playbook §3 |
 
-Still open: raw request/context field retention in service classes; getBy* stance; test-title grammar;
+Still open: raw request/context field retention in service classes, other undecided `getBy*` APIs, test-title grammar,
 the assertion-message poll check accepts a `message:` token anywhere inside the balanced call
 (theoretical false-negative on a warn rule — next linter-hardening pass).
 

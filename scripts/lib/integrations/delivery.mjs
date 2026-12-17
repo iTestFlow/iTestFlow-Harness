@@ -1,4 +1,4 @@
-import {mkdirSync, openSync, writeSync, fsyncSync, closeSync, readFileSync} from 'node:fs';
+import {mkdirSync, openSync, writeSync, fsyncSync, closeSync, existsSync, readFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {randomUUID, createHash} from 'node:crypto';
 import {consumerPath} from '../consumer-paths.mjs';
@@ -7,6 +7,20 @@ import {requireValue} from './config.mjs';
 const digest = value => createHash('sha256').update(value).digest('hex');
 export const requestFingerprint = (route, method, body, raw = false) => digest(JSON.stringify({route, method, body: raw ? digest(body) : body}));
 export const externalIdentity = value => (Number.isSafeInteger(value) && value > 0) || (typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(value));
+
+export function receiptEvents(roots, receipt) {
+  requireValue(/^\.harness\/state\/integrations\/[a-f\d-]{36}\.jsonl$/i.test(receipt), 'Invalid delivery receipt location.');
+  const file = consumerPath(roots, receipt);
+  if (!existsSync(file)) return [];
+  const bytes = readFileSync(file);
+  requireValue(bytes.length <= 2 * 1024 * 1024, 'Delivery receipt exceeds its bound.');
+  const lines = bytes.toString('utf8').split('\n');
+  return lines.flatMap((line, index) => {
+    if (!line && index === lines.length - 1) return [];
+    try {return [JSON.parse(line)];}
+    catch {requireValue(index === lines.length - 1, 'Delivery receipt is corrupt.'); return [];}
+  });
+}
 
 /** Read all receipts for one approved operation before resuming a proven missing write. */
 export function deliveryProgress(roots, receipts, {sourceFingerprint, kind}) {

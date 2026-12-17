@@ -171,20 +171,25 @@ export function createXrayAdapter({jira, transport, roots}) {
     validateFieldReadback(fieldSchema, nativeFields, fieldReview);
     await validateUsers(fieldSchema.fields, nativeFields, before?.id);
     const beforeFields = before ? Object.fromEntries([...new Set([...Object.keys(trackedFields(before.raw.issue.fields)), ...fieldSchema.fields.map(field => field.fieldId)])].filter(name => !ownedFields.includes(name)).map(name => [name, before.raw.issue.fields[name] ?? null])) : undefined;
+    // Xray can update and remove by ID and append new steps. It cannot express
+    // inserting before, or reordering, retained steps with these mutations.
+    const identified = before && input.steps.some(step => step.id !== undefined);
+    const retained = before ? (identified ? before.steps.filter(step => input.steps.some(next => next.id === step.id)) : before.steps.slice(0, desired.steps.length)) : [];
+    if (identified) requireThat(input.steps.every((step, i) => step.id === retained[i]?.id), 'Xray cannot reorder or insert before retained step IDs. Review the native order.');
     const requests = [];
     if (!before) requests.push(mutation('create-case', 'mutation($steps:[CreateStepInput],$jira:JSON!) { createTest(testType:{name:"Manual"},steps:$steps,jira:$jira) { test { issueId jira(fields:["key"]) } warnings } }', {steps: desired.steps.map(step => ({action: step.action, data: step.data, result: step.expected})), jira: {fields: values}}));
     else {
       requests.push(nativeRequest('update-case', `issue/${key(before.id)}`, 'PUT', {fields: values}, 'jira'));
       for (let index = 0; index < desired.steps.length; index++) {
         const step = desired.steps[index], value = {action: step.action, data: step.data, result: step.expected};
-        requests.push(index < before.steps.length
-          ? mutation('update-case-step', 'mutation($id:String!,$step:UpdateStepInput!) { updateTestStep(stepId:$id,step:$step) { warnings } }', {id: before.steps[index].id, step: value})
+        requests.push(index < retained.length
+          ? mutation('update-case-step', 'mutation($id:String!,$step:UpdateStepInput!) { updateTestStep(stepId:$id,step:$step) { warnings } }', {id: retained[index].id, step: value})
           : mutation('add-case-step', 'mutation($id:String!,$step:CreateStepInput!) { addTestStep(issueId:$id,step:$step) { id } }', {id: before.nativeId, step: value}));
       }
-      for (const step of before.steps.slice(desired.steps.length)) requests.push(mutation('remove-case-step', 'mutation($id:String!) { removeTestStep(stepId:$id) }', {id: step.id}));
+      for (const step of before.steps.filter(step => !retained.includes(step))) requests.push(mutation('remove-case-step', 'mutation($id:String!) { removeTestStep(stepId:$id) }', {id: step.id}));
     }
     const beforeCase = before ? {title: before.title, labels: before.labels, steps: before.steps, preconditions: before.preconditions, description: before.raw.issue.fields.description ?? null} : undefined;
-    return data({kind: 'case', provider, ...(before ? {id: before.id, beforeFingerprint: before.fingerprint, beforeCase, beforeFields} : {}), marker: input.marker, desired, fieldSchema, fieldReview, nativeFields, requests, ...link}, 4 * 1024 * 1024);
+    return data({kind: 'case', provider, ...(before ? {id: before.id, beforeFingerprint: before.fingerprint, beforeCase, beforeFields, retainedStepIds: retained.map(step => step.id)} : {}), marker: input.marker, desired, fieldSchema, fieldReview, nativeFields, requests, ...link}, 4 * 1024 * 1024);
   }
   async function writeCase(plan, delivery, {onIdentity} = {}) {
     requireThat(plan.provider === provider && plan.kind === 'case', 'Invalid Xray case plan.');
@@ -206,6 +211,10 @@ export function createXrayAdapter({jira, transport, roots}) {
   }
   async function verifyCase(plan, id) {
     const item = verifyCaseFields(plan, verifiedContent(plan, await readCase(id)));
+    if (plan.retainedStepIds) {
+      const original = new Set(plan.beforeCase.steps.map(step => step.id));
+      requireThat(item.steps.every((step, i) => i < plan.retainedStepIds.length ? step.id === plan.retainedStepIds[i] : !original.has(step.id)), 'Xray step identity differs from the approved edit.');
+    }
     if (plan.storyKey) requireThat((item.raw.issue.fields.issuelinks ?? []).some(link => String(link.type?.id) === plan.linkType && link.outwardIssue?.key === plan.storyKey), 'Xray case lacks its approved coverage link.');
     return item;
   }
@@ -327,7 +336,7 @@ export function createXrayAdapter({jira, transport, roots}) {
     const labels = before.labels.filter(label => label !== AUTOMATED_LABEL); if (automated) labels.push(AUTOMATED_LABEL);
     const requests = [nativeRequest('update-automation-status', `issue/${before.id}`, 'PUT', {fields: {labels}}, 'jira')];
     if (automated || prior !== null) requests.push(nativeRequest(automated ? 'set-automation-identity' : 'clear-automation-identity', `issue/${before.id}/properties/${PROPERTY}`, automated ? 'PUT' : 'DELETE', value ?? undefined, 'jira'));
-    return data({kind: 'automation', provider, id: before.id, beforeFingerprint: before.fingerprint, beforeContent: fingerprint({title: before.title, steps: before.steps, preconditions: before.preconditions}), beforeLabels: before.labels, beforeProperty: prior,
+    return data({kind: 'automation', provider, id: before.id, beforeFingerprint: before.fingerprint, beforeContent: fingerprint({title: before.title, steps: before.steps, preconditions: before.preconditions, description: before.raw.issue.fields.description ?? null}), beforeLabels: before.labels, beforeProperty: prior,
       propertyFingerprint: fingerprint(prior), automated, identity: value, labels, requests});
   }
   async function writeAutomation(plan, delivery) {
@@ -337,7 +346,7 @@ export function createXrayAdapter({jira, transport, roots}) {
   async function verifyAutomation(plan) {const item = await readCase(plan.id); requireThat(fingerprint(item.labels) === fingerprint(plan.labels) && fingerprint(await property(plan.id)) === fingerprint(plan.identity), 'Xray automation identity/status readback differs.'); return item;}
   async function automationCompletion(plan) {
     const item = await readCase(plan.id), current = await property(plan.id), requests = [];
-    requireThat(plan.beforeContent === fingerprint({title: item.title, steps: item.steps, preconditions: item.preconditions}), 'Xray source changed outside the approved automation update.');
+    requireThat(plan.beforeContent === fingerprint({title: item.title, steps: item.steps, preconditions: item.preconditions, description: item.raw.issue.fields.description ?? null}), 'Xray source changed outside the approved automation update.');
     const actualLabels = fingerprint([...item.labels].sort()), beforeLabels = fingerprint([...plan.beforeLabels].sort()), desiredLabels = fingerprint([...plan.labels].sort());
     requireThat([beforeLabels, desiredLabels].includes(actualLabels) && [fingerprint(plan.beforeProperty), fingerprint(plan.identity)].includes(fingerprint(current)), 'Xray automation mapping changed outside the approved update.');
     if (actualLabels !== desiredLabels) requests.push(...plan.requests.filter(request => request.operation === 'update-automation-status'));

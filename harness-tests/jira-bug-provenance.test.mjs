@@ -12,13 +12,13 @@ import {prepareRunBugReports, previewBugReport, approveBugReport, fileBugReport}
 const inventory = async () => [{pid: process.pid, identity: '1'}];
 async function automation(t, provider, snapshot = true) {
   const configuration = {siteUrl: 'https://example.atlassian.net', project: 'DEMO'}, story = {id: '10001', key: 'DEMO-1', fields: {summary: 'Accepted observation', updated: '2026-10-01T00:00:00Z', issuelinks: []}};
-  const client = {configuration, issue: async () => structuredClone(story)};
+  const client = {configuration: {...configuration, testManagement: {provider}}, projectIdentity: async () => ({key: 'DEMO', id: '10000'}), issue: async () => structuredClone(story)};
   const tc = {id: provider === 'xray' ? 'DEMO-2' : 'DEMO-T2', nativeId: '10002', provider, ...configuration, revision: '2026-10-01T00:00:00Z', fingerprint: 'a'.repeat(64), title: 'Read observation', steps: [{id: 'step-a', action: 'Read observation', data: '', expected: 'Observation appears'}], externalReferences: [{system: provider, id: `${configuration.siteUrl}/browse/DEMO-2`}], raw: {selected: true}};
   const manifest = {provider: 'jira', ...configuration, projectId: '10000', testManagement: provider, selection: {kind: 'story', id: 'DEMO-1'}, story: {id: 'DEMO-1', version: jiraStoryRevision(client, story)}, cases: [tc]};
   manifest.sourceFingerprint = digest(JSON.stringify(manifest));
   const source = jiraCasesToSource(manifest.cases, manifest), f = await prepared(t, {source}); await recorded(f);
   put(f.roots.projectRoot, '.harness/original-jira.json', manifest);
-  return {...f, manifest, tc, story, sourceClient: client, management: {provider, readCase: async () => structuredClone(tc)}, run: {workflow: 'automate-test', sourceId: source.id, ...(snapshot ? {jiraSnapshot: '.harness/original-jira.json'} : {})}};
+  return {...f, manifest, tc, story, sourceClient: client, management: {provider, storyCases: async () => [structuredClone(tc)], readCase: async () => structuredClone(tc)}, run: {workflow: 'automate-test', sourceId: source.id, ...(snapshot ? {jiraSnapshot: '.harness/original-jira.json'} : {})}};
 }
 async function drafts(f) {
   const review = await reviewRunFailures(f.roots, f.run);

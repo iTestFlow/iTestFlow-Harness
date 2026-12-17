@@ -200,7 +200,16 @@ npx --no pom-harness execute prepare local .harness/sources/checkout.json --envi
 Jira native selectors also include `suite`, `plan`, `execution` and `folder` where
 the chosen plugin supports them. Xray supports test sets, plans and executions;
 Zephyr supports cycles, plans and case folders. Use `prepare local` for no-plugin
-cases. No remote `--provider` or `--plan` applies to a local source.
+cases. No remote `--provider` or `--plan` applies to a local source. Local JSON,
+Markdown files and Markdown directories share one preparation path.
+
+Preparing the same scope again reports additions, changes and removals. Only
+unchanged case content and native identities can reuse refinement. Review the
+new draft before freezing. To replay an existing freeze offline, run
+`execute prepare suite DEMO-R1 --provider jira --from-snapshot <exec>` with
+the original selector and key. The fresh execution ID keeps the frozen input
+and history separate. Repeat with the original path for `prepare local`.
+Replay never refreshes the source or authorizes a write.
 
 Automation consumes the same neutral source through [the generation workflow](PIPELINE.md).
 Preserve every action, data item and expectation, independent review, cumulative
@@ -209,35 +218,41 @@ an automation flag proves that a test passed. Durable automation metadata record
 the actual test name, relative source storage, framework type and stable identity;
 setting or clearing it preserves unrelated native content.
 
-For fetched native automation, the shared `publish-results` action reads the exact
-manifest and adjacent verification state. Preview first; delivery repeats the same
-arguments with `--execute --approval <preview-fingerprint>`:
+For generated tests the shared `publish-results` command checks the current
+candidate, independent approval, source scope and two intact green receipts.
+It maps the exact spec, project and title path to the original scenario and,
+for a fetched manifest, its native case key. Use the same source exported by
+`fetch-suite` or `fetch-story` with `--source-out` for generation. Preview with
 
 ```sh
 npx --no pom-harness publish-results --provider jira --manifest execution-tests/<captured-folder>/_suite.json --group DEMO-R1 --statuses statuses.json
-npx --no pom-harness publish-results --provider jira --manifest execution-tests/<captured-folder>/_suite.json --mark-automated --test-map test-map.json
+npx --no pom-harness publish-results --provider jira --manifest execution-tests/<captured-folder>/_suite.json --mark-automated
+npx --no pom-harness publish-results --source cases/checkout.md --mark-automated
 ```
 
-`test-map.json` maps captured case IDs to `{ "file": "tests/Checkout.spec.ts",
-"title": "Customer completes checkout" }`; the file and literal title must match
-the verified tests. For marking Automated, PASS requires two scoped greens; a
-classified application-defect FAIL remains eligible under the existing Azure gate.
-Both require the exact test mapping.
-Use `--value "Not Automated"` to clear owned automation metadata. For local/no-plugin
-automation, use `publish-results --source <source.json> --verification <state.json>
---mark-automated --test-map <map.json>`; the verification state must bind the exact
-validated source and case IDs. This updates local metadata, with no Jira credentials
-or remote test entities. Keep publication after the existing delivery/merge gate.
-Publish native results before marking automation. Automation metadata changes the
-native source fingerprint: a later clear or other publication needs a refreshed
-source and verification for that source. Do not implicitly reuse a stale manifest.
+Repeat the chosen command with `--execute --approval <preview-fingerprint>`
+after review. Publish native results before marking automation. To clear owned
+metadata use `--value "Not Automated"`. Changes to native metadata require a
+fresh capture and verification for later publication. Local metadata stays
+in consumer storage and requires no tracker credentials.
+
+Legacy workflows without generation history can still supply the adjacent
+`_verify-state.json` for a native manifest, or `--verification <state.json>`
+for a local source. These summaries must bind the exact source and case IDs.
+They rely on the legacy producer to report two greens for passed cases or
+classify application defects. For legacy marking, `--test-map <map.json>`
+maps each eligible ID to a literal test such as
+`{ "file": "tests/Checkout.spec.ts", "title": "Customer completes checkout" }`.
+A summary cannot override an existing generation record.
 
 The same generic `tag-workitem --id <key> --tag <label>`,
 `relink-story --id <key> --story <key> [--link-type <id>]`, and
 `edit-cases --input <proposal.json>` commands select Jira with `--provider jira`.
 They preview by default and require the exact `--approval` with `--execute` for
 native writes. Case edits require a test-management plugin and the captured native
-revision; no-plugin story labels and links remain available.
+revision. No-plugin story labels and links remain available. Xray edits must
+preserve retained step IDs in order. Append new steps at the end and supply
+explicit data for a changed step that previously carried test data.
 
 ## Deliver and recover
 
@@ -255,16 +270,22 @@ npx --no pom-harness execute publish-results <exec> --group DEMO-R1 --statuses s
 ```
 
 Mapping files map neutral outcomes such as `PASS`, `FAIL`, `BLOCKED`, `NOT_RUN` and
-`REVIEW_REQUIRED` to actual available native status names. Local-source publication
-returns local outcomes/history instead of creating a remote run.
+`REVIEW_REQUIRED` to actual available native status names. Read local results with
+`execute report <exec>`. The publication CLI requires a managed destination.
 
 For bugs, select the destination independently of the test source:
 
 ```sh
 npx --no pom-harness bug-report preview <report> --provider jira
-npx --no pom-harness bug-report approve <report> --preview <plan-hash>
-npx --no pom-harness bug-report file <report> --provider jira --approved <plan-hash> --execute
+npx --no pom-harness bug-report approve <report> --preview <preview-hash>
+npx --no pom-harness bug-report file <report> --provider jira --approved <preview-hash> --execute
 ```
+
+Use the report preview's `hash` for both report commands. For direct execution
+bugs, preview with `execute file-bugs <exec> --provider jira`. An explicit
+`--story DEMO-42` can associate local execution evidence with a Jira story.
+Repeat the same arguments with `--approval <planHash> --execute` only after
+reviewing the exact defects, field choices, evidence and destination.
 
 Keep source freshness tied to its original tracker. Show required/custom destination
 fields, attachment eligibility and exact issue links. No cross-provider link or

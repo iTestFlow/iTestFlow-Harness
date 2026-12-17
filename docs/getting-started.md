@@ -15,7 +15,7 @@ Local automation does not require Azure DevOps.
 
 Open your project and ask:
 
-> Install the harness from https://github.com/MahmoudElSharkawy/Playwright-Harness.
+> Install the harness from https://github.com/iTestFlow/iTestFlow-Harness.
 
 The agent follows the [installation protocol](../README.md#for-ai-agents): resolve
 one release tag, download its archive and checksum, verify the checksum, then run
@@ -34,7 +34,7 @@ See [configuration](configuration.md) for complete examples.
 ## Install manually
 
 Download `playwright-pom-harness-<version>.tgz` and its `.sha256` from the same
-[release tag](https://github.com/MahmoudElSharkawy/Playwright-Harness/releases/latest).
+[release tag](https://github.com/iTestFlow/iTestFlow-Harness/releases/latest).
 Verify the archive against the checksum, then run from your project:
 
 ```sh
@@ -52,8 +52,8 @@ The first profile starts with empty target lists. Add target definitions and
 environment references together before execution. Rerunning setup with a different
 mode does not silently change an existing profile.
 
-After installation, set up [ChaosEngine Core](https://github.com/ShaftHQ/SHAFT_ENGINE/tree/main/chaos-engine#install)
-in the same project if you have not already. Setup includes this reminder in its next steps.
+Use your existing user-level installation of ChaosEngine Core, or follow the
+[one-command install instructions](https://github.com/ShaftHQ/chaos-engine#one-command-install).
 
 ## What setup adds
 
@@ -76,6 +76,12 @@ exact development dependencies. It creates no demo pages or tests. The starter's
 `src/config/targets.ts` reads `.harness/targets.json`, so destinations are entered once.
 Existing code, instructions, host settings and imported team libraries are preserved.
 Optional host hooks are not enabled by setup.
+
+The release archive carries the harness's validated runtime dependencies. Setup
+first records the archive and dependency lock without running install scripts,
+then performs a frozen installation before configuring the project. Install scripts
+run in that final phase. Your project's dependency declarations and overrides remain
+independent. Commit the resulting manifest and lockfile with the archive.
 
 ### Windows junction readability
 
@@ -213,5 +219,7 @@ Restoration replays previous files and link targets; it runs `npm ci` only when 
 lockfile existed before the setup run. For a deliberate version rollback, preserve
 your current work, detach managed links with `npx --no pom-harness unlink`, restore
 the reviewed dependency/lockfile/archive state, then run `npm ci` and readiness again.
+Keep the current generation history. Generation records written as version 2 changes
+require a harness release that reads that format.
 The [setup playbook](../.agents/skills/harness-setup/references/playbook.md) owns
 the detailed recovery procedure.

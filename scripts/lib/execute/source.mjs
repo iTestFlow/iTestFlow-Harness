@@ -45,15 +45,27 @@ function captureScenario({id, caseId, iteration, title, bindings = {}, needsBind
 export function prepareNeutralSource(input, scope) {
   const source = validateLocalSource({version: input.version, id: input.id, title: input.title, scenarios: input.scenarios});
   requireThat(scope && ['local', 'jira'].includes(scope.kind), 'Neutral execution needs an explicit local or Jira scope.');
-  const scenarios = source.scenarios.map(tc => captureScenario({id: `${tc.id}-r1`, caseId: tc.id, iteration: 1, title: tc.title, template: tc.steps, externalReferences: tc.externalReferences}));
-  const cases = source.scenarios.map(tc => ({id: tc.id, contentSha256: fingerprint(tc), sharedIds: []}));
-  return data({version: 1, provider: scope.kind, scope, title: source.title, scenarios, cases, sharedSteps: {}, excluded: []}, EXECUTION_DOCUMENT.maximum, EXECUTION_DOCUMENT);
+  const scenarios = source.scenarios.map(tc => captureScenario({id: tc.id.length <= 77 ? `${tc.id}-r1` : `local-${fingerprint(tc.id)}`, caseId: tc.id, iteration: 1, title: tc.title, template: tc.steps, externalReferences: tc.externalReferences}));
+  const cases = source.scenarios.map((tc, i) => ({id: tc.id, contentSha256: scope.selection?.[i]?.contentSha256 ?? fingerprint(tc), sharedIds: []}));
+  return data({version: 1, provider: scope.kind, scope, title: source.title, scenarios, cases, sharedSteps: {}, excluded: scope.excluded ?? []}, EXECUTION_DOCUMENT.maximum, EXECUTION_DOCUMENT);
 }
-/** Convert a tolerant read-only ADO snapshot without writing legacy fetch artifacts. */
-export function prepareSource(fetched, scope) {
+/** Convert a tolerant ADO selection, retaining screened scenarios for unchanged cases. */
+export function prepareSource(fetched, scope, previous) {
   const scenarios = [], excluded = [...(fetched.excluded ?? [])], cases = [], sharedSteps = {};
+  const reused = new Set(fetched.reusedCaseIds);
   for (const tc of fetched.cases) {
+    for (const [id, revision] of Object.entries(tc.sharedRevisions ?? {})) {
+      requireThat(!Object.hasOwn(sharedSteps, id) || sharedSteps[id] === revision, 'ADO shared steps changed during preparation. Retry preparation.');
+    }
     try {
+      if (previous && reused.has(tc.id)) {
+        const saved = previous.scenarios.filter(scenario => scenario.caseId === tc.id);
+        requireThat(scenarios.length + saved.length <= 500, 'iteration-limit');
+        scenarios.push(...saved);
+        cases.push(previous.cases.find(item => item.id === tc.id));
+        Object.assign(sharedSteps, tc.sharedRevisions);
+        continue;
+      }
       requireThat(tc.steps?.length > 0 && tc.steps.length <= 1000, tc.steps?.length ? 'step-limit' : 'no-steps');
       requireThat(!tc.sharedParameterSet, 'shared-parameter-set');
       const names = [...parameterNames(tc.parameters)];
@@ -70,8 +82,7 @@ export function prepareSource(fetched, scope) {
           if (sensitive(name) || secretFindings('parameter.json', JSON.stringify(row[column])).length) needsBinding.push(name); else values[name] = row[column];
         }
         for (const name of tc.sharedParameters ?? []) requireThat(Object.keys(row).some(key => key.toLowerCase() === name.toLowerCase()), 'shared-step-parameters-unbound');
-        const bindings = values;
-        return captureScenario({id: `tc-${tc.id}-r${index + 1}`, caseId: tc.id, iteration: index + 1, title: tc.title, bindings, needsBinding, template});
+        return captureScenario({id: `tc-${tc.id}-r${index + 1}`, caseId: tc.id, iteration: index + 1, title: tc.title, bindings: values, needsBinding, template});
       });
       requireThat(scenarios.length + generated.length <= 500, 'iteration-limit');
       scenarios.push(...generated);

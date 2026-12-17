@@ -1,12 +1,13 @@
 import {captureRequirements, prepareRequirements, readRequirements, readRequirementsSource} from '../requirements/index.mjs';
 import {requirementsClient} from '../requirements/sources.mjs';
 import {adoId, workItemLinkId} from '../integrations/config.mjs';
-import {adoTestCaseType} from '../integrations/ado-source.mjs';
+import {adoTestCaseType, adoTestCaseTypes} from '../integrations/ado-source.mjs';
+import {caseDiscoveryFields, discoverWorkItems} from '../integrations/ado-discovery.mjs';
 import {readContextOverview, searchContext} from '../context/search.mjs';
 import {contextData} from '../context/model.mjs';
 import {keys, fingerprint, requireThat} from '../execution-core/data.mjs';
 import {confirmedOutcomes} from './review.mjs';
-import {captureReferences, requireFreshReferences} from './references.mjs';
+import {captureReferences, requireFreshReferences, acceptedSupplemental} from './references.mjs';
 import {captureConventions} from './conventions.mjs';
 import {designClient, designTestManagement, createDesignTarget, operationRequestFingerprint} from './provider.mjs';
 import {loadLocalSource} from '../local-source.mjs';
@@ -61,7 +62,7 @@ export async function captureDesign(roots, raw, options = {}) {
   } else requireThat(input.localCaseSource !== undefined || !input.caseIds?.length, 'Local requirements cannot imply native case identities.');
   if (input.localCaseSource !== undefined) {
     requireThat(typeof input.localCaseSource === 'string', 'Select a local case source path.');
-    const selected = loadLocalSource(roots, input.localCaseSource); localCases = selected.source;
+    const selected = await loadLocalSource(roots, input.localCaseSource); localCases = selected.source;
     requireThat((input.caseIds ?? []).every(id => selected.scenarios.some(row => row.id === id)), 'Selected local case is absent from its source.');
     for (const row of selected.scenarios.filter(row => !input.caseIds?.length || input.caseIds.includes(row.id))) {
       const revision = fingerprint(row);
@@ -81,30 +82,42 @@ export async function captureDesign(roots, raw, options = {}) {
   }
   const references = await captureReferences(roots, source, requirements, story, input, options);
   // Keep the selected sanitized source fields; arbitrary raw markup can hide credentials in hrefs.
-  const retainedStory = story && (source.origin.provider === 'jira' ? {id: story.id, key: story.key, updated: story.fields.updated, revision: source.revisions.find(row => row.id === 'jira-story').revision, fields: Object.fromEntries(source.parts.filter(part => part.sourceId === 'jira-story').map(part => [part.location, part.text]))} : {id: story.id, rev: story.rev, fields: Object.fromEntries(source.parts.filter(part => part.sourceId === 'story').map(part => [part.location, part.text]))});
+  const retainedStory = story && (source.origin.provider === 'jira' ? {id: story.id, key: story.key, updated: story.fields.updated, revision: source.revisions.find(row => row.id === 'jira-story').revision, fields: Object.fromEntries(source.parts.filter(part => part.sourceId === 'jira-story').map(part => [part.location, part.text]))} : {id: story.id, rev: story.rev, ...(typeof story.fields['System.AreaPath'] === 'string' ? {areaPath: story.fields['System.AreaPath']} : {}), fields: Object.fromEntries(source.parts.filter(part => part.sourceId === 'story').map(part => [part.location, part.text]))});
   return {request: input, requirements: source, inventory: requirements, existing, related, ...(retainedStory ? {story: retainedStory} : {}), ...(localCases ? {localCases} : {}), context, references, conventions: captureConventions(roots, requirements), reviewContract: 'retained-run-v1'};
+}
+
+export async function discoverDesignCases(roots, state, input, options = {}) {
+  const origin = state?.evidence.requirements.origin;
+  requireThat(origin?.organizationUrl, 'Prepare an ADO-backed design before searching for existing cases.');
+  const client = requirementsClient(roots, {...options, provider: 'ado'}), project = await client.projectIdentity();
+  requireThat(origin.organizationUrl === client.configuration.organizationUrl && origin.projectId.toLowerCase() === project.id.toLowerCase(), 'Source and configured discovery destination differ.');
+  return discoverWorkItems(client, input, {types: await adoTestCaseTypes(client), fields: caseDiscoveryFields, areaPath: state.evidence.story?.areaPath, captured: state.evidence.existing});
 }
 
 export async function requireFreshDesign(roots, state, options = {}) {
   const requirements = readRequirements(roots, state.analysisId);
   requireThat(requirements?.head === state.requirements.head, 'Requirement acceptance or source changed; revalidate and renew approval.');
   const before = state.evidence.requirements, request = {...before.request, ...(before.origin ? {attachmentIds: before.request.attachmentIds ?? []} : {})};
+  if (before.origin && state.draft) for (const row of state.draft.cases.filter(row => !options.selected || options.selected.includes(row.id))) for (const ref of row.coverageReferences) {
+    const entry = requirements.inventory.find(entry => entry.id === ref.requirementId), part = entry && before.parts.find(part => part.id === entry.partId);
+    requireThat(part && (['story', 'jira-story'].includes(part.sourceId) || acceptedSupplemental(roots, state, entry, part)), 'Supplemental requirement owner decision is missing or changed; revalidate affected cases and renew approval.');
+  }
   const selectedOptions = {...options, ...(before.origin ? {provider: before.origin.provider ?? 'ado'} : {})};
   let current = await captureRequirements(roots, request, selectedOptions);
   const signature = value => fingerprint({consumer: value.consumer, parts: value.parts, revisions: value.revisions, omissions: value.omissions.filter(row => row.reason !== 'not-selected'), origin: value.origin ?? null, ...(before.linksVersion === 1 ? {linksVersion: value.linksVersion, links: value.links} : {})});
-  if (signature(current) !== signature(before) && before.origin && before.origin.provider !== 'jira' && confirmedOutcomes(state).some(row => row.caseId.startsWith('NEW-') && row.status === 'applied')) current = await accountForCreatedLinks(roots, state, current, selectedOptions);
+  if (signature(current) !== signature(before) && before.origin && before.origin.provider !== 'jira' && confirmedOutcomes(state).some(storyLinkApplied)) current = await accountForCreatedLinks(roots, state, current, selectedOptions);
   const unchanged = signature(current) === signature(before);
   const ownedLinks = !unchanged && before.origin?.provider === 'jira' && await accountForJiraLinks(roots, state, current, options);
   requireThat(unchanged || ownedLinks, 'Story, comments, history, selected attachment or local source changed; refresh and renew approval.');
   if (ownedLinks) state.sourceVerification = ownedLinks;
   requireThat(!current.omissions.some(row => /inaccessible|incomplete|sensitive|unverified/.test(row.reason)), 'Unavailable or incomplete source evidence blocks publication.');
-  if (state.evidence.localCases) requireThat(loadLocalSource(roots, state.evidence.localCases.path).source.sha256 === state.evidence.localCases.sha256, 'Local case source changed; refresh and renew approval.');
+  if (state.evidence.localCases) requireThat((await loadLocalSource(roots, state.evidence.localCases.path)).source.sha256 === state.evidence.localCases.sha256, 'Local case source changed; refresh and renew approval.');
   if (state.evidence.context && !state.evidence.context.unavailable) {
     const {id, ...query} = state.evidence.context.selection;
     const now = searchContext(roots, id, {...query, limit: 10, maxBytes: 24000});
     requireThat(fingerprint(now) === fingerprint(state.evidence.context.result), 'Selected captured business context changed; revalidate and renew approval.');
   }
-  await requireFreshReferences(roots, state, options);
+  await requireFreshReferences(roots, state, selectedOptions);
   if (state.evidence.conventions) requireThat(fingerprint(captureConventions(roots, requirements)) === fingerprint(state.evidence.conventions), 'Design conventions changed; revalidate affected defaults and renew approval.');
   return requirements;
 }
@@ -140,9 +153,10 @@ async function accountForJiraLinks(roots, state, current, options) {
   return {snapshot: current.fingerprint, story: newStory, ...(newHistory ? {history: newHistory} : {}), verifiedCaseIds: verified.map(item => item.key)};
 }
 
+const storyLinkApplied = row => row.status === 'applied' && (row.linkedStory || row.caseId.startsWith('NEW-'));
 async function accountForCreatedLinks(roots, state, current, options) {
   const before = state.evidence.requirements, storyId = before.origin.storyId, baseline = Number(before.revisions.find(row => row.id === 'story').revision);
-  const now = Number(current.revisions.find(row => row.id === 'story').revision), owned = new Set(confirmedOutcomes(state).filter(row => row.caseId.startsWith('NEW-') && row.status === 'applied').map(row => row.adoId));
+  const now = Number(current.revisions.find(row => row.id === 'story').revision), owned = new Set(confirmedOutcomes(state).filter(storyLinkApplied).map(row => row.adoId));
   requireThat(now > baseline && now - baseline <= owned.size, 'Relevant source revision changed outside confirmed creation links.');
   const client = requirementsClient(roots, options), project = await client.projectIdentity(), updates = [];
   for (let skip = 0; ; skip += 100) {

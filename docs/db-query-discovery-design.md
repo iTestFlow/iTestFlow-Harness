@@ -7,7 +7,7 @@ operation schema, configured runtime, consumer paths and evidence verifier.
 Initial discovery supports SQL Server ordinary tables and exact-key SELECT
 lookups/verification. Existing PostgreSQL/MySQL execution remains available;
 automatic discovery for those engines and generated MySQL services are unsupported.
-This keeps discovery aligned with the established SQL Server `DBActions` service
+This keeps discovery aligned with the established SQL Server `DbActions` service
 path. No mutation recipes, SQL interception, new drivers or permissions are added.
 
 The alternative was a general SQL generator across all three engines. It adds
@@ -26,7 +26,7 @@ soft-delete and status semantics from source evidence; metadata cannot do that.
    target, `dbSelect` and `dbExploration`. Unknown names use a bounded literal
    table-name hint in the configured schema before inspecting matched tables.
    Fixed metadata requests use the existing
-   driver and its principal preflight, deadlines, cancellation and result limits.
+   driver and its destination verification, deadlines, cancellation and result limits.
    No caller-authored metadata SQL or row samples are accepted. Evidence binds
    the selected scenario, run, target fingerprint, engine and configured schema.
 3. A query candidate is derived from that evidence and source-grounded intent.

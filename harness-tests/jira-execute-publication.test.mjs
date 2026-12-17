@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {executionFixture, executeApi} from './fixtures/execute.mjs';
 import {captureJiraExecution} from '../scripts/lib/integrations/jira-source.mjs';
 import {createDelivery} from '../scripts/lib/integrations/delivery.mjs';
-import {deliverExecution} from '../scripts/lib/execute/delivery.mjs';
+import {deliverExecution, jiraStepResults} from '../scripts/lib/execute/delivery.mjs';
 import {prepareNeutralSource} from '../scripts/lib/execute/source.mjs';
 import {fingerprint} from '../scripts/lib/execution-core/data.mjs';
 
@@ -31,6 +31,7 @@ test('Jira publishing uses assessed shared outcomes and exact approval before na
   assert.equal(preview.plan.desired[0].outcome, 'PASS'); assert.equal(preview.plan.desired[0].steps[0].outcome, 'PASS');
   await assert.rejects(f.deliver({execute: true, approval: 'yes'}), /approval|confirmation/);
   assert.equal((await f.deliver({execute: true, approval: preview.fingerprint})).mode, 'execute'); assert.equal(f.calls.length, 1);
+  await assert.rejects(f.deliver({execute: true, approval: preview.fingerprint, statusValues: {PASS: 'Different'}}), /mapping/);
   assert.equal((await f.deliver({execute: true, approval: preview.fingerprint})).mode, 'resumed'); assert.equal(f.calls.length, 1);
 });
 test('lost Jira result response reconciles the stored approved plan without another create', async t => {
@@ -43,4 +44,14 @@ test('local execution keeps results local without loading any configured tracker
   const f = await executionFixture(t, {source}); f.apiStep(); f.freeze(); await executeApi(f);
   const result = await deliverExecution(f.roots, f.executionId, 'publish-results', {execute: true}, {inventory: async () => [{pid: process.pid, identity: '1'}]});
   assert.equal(result.mode, 'local'); assert.equal(result.cases[0].status, 'PASS');
+});
+
+test('native steps aggregate every condition and preserve failures across retries', () => {
+  const run = (...statuses) => ({conditions: statuses.map(status => ({status, key: 'a', evidenceIds: []}))});
+  const step = (...runs) => jiraStepResults({id: 'DEMO-2', stepIds: ['s']}, [{caseId: 'DEMO-2', expectations: [{step: 1, key: 'a'}]}], runs)[0].outcome;
+  assert.equal(step(run('INDETERMINATE', 'PASS')), 'REVIEW_REQUIRED');
+  assert.equal(step(run('NOT_EVALUATED', 'PASS')), 'REVIEW_REQUIRED');
+  assert.equal(step(run('FAIL'), run('PASS')), 'FAIL');
+  assert.equal(step(run('INDETERMINATE'), run('PASS')), 'PASS');
+  assert.equal(step(run('NOT_EVALUATED')), 'NOT_RUN');
 });

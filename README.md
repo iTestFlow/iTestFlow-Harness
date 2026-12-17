@@ -98,19 +98,24 @@ setup does not enable them.
 
 You need **Node 24**, git, and Claude Code or Codex. Open your project and ask:
 
-1. **"Install the harness from https://github.com/MahmoudElSharkawy/Playwright-Harness."**
+1. **"Install the harness from https://github.com/iTestFlow/iTestFlow-Harness."**
    The agent resolves one release, verifies its checksum and runs setup. Review
    the diff. Reload skills in Claude Code or restart Codex if discovery needs refreshing.
-   After installation, set up [ChaosEngine Core](https://github.com/ShaftHQ/SHAFT_ENGINE/tree/main/chaos-engine#install)
-   in the same project if you have not already.
+   Use your existing user-level installation of ChaosEngine Core, or follow the
+   [one-command install instructions](https://github.com/ShaftHQ/chaos-engine#one-command-install).
 2. **"Here is my project information; configure the harness and use it."**
    Supply application URLs and environments, plus any API/DB targets you need.
    The agent asks whether runs may change data in each environment, records the
    approved modes, and adds empty `.env` keys for you to fill in.
 3. **Choose a workflow below.** The agent uses the matching skills and configured targets.
+4. **"Update the harness to the latest release and preserve my project customizations."**
+   Use this if the harness is already installed. To target a specific version,
+   replace `the latest release` with the release tag. Review the diff and confirm
+   readiness with `npx --no pom-harness check`. See the
+   [upgrade and rollback guide](docs/getting-started.md#update-recover-and-roll-back).
 
 Without AI, download the archive and checksum from the
-[latest release](https://github.com/MahmoudElSharkawy/Playwright-Harness/releases/latest),
+[latest release](https://github.com/iTestFlow/iTestFlow-Harness/releases/latest),
 verify them, then run from your project:
 
 ```sh
@@ -121,7 +126,6 @@ npx --no pom-harness check
 Teammates and CI use `npm ci` to install the committed archive and restore skill
 links. Follow the [selective Git ignore policy](docs/getting-started.md#selective-git-ignore-policy)
 to share required `.harness/` inputs while ignoring local output.
-For updates, ask **"Update the harness and preserve my project customizations."**
 See [getting started](docs/getting-started.md) for installation details, readiness,
 conflict recovery and rollback.
 
@@ -141,8 +145,10 @@ scenarios and configured Azure/Jira cases use the same workflow.
 | **VERIFY ×2 → READY** | Pass two separate scoped Playwright runs of the same reviewed candidate. |
 | **DELIVER (optional)** | With explicit authorization, deliver a PR or publish selected native outcomes; no-plugin results remain local. |
 
-Review or verification failures return to authoring, with three cumulative repair
-rounds per source batch. See the [automation workflow](docs/PIPELINE.md) for the
+Review or verification failures return to authoring. Each case has three repair
+rounds, and each source batch has three separate rounds for shared fixes. Ask the
+user before starting a fourth or later round on either budget. See the
+[automation workflow](docs/PIPELINE.md) for the
 full phase contracts. [Manual execution](docs/manual-execution.md) follows its own
 prepare, refine, freeze, execute and report flow without generating POM code.
 
@@ -171,6 +177,7 @@ Generate durable automation from local scenarios or configured Azure/Jira plugin
 
 ```text
 /automate-test local .harness/sources/<name>.json on qa
+/automate-test local payment-tests.md on qa
 /automate-test suite <id> [plan <id>] on qa
 /automate-test story <id> on qa
 ```
@@ -179,9 +186,14 @@ Required cleanup follows scenario intent and ownership. The
 [automation workflow](docs/PIPELINE.md) covers the commands and gates behind
 the phases above.
 
-For live manual execution of local or native cases (Azure examples below):
+For live manual execution, select a [Markdown file or directory](docs/configuration.md#markdown-test-cases),
+a local JSON source, an ADO suite or story, or native Xray or Zephyr Scale cases. Copy the
+[Markdown template](docs/templates/test-cases.md) to write your own cases.
 
 ```text
+/execute-test local login-tests.md on qa
+/execute-test local checkout.md selected TC-001,TC-003 on qa
+/execute-test local tests/smoke/ on qa
 /execute-test suite <id> [plan <id>] [on qa]
 /execute-test story <id> [on qa]
 ```
@@ -220,7 +232,7 @@ See [security](SECURITY.md), [provenance](docs/PROVENANCE.md), and the
 
 Use [Contributing](docs/contributing.md) for package checks and harness regression
 tests, and [Releasing](docs/RELEASING.md) for the validated archive and release
-procedure. The [latest release](https://github.com/MahmoudElSharkawy/Playwright-Harness/releases/latest)
+procedure. The [latest release](https://github.com/iTestFlow/iTestFlow-Harness/releases/latest)
 contains the install archive and its checksum.
 
 ## For AI agents
@@ -231,11 +243,11 @@ contains the install archive and its checksum.
 Once installed, follow the `harness-setup` skill. To install or update:
 
 1. Resolve "latest" to one release tag: `tag_name` from
-   `https://api.github.com/repos/MahmoudElSharkawy/Playwright-Harness/releases/latest`,
+   `https://api.github.com/repos/iTestFlow/iTestFlow-Harness/releases/latest`,
    or the tag the user named.
 2. From that same tag, download `playwright-pom-harness-<version>.tgz` and
    `playwright-pom-harness-<version>.tgz.sha256` into the project folder:
-   `https://github.com/MahmoudElSharkawy/Playwright-Harness/releases/download/<tag>/<file>`.
+   `https://github.com/iTestFlow/iTestFlow-Harness/releases/download/<tag>/<file>`.
 3. Verify the archive's SHA-256 against the `.sha256` file.
 4. From the project folder, run `npx --yes --package "<absolute path to the .tgz>" pom-harness setup`.
    Never use a bare path.

@@ -1,18 +1,24 @@
 /** Small lexical reader for evidence-backed checks; deliberately not a TypeScript parser. */
-export function sourceTokens(text, offset = 0) {
+export function sourceTokens(text, offset = 0, {templateExpressions = false} = {}) {
   const tokens = [];
+  const braces = []; // Object/block depth within each active template substitution.
   let index = 0;
   while (index < text.length) {
     const start = index, character = text[index];
     if (/\s/.test(character)) { index++; continue; }
     if (text.startsWith('//', index)) { index = text.indexOf('\n', index); if (index < 0) break; continue; }
     if (text.startsWith('/*', index)) { const end = text.indexOf('*/', index + 2); index = end < 0 ? text.length : end + 2; continue; }
-    if (character === "'" || character === '"' || character === '`') {
-      const quote = character;
+    const resumeTemplate = character === '}' && braces.at(-1) === 0;
+    if (character === "'" || character === '"' || character === '`' || resumeTemplate) {
+      if (resumeTemplate) braces.pop();
+      const quote = resumeTemplate ? '`' : character;
       let value = '', dynamic = false;
       index++;
       while (index < text.length && text[index] !== quote) {
-        if (quote === '`' && text.startsWith('${', index)) dynamic = true;
+        if (quote === '`' && text.startsWith('${', index)) {
+          dynamic = true;
+          if (templateExpressions) break;
+        }
         if (text[index] === '\\' && index + 1 < text.length) {
           const escaped = text[++index];
           value += ({n: '\n', r: '\r', t: '\t'}[escaped] ?? escaped);
@@ -20,12 +26,18 @@ export function sourceTokens(text, offset = 0) {
         } else value += text[index++];
       }
       const closed = text[index] === quote;
+      let kind = closed && !dynamic && !resumeTemplate ? 'string' : 'opaque';
       if (closed) index++;
-      tokens.push({kind: closed && !dynamic ? 'string' : 'opaque', value, start: start + offset, end: index + offset});
+      else if (templateExpressions && dynamic) {
+        kind = 'templateHead';
+        braces.push(0);
+        index += 2;
+      }
+      tokens.push({kind, value, start: start + offset, end: index + offset});
       continue;
     }
     // Regex bodies are opaque, so examples inside them cannot invent imports or reads.
-    if (character === '/' && (!tokens.length || /^(?:=|\(|\[|\{|,|:|;|!|\?|return|=>)$/.test(tokens.at(-1).value))) {
+    if (character === '/' && (!tokens.length || tokens.at(-1).kind === 'templateHead' || /^(?:=|\(|\[|\{|,|:|;|!|\?|return|=>)$/.test(tokens.at(-1).value))) {
       let inClass = false;
       index++;
       while (index < text.length && text[index] !== '\n') {
@@ -44,6 +56,8 @@ export function sourceTokens(text, offset = 0) {
       tokens.push({kind: 'identifier', value: identifier[0], start: start + offset, end: index + offset});
     } else {
       const value = text.startsWith('=>', index) ? '=>' : character;
+      if (braces.length && value === '{') braces[braces.length - 1]++;
+      if (braces.length && value === '}') braces[braces.length - 1]--;
       index += value.length;
       tokens.push({kind: 'punctuation', value, start: start + offset, end: index + offset});
     }
@@ -129,14 +143,25 @@ function expressionEnd(tokens, start) {
   return -1;
 }
 
-/** Conventional page members and direct page.goto calls only; route eligibility and unusual syntax need review. */
+/** Check conventional page members and both native and UiActions navigation calls. */
 export function pageNavigationFindings(text, {spec = false} = {}) {
   const tokens = sourceTokens(text), findings = [], gotos = [], navigations = [];
   const add = (rule, token) => findings.push({rule, start: token.start});
   for (let index = 0; index < tokens.length; index++) {
-    if (tokens[index].kind === 'identifier' && tokens[index].value === 'page'
-      && tokens[index + 1]?.value === '.' && tokens[index + 2]?.value === 'goto'
-      && tokens[index + 3]?.value === '(') gotos.push({index, token: tokens[index], argument: tokens[index + 4]});
+    const receiver = tokens[index];
+    if (receiver.kind !== 'identifier' || tokens[index + 1]?.value !== '.'
+      || tokens[index + 2]?.value !== 'goto' || tokens[index + 3]?.value !== '(') continue;
+    const firstArgument = index + 4;
+    if (receiver.value === 'page') {
+      gotos.push({index, token: receiver, argument: tokens[firstArgument]});
+      continue;
+    }
+    // A facade call takes the page first. Recognize page identifiers and this.page
+    // without assuming that the caller names its UiActions instance "ui".
+    const pageArg = tokens[firstArgument]?.value === 'this' && tokens[firstArgument + 1]?.value === '.'
+      ? firstArgument + 2 : firstArgument;
+    if (tokens[pageArg]?.kind === 'identifier' && /page$/i.test(tokens[pageArg].value)
+      && tokens[pageArg + 1]?.value === ',') gotos.push({index, token: receiver, argument: tokens[pageArg + 2]});
   }
   if (spec) return gotos.map(({token}) => ({rule: 'no-goto-in-spec', start: token.start}));
 

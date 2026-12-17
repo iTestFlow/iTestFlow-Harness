@@ -1,4 +1,5 @@
 import {adoId, adoGuid, requireValue} from './config.mjs';
+import {adoRequestFingerprint} from './ado-client.mjs';
 
 function branch(value) {
   requireValue(typeof value === 'string' && value.length <= 200 && /^[A-Za-z0-9_][A-Za-z0-9_./-]*$/.test(value) && !value.includes('..') && !value.includes('//') && !value.endsWith('/') && !value.endsWith('.lock'), 'Invalid branch name.');
@@ -23,17 +24,51 @@ export function createAdoSourceControl(client) {
       requireValue(refs.filter(ref => ref.name === name).length === 1, 'Source and target branches must already exist in the configured repository.');
     }
     const body = {sourceRefName, targetRefName, title, description, isDraft: draft};
-    if (!execute) return {mode: 'dry-run', repositoryId: repo.id, source, target: targetRefName.slice(11), draft};
-    const delivery = client.delivery('pull-request', execute);
-    delivery.identified({repositoryId: repo.id});
-    try {
-      const pr = await delivery.write('create-pull-request', `git/repositories/${repo.id}/pullrequests?api-version=7.1`, body, {method: 'POST'});
-      const id = adoId(pr.pullRequestId);
-      delivery.identified({pullRequestId: id});
-      const after = await client.read(`git/repositories/${repo.id}/pullrequests/${id}?api-version=7.1`);
-      requireValue(adoId(after.pullRequestId) === id && after.repository?.id === repo.id && Object.entries(body).every(([key, value]) => after[key] === value), 'PR readback mismatch.');
-      delivery.verified({pullRequestId: id});
-      return {...delivery.finish(), id, url: `${client.configuration.organizationUrl}/${encodeURIComponent(client.configuration.project)}/_git/${encodeURIComponent(repo.name)}/pullrequest/${id}`};
-    } catch { throw delivery.incomplete(); }
+    if (!execute) return {mode: 'dry-run', repositoryId: repo.id, source, target: targetRefName.slice(11), draft, title, description};
+    const endpoint = `git/repositories/${repo.id}/pullrequests`, route = `${endpoint}?api-version=7.1`, request = adoRequestFingerprint(route, 'POST', body);
+    return client.resume('pull-request', [repo.id, sourceRefName, targetRefName], async (saved, save) => {
+      const verify = async id => {
+        const after = await client.read(`${endpoint}/${id}?api-version=7.1`);
+        requireValue(adoId(after.pullRequestId) === id && after.repository?.id === repo.id && Object.entries(body).every(([key, value]) => after[key] === value), 'PR readback mismatch.');
+        return id;
+      };
+      const result = (mode, id, receipt) => ({mode, id, ...(receipt ? {receipt} : {}), url: `${client.configuration.organizationUrl}/${encodeURIComponent(client.configuration.project)}/_git/${encodeURIComponent(repo.name)}/pullrequest/${id}`});
+      const legacy = !saved && client.previousReceipt('pull-request', events => events.some(event => event.requestFingerprint === request && event.operation === 'create-pull-request'));
+      const priorReceipt = saved?.receipt ?? (legacy ? legacy.receipt : null);
+      const receipt = priorReceipt ? legacy ? legacy.events : client.receiptEvents(priorReceipt) : [];
+      const evidence = receipt.filter(event => event.requestFingerprint === (saved?.request ?? request));
+      const lastCreate = evidence.findLast(event => event.operation === 'create-pull-request' && ['acknowledged', 'dispatching', 'incomplete'].includes(event.event));
+      const uncertain = Boolean(priorReceipt && receipt[0]?.event !== 'authorized')
+        || Boolean(lastCreate && lastCreate.effect !== 'not-executed');
+      requireValue(!saved || saved.request === request || !saved.id && !uncertain, 'PR content changed. Resolve the original creation for these branches first.');
+      const acknowledged = saved?.id ?? evidence.findLast(event => event.event === 'acknowledged')?.identity?.pullRequestId;
+      if (acknowledged) {
+        const id = await verify(adoId(acknowledged));
+        save({request, id, receipt: priorReceipt});
+        return result('resumed', id, priorReceipt);
+      }
+      const candidates = await client.list(`${route}&searchCriteria.status=active&searchCriteria.sourceRefName=${encodeURIComponent(sourceRefName)}&searchCriteria.targetRefName=${encodeURIComponent(targetRefName)}`, 'offset');
+      const matching = candidates.filter(row => row.repository?.id === repo.id && row.sourceRefName === sourceRefName && row.targetRefName === targetRefName);
+      requireValue(matching.length <= 1, 'PR identity is ambiguous. Inspect the active pull requests for these branches.');
+      if (matching.length) {
+        const id = await verify(adoId(matching[0].pullRequestId));
+        save({request, id, receipt: saved?.receipt ?? null});
+        return result('resumed', id, saved?.receipt);
+      }
+      requireValue(!uncertain, 'PR creation is uncertain. Reconcile the original attempt before retrying.');
+      const delivery = client.delivery('pull-request', execute, request);
+      delivery.identified({repositoryId: repo.id});
+      save({request, receipt: delivery.receipt});
+      let id;
+      try {
+        const pr = await delivery.write('create-pull-request', route, body, {method: 'POST'});
+        id = adoId(pr.pullRequestId);
+        save({request, id, receipt: delivery.receipt});
+        delivery.identified({pullRequestId: id});
+        await verify(id);
+        delivery.verified({pullRequestId: id});
+        return result(delivery.finish().mode, id, delivery.receipt);
+      } catch (error) {throw delivery.incomplete(error, id ? {pullRequestId: id} : undefined);}
+    });
   }});
 }

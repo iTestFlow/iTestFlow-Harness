@@ -105,10 +105,23 @@ node scripts/prove-skill.mjs claude $state $claudeExecutable
 node scripts/prove-skill.mjs assess $state
 ```
 
-`prepare` is locator-only; `prepare-library` requires full discovery while behavioral
-scope remains six representative locator cases. Both hosts use one prepared state;
-new attempts require fresh preparation. Plugin validation checks packaging, not behavior.
-Unit `test:roots`/`test:skill-proof` checks do not replace authenticated native proof.
+`prepare` checks the locator skill alone. `prepare-library` also requires full
+discovery. Both hosts use the same prepared state and the same
+[14 locator cases](../../harness-tests/fixtures/locator-proof.json). Start each
+new attempt with fresh preparation.
+
+The proof checks reuse, authored and generated IDs, exact role/name and label,
+a cross-locale test attribute, HTML `name`, relative CSS and XPath, dialog and
+frame scope, unresolved ambiguity, dynamic cards, collections and file inputs.
+Each choice records the strategy, search scope, exact name or label matching,
+field name, visibility, index use and reason. An ambiguous target has no locator
+name. Both hosts must read the canonical skill, references and fixture, choose
+the expected strategy in scope and agree on the structured decisions. Review
+the explanations for the proposed expressions.
+
+Report authenticated native proof separately from `test:roots` and
+`test:skill-proof`. Those tests validate filesystem behavior and simulated host
+events. They cannot establish authenticated parity.
 
 Execution `probe:hosts` additionally needs Docker, locked dependencies, pinned browser
 and disposable databases. Separate consumer workspaces and exact installed-file/link

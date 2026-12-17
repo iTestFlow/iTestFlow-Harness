@@ -1,3 +1,4 @@
+import {normalizeParagraphSpacing} from './ado-html.mjs';
 import {adoId} from './config.mjs';
 import {requireThat} from '../execution-core/data.mjs';
 import {renderComment} from '../requirements/review.mjs';
@@ -41,10 +42,9 @@ function attributeQuoteKey(html) {
 function sameCommentHtml(expected, actual) {
   if (typeof expected !== 'string' || typeof actual !== 'string') return false;
   if (expected === actual) return true;
-  const key = attributeQuoteKey(expected);
-  return key !== null && key === attributeQuoteKey(actual);
+  const key = normalizeParagraphSpacing(attributeQuoteKey(expected));
+  return key !== null && key === normalizeParagraphSpacing(attributeQuoteKey(actual));
 }
-
 export function adoComments(client, origin) {
   const url = `${origin.organizationUrl}/${encodeURIComponent(origin.project)}/_workitems/edit/${origin.storyId}`;
   return {
@@ -62,7 +62,8 @@ export function adoComments(client, origin) {
     },
     async verify(write, id, mentions) {
       const after = await client.read(`wit/workitems/${origin.storyId}/comments/${id}?api-version=7.1-preview.4`);
-      requireThat(adoId(after.id ?? after.commentId) === id && after.workItemId === origin.storyId && sameCommentHtml(write.body.text, after.text) && !after.isDeleted, 'Comment readback mismatch.');
+      requireThat(adoId(after.id ?? after.commentId) === id && after.workItemId === origin.storyId && !after.isDeleted, 'Comment readback mismatch.');
+      requireThat(sameCommentHtml(write.body.text, after.text), 'Comment readback does not match the approved text.');
       verifyCommentMentions(after, mentions);
     }
   };

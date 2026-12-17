@@ -2,7 +2,7 @@ import {mkdirSync, writeFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fixture} from './execution-core.mjs';
 import {fingerprint} from '../../scripts/lib/execution-core/data.mjs';
-import {createGenerationHandoff, createReportingAssessment, sourceExpectations, beginGeneration, registerCandidate, recordGenerationReview} from '../../scripts/lib/generation/index.mjs';
+import {createGenerationHandoff, createReportingAssessment, sourceExpectations, beginGeneration, registerCandidate, recordGenerationReview, planGenerationRepair} from '../../scripts/lib/generation/index.mjs';
 import {transaction} from '../../scripts/lib/generation/storage.mjs';
 import {generationBlocker} from '../../scripts/lib/generation/reasons.mjs';
 
@@ -23,6 +23,13 @@ export function productionBlockers() {
 
 export const source = (ids = ['source-case']) => ({version: 1, id: 'report-suite', title: 'Synthetic report source', scenarios: ids.map(id => ({id, title: id, steps: [{action: 'Read observation', expected: ['The expected observation is visible']}]}))});
 export const put = (root, path, value) => {mkdirSync(dirname(join(root, path)), {recursive: true}); writeFileSync(join(root, path), typeof value === 'string' ? value : JSON.stringify(value));};
+export async function plannedRepair(roots, sourceId, input, repairScope, targetSource) {
+  const {status, proposal} = await planGenerationRepair(roots, sourceId, {
+    repair: input.repair, repairScope, summary: 'Apply the synthetic fixture repair.', ...(targetSource ? {targetSource} : {})
+  });
+  if (status !== 'AVAILABLE') throw new Error('Fixture repair requires an explicit decision.');
+  return {...input, repairProposalId: proposal.id};
+}
 export function observed(t, input, {statuses = [], first} = {}) {
   const expectations = sourceExpectations(input);
   const executions = expectations.map((_, index) => index === 0 && first ? first : fixture(t, {id: `report-observation-${index + 1}`}));

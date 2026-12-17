@@ -22,14 +22,14 @@ explains how the harness and the automation it helps you author fit together.
 | Draft/review a bug from story context or execution evidence, adapt project fields and deliver approved attachments | [Bug reporting](bug-reporting.md) |
 | Identify affected areas and recommend regression scope for a story, bug fix or technical change | [Change impact analysis](impact-analysis.md) |
 | Diagnose only, or diagnose and fix failed/flaky/changed/blocked tests | [Maintenance](maintenance.md#choose-the-requested-outcome) |
-| Turn local or native cases into reviewed automation | [Automation workflow](PIPELINE.md) |
-| Run local, Azure or Jira plugin cases without generating code | [Manual execution](manual-execution.md) |
+| Turn local, Azure or Jira plugin cases into reviewed automation | [Automation workflow](PIPELINE.md) |
+| Run Markdown, JSON, Azure or Jira plugin manual cases without generating code | [Manual execution](manual-execution.md) |
 | Connect Azure DevOps and deliver results or code | [Azure DevOps integration](azure-devops.md) |
 | Find reports, Allure output and plan progress | [Reporting](reporting.md) |
 
-Automation and standalone manual execution share local, Azure and Jira plugin
-source support. Jira without a plugin uses local cases with Jira story links;
-local work needs no remote credentials. The [workflow skills](../.agents/skills/README.md) route an agent
+Automation and manual execution accept [local Markdown](configuration.md#markdown-test-cases),
+JSON scenarios, Jira plugin cases, ADO suites and ADO stories. Local scenarios need no tracker.
+The [workflow skills](../.agents/skills/README.md) route an agent
 to the appropriate procedure and code conventions.
 
 ## Technical reference

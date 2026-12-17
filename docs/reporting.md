@@ -392,6 +392,32 @@ remote publishing, status reclassification, gates, reruns and history aggregatio
 not enabled. Timestamped native run bundles are not Allure JSONL trend history. CSP blocks outbound
 analytics/scripts/connections while retaining embedded assets before hashing.
 
+## Automatic UI screenshots
+
+Set the defaults in `src/config/reporting.ts` or override them for a run in the environment or `.env`.
+
+| Setting | Default | Other values |
+| --- | --- | --- |
+| `SCREENSHOT_MODE` | `only-on-failure` captures failed `UiActions` calls and UI assertions | `on-expect` also captures passing UI assertions. `always-on` also captures successful `UiActions` calls. |
+| `SCREENSHOT_AREA` | `viewport` | `full-page` |
+| `SCREENSHOT_ANNOTATED` | `true` adds captions and available highlights to failures | `false` keeps all images plain |
+
+Each eligible `UiActions` call or assertion adds one image after it settles, inside the
+existing action or verification step. A business action that calls `ui.fill()` and
+`ui.click()` adds two images in `always-on`. Calls made explicitly in a retry callback
+follow the same policy. Internal attempts and probes carry no screenshots of their own.
+Playwright also attaches its end-of-test failure screenshot when available.
+Captures above 16 megapixels use the original PNG to bound memory use. An exhausted
+test deadline can leave only the native failure image.
+
+**Existing projects** should merge the starter’s reporting settings, Playwright config,
+`UiActions.ts` and `Expects.ts`. Copy `UiScreenshot.ts`, `ScreenshotImage.ts` and `ScreenshotReporter.ts` into
+`src/utils/` and install the starter versions of `@napi-rs/canvas`, `pngjs` and `@types/pngjs`.
+Resolve `metadata.screenshots` after dotenv loads, set the native screenshot area, and register
+`ScreenshotReporter.ts` first. Keep plain Allure `step()` calls in page actions and
+validations. Use supported `UiActions` calls for action screenshots, including `ui.goto()`
+and `ui.waitFor()`. Direct Playwright calls have end-of-test failure coverage.
+
 ## Normal consumer reports and upgrades
 
 The starter's `src/utils/AllureReport.ts` extends the official reporter, preserving
@@ -431,8 +457,10 @@ Playwright returns. It does not forward test-plan filtering/status overrides.
 Ordinary native scope stays with Playwright; generation adds mandatory verification.
 
 Run the consumer's own script or `npx playwright test`, optionally with a quoted spec
-and existing browser project. Starter flags AUTO_ALLURE_OPEN, API_CONSOLE_LOGS and
-DB_CONSOLE_LOGS are technical controls, not scenario data or capabilities.
+and existing browser project. Set routine console output defaults in
+`src/config/logging.ts`. For a single run, set `API_CONSOLE_LOGS`, `DB_CONSOLE_LOGS`,
+`EXPECT_CONSOLE_LOGS` or `UI_CONSOLE_LOGS` to `true` or `false`.
+Warnings and failures always log.
 CI sets AUTO_ALLURE_OPEN=false.
 
 ## Attachments, links and protection

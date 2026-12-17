@@ -29,7 +29,7 @@ export function createTrackerClient(roots, options = {}) {
   const provider = selectTracker(roots, options.provider);
   return provider === 'jira'
     ? createJiraClient({...loadJiraConfiguration(roots, options.environment), roots, fetchImpl: options.fetchImpl})
-    : createAdoClient({...loadAdoConfiguration(roots, {}, options.environment), roots, fetchImpl: options.fetchImpl});
+    : createAdoClient({...loadAdoConfiguration(roots, {}, options.environment), roots, fetchImpl: options.fetchImpl, inventory: options.inventory});
 }
 
 export function selectedTestManagement(roots, jira, options = {}) {

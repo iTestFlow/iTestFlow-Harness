@@ -10,6 +10,30 @@ API/DB-only cases start no browser. Configure the selected
 [environment](configuration.md), and the [provider connection](tracker-providers.md)
 when reading remote cases. Jira without a plugin uses the local route.
 
+## Run local cases
+
+Ask “Execute the test cases in login-tests.md on QA” or “Run only TC-001 and
+TC-003 from checkout.md”. Select a directory explicitly for a suite. Use the
+[Markdown format](configuration.md#markdown-test-cases) or local scenario JSON.
+
+```sh
+npx --no pom-harness execute prepare local login-tests.md --environment qa
+npx --no pom-harness execute prepare local checkout.md --selected TC-001,TC-003 --environment qa
+npx --no pom-harness execute prepare local tests/smoke/ --environment qa
+npx --no pom-harness execute prepare local checkout.md --from-snapshot <previous-exec>
+```
+
+Check the returned selection and exclusions. Refine and freeze the returned
+execution as usual. Repeat the same preparation to see added, updated and removed
+case IDs. Only unchanged cases with compatible frozen refinement and environment
+can be reused. A changed setup, reference, action or expectation needs a new review.
+
+For “Rerun the previous frozen Markdown test selection”, supply the saved path
+and execution ID. The new execution keeps the frozen selection and environment
+even if the files have changed or disappeared. Continue with `next` and `report`.
+Local execution never publishes suite results. For a defect, use the separate
+[bug preview and approval workflow](bug-reporting.md).
+
 An optional accepted [testing plan](test-planning.md#baseline-and-criteria-contract)
 can identify selected scope, risk/criterion links and its source/version baseline.
 It is not a prerequisite, a replacement for a native plan identity or execution authority.
@@ -86,6 +110,27 @@ case and 500 scenarios overall. Substitution is declared, bounded, case-insensit
 and longest-first. Sensitive values are withheld; shared parameter sets are unsupported.
 Synthesized missing expectations always require review.
 
+Repeat the same `prepare` command to run the current selection. Preparation
+checks story links or suite membership and case/shared-step revisions. It reuses
+unchanged cases and compatible frozen refinement, refreshes affected cases, and returns
+added, updated and removed case IDs. Any revision change refreshes the affected
+case. The case manifest and readable specs under `execution-tests/` reflect the
+current selection, with refinement logs preserved. Saved executions remain available
+for reference. Review fresh draft entries, freeze, and run the new execution ID.
+
+To repeat the captured selection, pass `--from-snapshot` with the saved execution ID.
+
+```sh
+npx --no pom-harness execute prepare story 400 --from-snapshot <previous-exec>
+npx --no pom-harness execute prepare suite 4521 --from-snapshot <previous-exec>
+```
+
+The response is `FROZEN` and includes the new execution ID and `parentExecutionId`.
+Use `next` and `report` with the new ID. The rerun uses the saved environment and
+case inputs, with fresh runtime sessions and results. Preparation, execution,
+reporting and local defect drafts require zero Azure DevOps calls. Explicit ADO
+delivery uses the usual online checks. Live application credentials still apply.
+
 Refine source actions into ordered conditions, bind checks to expected source data,
 identify targets/credentials, and declare read-only and cleanup contracts. Freeze
 checks exact coverage, condition segmentation, monotonic phases and traceable expected
@@ -94,8 +139,8 @@ API/DB checks map one-to-one. The receipt binds source, refinement, environment 
 compiled operations. Readiness is scoped to selected targets/secret references.
 
 Source/refinement/freeze aggregate limits are 500 scenarios, 64 MiB, 2,000,000 nodes
-and depth 32. Execution uses the captured snapshot, not later edits. Revisions are
-checked again only for bug/result delivery, in batches of at most 200; reports show
+and depth 32. Execution uses the captured snapshot. During bug/result delivery,
+the harness checks revisions in batches of at most 200. Reports show
 the saved check's timestamp and executed/current revisions without another remote read.
 Changed cases are excluded from publication unless `--include-changed` is selected.
 
@@ -262,8 +307,9 @@ See [reporting](reporting.md).
 
 An explicit valid rerun can replace an integrity-invalid attempt for delivery while
 retaining history. Earlier valid FAILs still dominate; unrepaired integrity failures
-block delivery. Bug preview validates process metadata/fields/paths/duplicates and
-validateOnly requests; result preview validates suite points:
+block delivery. Bug preview checks process metadata, fields and paths through
+validate-only requests. Use the [bug review](bug-reporting.md) to search for existing
+bugs. Result preview validates suite points:
 
 ```sh
 npx --no pom-harness execute file-bugs <exec>

@@ -10,6 +10,33 @@ are separate. Start with [configuration](configuration.md) and [automation](PIPE
 
 ## Configure the connection
 
+Bug filing and Test Case publication validate the full intended work item with
+`validateOnly=true` before delivery. A `TF401289` rejection means the account cannot
+create a new tag: check **Create tag definition** permission and the account's access
+level. Private-project Stakeholders cannot create tags. Supported bug and case
+publication does not require harness-generated tags. Rejected business fields
+stay blocked until the proposed payload or permissions are corrected and fresh
+validation succeeds. See the
+[ADO permissions reference](https://learn.microsoft.com/en-us/azure/devops/organizations/security/permissions?view=azure-devops#work-item-tags).
+
+Discovery tolerates unavailable `System.AreaLevel1`–`System.AreaLevel14` and
+`System.IterationLevel1`–`System.IterationLevel14` metadata only for those derived
+classification fields. A detail lookup must return HTTP 404 with `TF51535` naming
+the exact field; case discovery may also observe its absence from a complete global
+field list. The retained field is marked `metadataUnavailable`, without an invented
+type, and cannot be assigned. Required/custom fields and unrelated failures remain
+blocking. Optional null defaults mean no default; required writable values still
+need valid input or a supported, validated server default. Area/Iteration IDs come
+from validated paths, not caller-supplied numeric IDs.
+
+Errors retain HTTP status and bounded ADO codes with safe guidance; arbitrary server
+messages are not logged. If diagnostics are unavailable, the original rejection or
+uncertain delivery outcome remains authoritative. Validate-only checks do not prove
+attachment permissions or authorize publication. For investigation, use scoped reads
+and validate-only requests; do not create temporary work items or upload attachments.
+Upgrade with the normal checksum-verified release archive and `pom-harness setup`.
+Existing histories need no migration; changed schema/payload previews require review.
+
 Create consumer `.harness/integrations.json`:
 
 ```json
@@ -31,6 +58,11 @@ the loader neither changes process environment nor reads package credentials.
 Use privileges for the action, including project-read access for canonical ID/name.
 `automationField` may name a project-owned Custom.* field; standard TCM fields need none.
 Optional `ado.bugs` configures paths, assignment, tags, scalar fields and attachment bounds.
+Optional `ado.testCases.fields` supplies create-only defaults for existing standard
+or custom Test Case fields. For example, `{"System.AreaPath":"YourProject"}` selects
+the existing project root area. Reviewed per-case choices override these defaults;
+updates preserve unspecified existing values. Resolve required choices only when
+publication/preview is requested. See the [Test Case publication input](test-case-design.md#preview-approve-publish-and-recover).
 
 Legacy config/project.json azure settings and AZURE_ORG/AZURE_URL, AZURE_PROJECT,
 AZURE_DEVOPS_EXT_PAT/AZURE_PAT remain supported; EXT_PAT precedes PAT. Legacy fetch
@@ -65,6 +97,12 @@ unless `--force`; previous destination identity is checked before reuse.
 changing the default legacy output. Use a fresh `--out` folder when comparing
 edited cases with frozen execution sources.
 
+`execute prepare` checks membership and revisions on repeat story or suite runs.
+It refreshes the same export folders from screened execution inputs, retaining
+refinement logs. The structured run capture supplies the execution inputs.
+Use `fetch-story` or `fetch-suite` for a raw case export. See
+[frozen reruns](manual-execution.md#start-refine-and-freeze) for local replay.
+
 Nested shared steps have cycle/depth limits. Missing/partial content fails rather
 than inventing assertions. Parameter metadata/table XML is retained; parameterized
 or incomplete semantics need explicit refinement before neutral conversion, which
@@ -76,6 +114,14 @@ state after reconciling destinations. Setup does not move them; current readers 
 only execution-tests.
 
 ## Story links, identity and changes
+
+Bug creation uses `ado.bugs.storyLink`: omitted/`"parent"` creates the bug as a
+child of its bound story, `"related"`/legacy `true` uses Related, and `false`
+adds no story link. Without a bound story no relation is added. Existing bug
+references are unchanged. Review the relation before approval; server rejection
+never silently changes it. Existing dispatched requests keep their original links
+on recovery. See [bug reporting](bug-reporting.md#story-links) for upgrade actions,
+strict story-revision checks and target-team backlog limitations.
 
 Story fetch follows Tested By by default. `--links` allows tested-by, child and
 related; cases changed by relink-story become Related. Selected URLs must match the
@@ -127,6 +173,27 @@ silently disappears. Publication checks run/result/point associations, completes
 rereads the run. Library `prepareRunPublication(run, roots, observations, mapping)`
 instead reassesses core evidence and requires complete mapping with distinct case IDs.
 
+Retry an unchanged automated publication with the same command and input. The
+harness resumes the retained run and updates only outstanding results. A known
+completed run is verified by ID. For a lost create response, it checks the exact
+retained run name and plan before proceeding. PR delivery likewise verifies the
+saved PR ID and previews the full title and description.
+For a separate automated publication, choose a new `--run-key` and reuse that
+key on retries. If a result changes while the original run is still in progress,
+the preview lists the affected case IDs in `approvalRequired`.
+
+On a clean Azure Pipelines agent, the opt-in Test Plans step in the
+[pipeline example](../examples/azure-pipelines.yml) reads that build’s CTRF results
+with `--ctrf <file> --point-map <map> --build <build-id> --execute`.
+Each map entry pairs a case ID with one exact CTRF test name and an Azure test
+point ID, for example `{"101":{"test":"Verify login","pointId":11}}`. Use a
+build identity and map that match the selected plan and suite. Keep one active
+Azure Pipelines job for publication after parallel jobs finish. The CLI checks
+the job against the build timeline using the configured credential’s Build Read
+permission. The sample
+checks the build’s existing JUnit run and artifacts with the pipeline job token
+before publishing.
+
 | Harness status | ADO outcome |
 |---|---|
 | PASS | Passed |
@@ -155,10 +222,10 @@ failure blocks bugs/results. Changed cases are excluded unless include-changed.
 
 Bug preview validates process/category/fields/paths and validateOnly creation. Reliable
 matching FAILs are default; `--include needs-review,diagnostics` widens scope and drafts
-can select `file: false`. Stable defect tags group iterations/reruns without timestamps,
-run IDs, environments or actual values. Open duplicates are skipped; closed duplicates
-receive Related links. Browser defect attachment provenance follows current assertion
-evidence rules; old evidence cannot be upgraded through delivery.
+can select `file: false`. Stable local defect fingerprints group iterations and
+reruns. Use the [bug review](bug-reporting.md#commands-and-final-approval) to discover
+candidate duplicates and decide what to file. Browser defect attachment provenance
+follows current assertion evidence rules.
 
 Suite outcome aggregation is FAIL > NEEDS_REVIEW > BLOCKED > all-SKIPPED > PASS.
 Omissions are listed. Runs are manual (`automated: false`); bounded ASCII comments
@@ -167,9 +234,11 @@ publish suite outcomes. Resume retains saved selection/comments/identity after r
 
 One delivery owns an execution; concurrent calls return BUSY. Create intents flush
 before dispatch and acknowledgements persist identities in the same fsynced record.
-Bugs reconcile by filing tag; runs use plan-scoped paged List Runs and exact names.
-Missing matches remain UNCERTAIN, requiring explicit recreation/new-run authorization.
-Uncertain attachments repeat only with explicit fingerprint/hash recreation.
+Bugs reconcile against local requests and retained IDs. A lost bug ID requires a
+user-confirmed mapping and readback; search results never trigger recreation.
+Runs use plan-scoped paged List Runs and exact names; a new run requires explicit
+authorization. When an upload ID is missing, reconcile it by its Azure attachment
+ID and approved byte hash before resuming the link.
 See the [delivery procedure](../.agents/skills/execute-test/references/delivery.md).
 
 ## Receipts and references

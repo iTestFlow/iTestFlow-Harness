@@ -87,6 +87,29 @@ They do not change generated Playwright worker settings. Cleanup follows intent 
 ownership: temporary fixtures need cleanup, explicit restoration needs guards, and
 intentional persistent outcomes can remain.
 
+## Local sources and provider adapters
+
+The local source loader validates version 1 scenarios for JSON and Markdown.
+The [Markdown reader](../scripts/lib/markdown-source.mjs) decodes the full
+case tables. The loader checks managed designs through their reviewed handoff.
+Paths, selection, hashes and coverage stay beside the scenarios. Generation
+keeps that provenance with the observed handoff.
+
+| Component from [draft #137](https://github.com/iTestFlow/iTestFlow-Harness/pull/137) | Implementation in [#203](https://github.com/iTestFlow/iTestFlow-Harness/issues/203) |
+|---|---|
+| Neutral scenario capture and tests | Reused `captureScenario` and `prepareNeutralSource(input, scope)` in [execution source](../scripts/lib/execute/source.mjs). Preserves opaque IDs, external references, ordered checks and case fingerprints. |
+| Local JSON CLI branch | Replaced the draft's inline preparation with [`prepareLocalExecution`](../scripts/lib/execute/prepare.mjs) for both formats. Current refinement, freeze, report, refresh and snapshot replay apply to both. Azure keeps its revision and export handling. |
+| Defect identity | Reused the provider and source identity fields in [execution reporting](../scripts/lib/execute/report.mjs). Azure fingerprints remain compatible. |
+
+Jira adapters validate native selections and call the same neutral
+capture with site, project and plugin scope. Keep native IDs, revisions, step
+IDs and delivery checks in the adapter. Without a test-management plugin, reuse
+local preparation. Standalone local input never selects a provider. For
+[#205](https://github.com/iTestFlow/iTestFlow-Harness/issues/205), the scheduling
+input is the ordered frozen selection. A worker should never rediscover files,
+expand scope or infer independence from the source format. Manual runs remain
+sequential.
+
 ## What checks establish
 
 Mechanical convention checks cover a subset of the code rules; nonzero scope and

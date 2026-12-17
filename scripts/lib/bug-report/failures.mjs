@@ -3,7 +3,7 @@ import {data, digest, fingerprint, keys, requireThat} from '../execution-core/da
 import {readBounded} from '../execute/storage.mjs';
 import {collectExecution, executionDefects, deliverableDefects} from '../execute/report.mjs';
 import {automationReportView} from '../generation/report.mjs';
-import {readReportingObservations} from '../generation/reporting-context.mjs';
+import {generationSource, readReportingObservations} from '../generation/reporting-context.mjs';
 import {adoStoryToSource, adoSuiteToSource} from '../integrations/ado-source.mjs';
 import {jiraCasesToSource} from '../integrations/jira-source.mjs';
 import {jiraFetchScope} from '../integrations/compatibility.mjs';
@@ -38,8 +38,8 @@ function jiraReference(scenario, snapshot) {
     const original = neutral.scenarios[index], tc = snapshot.cases[index];
     requireThat(original && fingerprint({title: original.title, steps: original.steps, externalReferences: original.externalReferences}) === fingerprint({title: scenario.title, steps: scenario.steps, externalReferences: scenario.externalReferences}), 'Original Jira snapshot does not match the executed automation source.');
     if (snapshot.selection.kind === 'story' && (!snapshot.story || snapshot.story.id !== snapshot.selection.id)) return gap;
-    references.push({provider: 'jira', caseId: tc.id, jira: {scope: {kind: 'jira', siteUrl: snapshot.siteUrl, project: snapshot.project, projectId: snapshot.projectId, testManagement: snapshot.testManagement, selection: snapshot.selection},
-      cases: [{id: tc.id, nativeId: tc.nativeId, revision: tc.revision, nativeFingerprint: tc.fingerprint}], ...(snapshot.story ? {story: snapshot.story} : {}), externalReferences: original.externalReferences}});
+    references.push({provider: 'jira', caseId: tc.id, jira: {scope: {kind: 'jira', siteUrl: snapshot.siteUrl, project: snapshot.project, projectId: snapshot.projectId, testManagement: snapshot.testManagement, ...(snapshot.region ? {region: snapshot.region} : {}), selection: snapshot.selection},
+      memberIds: snapshot.cases.map(row => row.id), cases: [{id: tc.id, nativeId: tc.nativeId, stepIds: tc.steps.map(step => step.id), revision: tc.revision, nativeFingerprint: tc.fingerprint}], ...(snapshot.story ? {story: snapshot.story} : {}), externalReferences: original.externalReferences}});
   }
   return {references, sourceGaps: []};
 }
@@ -80,10 +80,11 @@ export async function reviewRunFailures(roots, input) {
     }
   } else {
     requireThat(run.workflow === 'automate-test', 'Select execute-test or automate-test for failure review.');
-    keys(run, ['workflow', 'sourceId', 'source', 'notes', 'observed', 'adoSnapshot', 'jiraSnapshot'], 'automation bug review');
-    const observed = run.observed ? readReportingObservations(roots, run.observed) : null;
+    keys(run, ['workflow', 'sourceId', 'source', 'selected', 'notes', 'observed', 'adoSnapshot', 'jiraSnapshot'], 'automation bug review');
+    requireThat(run.selected === undefined || run.source, 'Case selection requires a source.');
+    const observed = run.observed ? await readReportingObservations(roots, run.observed) : null;
     const view = await automationReportView(roots, {...(run.sourceId ? {sourceId: run.sourceId} : {}),
-      ...(run.source ? {source: readBounded(consumerPath(roots, run.source))} : {}),
+      ...(run.source ? {source: (await generationSource(roots, run.source, run.selected)).source} : {}),
       ...(run.notes ? {notes: readBounded(consumerPath(roots, run.notes))} : {}),
       ...(observed ? {reporting: {source: observed.assessment.source, observed: observed.assessment}} : {})});
     source = view.source;
