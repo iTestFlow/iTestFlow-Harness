@@ -1,5 +1,8 @@
 # Azure DevOps integration
 
+See [tracker providers](tracker-providers.md) for shared Azure/Jira selection,
+Xray/Zephyr Scale capabilities, and local cases without a plugin. This page retains the Azure-specific compatibility contract.
+
 ADO is optional for local automation and application browser/API/DB execution.
 Configure it for suite/story retrieval, traceability, publication, work-item changes
 or ADO PR delivery. Application operation permissions and external delivery authorization
@@ -249,8 +252,10 @@ revision conflict. Multi-write delivery stops at first failure retaining prior e
 Reconcile dispatching receipts/remote state before another authorized invocation.
 This is an audit boundary, not automatic rollback or a resumable compatibility engine.
 
-`test:integrations` uses synthetic destinations/injected transport, not live tenant
-proof. See archived [adapter validation](archive/milestones/M12-VALIDATION.md),
+`npm run test:integrations` uses synthetic destinations and mocked responses for all
+providers. The same [offline acceptance baseline](tracker-providers.md#validation-and-native-limits)
+applies to the installed package. Live compatibility checks are optional and scoped
+to the environments tested. See archived [adapter validation](archive/milestones/M12-VALIDATION.md),
 [story validation](archive/validation/ADO-STORY-VALIDATION.md) and
 [manual validation](archive/milestones/M19-VALIDATION.md).
 

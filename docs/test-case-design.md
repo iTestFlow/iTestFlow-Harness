@@ -2,7 +2,10 @@
 
 Use the discoverable `test-case-design` skill to design cases from a selected story
 or supplied requirements, review them in chat and optionally publish an explicitly
-approved selection to Azure DevOps. Local design requires no ADO credentials.
+approved selection to Azure, Xray or Zephyr Scale, or keep local cases without a plugin.
+Local design requires no remote credentials. [Tracker providers](tracker-providers.md)
+defines provider selection, native identities and no-plugin handoff; all modes use
+the review, freshness, approval and recovery pipeline below.
 Chat shows counts, the eight-column case overview, optional titles and material
 decisions, with one link to the complete current Markdown. The agent performs design and semantic review; scripts own schemas, rendering,
 snapshots, approval binding and durable delivery. No external design engine runs.
@@ -42,6 +45,11 @@ context, with optional `sourceId` or `workItemId`. It never builds or refreshes 
 Missing optional context, conventions or existing cases alone is not a blocker;
 report only material limitations. Related story links are
 returned as leads, not automatically fetched or added to scope.
+
+For Jira, set `request.provider: "jira"` and an issue key in `storyId`; selected
+native `caseIds` are opaque strings. Without a plugin, optional `localCaseSource`
+selects an existing neutral source to reuse; approved cases stay local with story
+references. Do not infer remote case capability from a Jira origin alone.
 
 ```sh
 npx --no pom-harness test-case-design prepare --id sign-in --input design-source.json --format compact
@@ -239,7 +247,7 @@ design `head`. Cases contain exactly:
 Use actual inventory IDs, never invented `AC-1` labels as authority. Labels are
 readable references; internal IDs preserve traceability. New IDs begin `NEW-`;
 existing IDs are numeric strings with action Update or Reuse unchanged. A case
-already created must use its returned ADO ID in later proposals. Unsupported extra
+already created must use its returned native ID in later proposals. Unsupported extra
 case fields are rejected. Exactly one of the eight test types and one of Positive /
 Negative is required. A zero-case proposal is valid but does not imply complete
 coverage.
@@ -341,7 +349,7 @@ roles, languages, data, states and outcomes remain meaningful differences. Every
 warning needs an assessment entry `{id, verdict: "retain" | "revise", reason}`;
 use `[]` when there are none. A `revise` decision withholds affected delivery until
 the proposal is corrected and reviewed. Consolidation is an explicit edit: retain
-all verifying coverage mappings and real ADO identities, then recalculate totals.
+all verifying coverage mappings and captured native identities, then recalculate totals.
 Never delete, merge or renumber published cases automatically. Equal titles alone
 are not a duplicate test.
 
@@ -422,7 +430,7 @@ counterexample, risk block, nested tables or step-summary substitution is suppor
 still owns the summary, overview and every complete case table. Review identity,
 recorded independent-review verdict counts, retained-evidence status, material case decisions,
 duplicate decisions and recorded delivery outcomes appear separately after the
-tables. A local design does not need an ADO story ID.
+tables. A local design does not need a remote story ID.
 
 The file identifies the story/design and readable review/delivery status, without
 technical revision hashes. It always shows the current version. Edits, assessment
@@ -837,7 +845,7 @@ the input file. Changed material values/defaults/schema require affected revalid
 and approval. Updates preserve unspecified current values and never apply creation
 defaults; a material field change cannot remain Reuse unchanged.
 
-Native publication maps title to Title, coverage reference to a story-specific
+For Azure, native publication maps title to Title, coverage reference to a story-specific
 Description block, and preparation plus business actions/expectations to native
 Steps XML. Test/scenario classification stays in the local proposal. Existing
 unrelated Description and tags are preserved. Example first step action:
@@ -866,6 +874,16 @@ do not publish cases. Creation includes the approved Tested By relation
 atomically. Updates preserve relationships. Technical request fingerprints and
 recovery records stay in local consumer state.
 
+For Jira, the same preview/publish/reconcile pipeline maps cases to native
+Xray/Zephyr titles, ordinary steps, classification labels and exact story links.
+Native step `data` is optional and preserved when action/expectation are unchanged.
+If a changed step had captured data, supply its explicit reviewed `data`; use an
+empty string only to clear it intentionally. Omission must not silently erase it.
+The owned remote marker and returned native identity support uncertain-create
+recovery. Metadata checks do not imply Azure's validate-only or atomic-create-link
+capabilities. Unsupported native content remains a gap. No-plugin publication
+retains approved local cases; it does not fabricate native tests or revisions.
+
 Immutable previews persist before dispatch. Per-case ordered intent, request
 fingerprints, returned IDs/URLs, and pending/applied/unchanged/failed/uncertain states
 stay in consumer records and existing integration receipts. `reconcile` checks
@@ -882,6 +900,13 @@ their approved request is still valid. Recovery uses their stored intent and fie
 specifications, including supported server-normalized values; it does not rewrite
 historical hashes or require current schema discovery to prove a past effect.
 
+For Xray and Zephyr Scale, verify the exact operation marker, native fields,
+revision and story link. `reconcile` is read-only by default. With `--execute --approval <original-fingerprint>`,
+it may finish a missing native step/coverage-link operation only when current
+readback and durable receipts prove that operation was never dispatched or was
+rejected without execution. Unknown dispatched effects stay uncertain and are
+never blindly retried; approval alone does not prove a write was absent.
+
 ## Handoff and ownership
 
 ```sh
@@ -895,7 +920,7 @@ the saved proposal keeps its original business-step numbers.
 Pass a local design's [review Markdown](configuration.md#markdown-test-cases)
 directly to [automation](PIPELINE.md) or [execution](manual-execution.md).
 Both check the saved design and perform the reviewed handoff for the selected
-main cases. Published ADO cases also support story/suite intake. Preserve
+main cases. Published native cases also support story or group intake. Preserve
 preparation, exact inputs and explicit variations, every ordered action/expectation
 and necessary cleanup through parsing and refinement. An omitted action or result is
 a handoff defect that needs clarification.

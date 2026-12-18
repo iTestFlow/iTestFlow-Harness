@@ -14,20 +14,21 @@ explains how the harness and the automation it helps you author fit together.
 | Install, check readiness, update or roll back | [Getting started](getting-started.md) |
 | Understand the expected POM code and project ownership | [Architecture](architecture.md) |
 | Configure environments, targets, secrets and project knowledge | [Configuration](configuration.md) |
+| Choose Azure, Jira with Xray or Zephyr Scale, or Jira without a plugin | [Tracker providers](tracker-providers.md) |
 | Retrieve or refresh project/application context with traceable sources | [Project context](project-context.md) |
 | Review requirements in chat, preserve accepted/unresolved rules and approve story comments with requested team mentions | [Requirements analysis](requirements-analysis.md) |
 | Plan cycle objectives, risk-based scope, strategy, feasibility and measurable criteria | [Test planning](test-planning.md) |
-| Design/revise cases from selected requirements, review complete coverage and publish approved ADO operations | [Test case design](test-case-design.md) |
+| Design/revise cases from selected requirements, review coverage and publish approved native operations or keep local cases | [Test case design](test-case-design.md) |
 | Draft/review a bug from story context or execution evidence, adapt project fields and deliver approved attachments | [Bug reporting](bug-reporting.md) |
 | Identify affected areas and recommend regression scope for a story, bug fix or technical change | [Change impact analysis](impact-analysis.md) |
 | Diagnose only, or diagnose and fix failed/flaky/changed/blocked tests | [Maintenance](maintenance.md#choose-the-requested-outcome) |
-| Turn local scenarios or ADO cases into reviewed automation | [Automation workflow](PIPELINE.md) |
-| Run Markdown, JSON or ADO manual cases without generating code | [Manual execution](manual-execution.md) |
+| Turn local, Azure or Jira plugin cases into reviewed automation | [Automation workflow](PIPELINE.md) |
+| Run Markdown, JSON, Azure or Jira plugin manual cases without generating code | [Manual execution](manual-execution.md) |
 | Connect Azure DevOps and deliver results or code | [Azure DevOps integration](azure-devops.md) |
 | Find reports, Allure output and plan progress | [Reporting](reporting.md) |
 
 Automation and manual execution accept [local Markdown](configuration.md#markdown-test-cases),
-JSON scenarios, ADO suites and ADO stories. Local scenarios need no tracker.
+JSON scenarios, Jira plugin cases, ADO suites and ADO stories. Local scenarios need no tracker.
 The [workflow skills](../.agents/skills/README.md) route an agent
 to the appropriate procedure and code conventions.
 

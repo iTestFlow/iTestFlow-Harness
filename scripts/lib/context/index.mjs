@@ -7,6 +7,10 @@ import {writeJson, publishExclusive} from '../execute/storage.mjs';
 import {createAdoClient} from '../integrations/ado-client.mjs';
 import {loadAdoConfiguration, adoGuid, readConsumerJson, validateAdoConfiguration} from '../integrations/config.mjs';
 import {createAdoContextSource, validateContextPolicy, validateContextScope, resolveContextPolicy} from '../integrations/ado-context.mjs';
+import {createTrackerClient, trackerProvider} from '../integrations/selection.mjs';
+import {createJiraContextSource, validateJiraContextScope} from '../integrations/jira-context.mjs';
+import {validateJiraConfiguration, jiraIssueKey} from '../integrations/jira-config.mjs';
+import {requirementDestination} from '../requirements/sources.mjs';
 import {htmlToText} from '../integrations/ado-steps.mjs';
 import {readFileContext, extractContextBytes, contextParts, contextReaderRecipe} from './files.mjs';
 import {randomUUID} from 'node:crypto';
@@ -31,7 +35,7 @@ function savedSources(roots, manifest) {
   return sources.filter(source => businessSource(source) && source.kind === 'file' && !inactive.has(source.status)).map(fileSelection);
 }
 function validateRequest(input) {
-  keys(input, ['version', 'contextId', 'identity', 'scope', 'sources', 'ado'], 'context request');
+  keys(input, ['version', 'contextId', 'identity', 'scope', 'sources', 'ado', 'jira'], 'context request');
   requireThat(input.version === 1 && identifier(input.contextId), 'Invalid context request version/identifier.');
   keys(input.identity, ['project', 'repository'], 'context project identity');
   requireThat(typeof input.identity.project === 'string' && input.identity.project.trim() && input.identity.project.length <= 200, 'Context needs an explicit consumer/project identity.'); data(input.identity);
@@ -59,6 +63,21 @@ function validateRequest(input) {
       }
     }
   }
+  if (input.jira !== undefined) {
+    keys(input.jira, ['sourceId', 'policy', 'scope', 'attachments', 'includeDiscussion', 'includeHistory'], 'Jira context request');
+    requireThat(identifier(input.jira.sourceId) && input.jira.sourceId !== input.ado?.sourceId, 'Jira context needs a distinct configured source.');
+    if (input.jira.policy !== undefined) validateContextPolicy(input.jira.policy);
+    if (input.jira.scope !== undefined) validateJiraContextScope(input.jira.scope);
+    for (const name of ['includeDiscussion', 'includeHistory']) requireThat(input.jira[name] === undefined || typeof input.jira[name] === 'boolean', 'Jira context discussion/history selection must be boolean.');
+    if (input.jira.attachments !== undefined) {
+      requireThat(Array.isArray(input.jira.attachments) && input.jira.attachments.length <= 500 && new Set(input.jira.attachments.map(entry => entry.id)).size === input.jira.attachments.length, 'Invalid selected Jira attachments.');
+      for (const entry of input.jira.attachments) {
+        keys(entry, ['id', 'attachmentId', 'extraction'], 'selected Jira attachment');
+        const prefix = input.jira.sourceId + '-attachment-', suffix = '-' + String(entry.attachmentId);
+        requireThat(sourceId(entry.id) && typeof entry.attachmentId === 'string' && /^[1-9]\d{0,19}$/.test(entry.attachmentId) && entry.id.startsWith(prefix) && entry.id.endsWith(suffix) && jiraIssueKey(entry.id.slice(prefix.length, -suffix.length)), 'Invalid selected Jira attachment identity.');
+      }
+    }
+  }
 }
 function reconcile(previous, next) {
   if (next.status === 'verified' || inactive.has(next.status) || !previous) return next;
@@ -74,7 +93,7 @@ function destination(url, client, project, resource) {
     if (parsed.href.toLowerCase().startsWith(prefix.toLowerCase())) return parsed.href.slice(prefix.length).replace(/\/$/, '');
   }
 }
-const projectKey = project => fingerprint({organizationUrl: project.organizationUrl, id: project.id});
+const projectKey = project => fingerprint(project.siteUrl ? {provider: 'jira', siteUrl: project.siteUrl, id: project.id} : {organizationUrl: project.organizationUrl, id: project.id});
 function stagedBytesMatch(roots, source, contextId) {
   if (!source.localPath?.startsWith('.harness/runs/context/' + contextId + '/')) return false;
   try {
@@ -82,11 +101,20 @@ function stagedBytesMatch(roots, source, contextId) {
     return stat.isFile() && stat.size <= 8 * 1024 * 1024 && digest(readFileSync(path)) === source.hash;
   } catch {return false;}
 }
+function stageAttachment(roots, {id, name}, bytes, options) {
+  if (!options.stageAttachments) return;
+  const hash = digest(bytes), extension = extname(name).slice(1).toLowerCase(), suffix = /^[a-z0-9]{1,10}$/.test(extension) ? '.' + extension : '.bin';
+  const base = '.harness/runs/context/' + options.contextId + '/' + id + '-' + hash; let localPath = base + suffix;
+  if (existsSync(consumerPath(roots, localPath)) && !stagedBytesMatch(roots, {localPath, hash}, options.contextId)) localPath = base + '-' + randomUUID() + suffix;
+  const path = consumerPath(roots, localPath); if (!existsSync(path)) publishExclusive(path, bytes);
+  return localPath;
+}
 async function bindProject(roots, input, manifest, options) {
   const legacyAdo = manifest?.version === 1 && manifest.sources.some(source => source.collection);
   if (!input.ado && !manifest?.adoProject && !legacyAdo) return {};
-  const loaded = options.client ? undefined : loadAdoConfiguration(roots, {}, options.environment ?? process.env);
-  const client = options.client ?? createAdoClient({...loaded, roots, fetchImpl: options.fetchImpl});
+  const injected = options.clients?.ado ?? (options.client && trackerProvider(options.client) === 'ado' ? options.client : undefined);
+  const loaded = injected ? undefined : loadAdoConfiguration(roots, {}, options.environment ?? process.env);
+  const client = injected ?? createAdoClient({...loaded, roots, fetchImpl: options.fetchImpl});
   const identity = await client.projectIdentity(); requireThat(adoGuid(identity.id) && typeof identity.name === 'string' && identity.name.length > 0, 'ADO project identity is incomplete.');
   const project = {organizationUrl: client.configuration.organizationUrl.replace(/\/$/, '').toLowerCase(), id: identity.id.toLowerCase(), name: identity.name};
   requireThat(!manifest?.adoProject || projectKey(manifest.adoProject) === projectKey(project), 'ADO project identity differs from the captured context; select a different context identifier.');
@@ -94,6 +122,15 @@ async function bindProject(roots, input, manifest, options) {
     const origins = [identity.name, identity.id].map(value => (project.organizationUrl + '/' + encodeURIComponent(value)).toLowerCase());
     requireThat(manifest.sources.filter(source => source.collection).every(source => origins.some(origin => source.origin?.toLowerCase() === origin || source.origin?.toLowerCase().startsWith(origin + '/_workitems/edit/'))), 'Legacy ADO project ownership is ambiguous; migration stopped without changing the snapshot.');
   }
+  return {client, project};
+}
+async function bindJiraProject(roots, input, manifest, options) {
+  if (!input.jira && !manifest?.jiraProject) return {};
+  const injected = options.clients?.jira ?? (options.client && trackerProvider(options.client) === 'jira' ? options.client : undefined);
+  const client = createTrackerClient(roots, {...options, client: injected, provider: 'jira'}), identity = await client.projectIdentity();
+  requireThat(trackerProvider(client) === 'jira' && typeof identity.id === 'string' && /^[1-9]\d{0,19}$/.test(identity.id) && identity.key === client.configuration.project && typeof identity.name === 'string' && identity.name.trim(), 'Jira project identity is incomplete.');
+  const project = {siteUrl: client.configuration.siteUrl, id: identity.id, key: identity.key, name: identity.name};
+  requireThat(!manifest?.jiraProject || projectKey(manifest.jiraProject) === projectKey(project), 'Jira project identity differs from the captured context; select a different context identifier.');
   return {client, project};
 }
 function capturedRelations(candidates, available) {
@@ -163,14 +200,7 @@ async function adoRecords(roots, input, previous, options, now) {
       if (!attachmentId) {records.push({...source, ...binding, status: 'unverified', coverage: 'attachment-destination-unverified', retrievedAt: now, contributions: []}); continue;}
       let bytes;
       try {bytes = await client.attachment(attachmentId);} catch {records.push({...source, ...binding, attachmentId, status: 'unverified', coverage: 'attachment-inaccessible', retrievedAt: now, contributions: []}); continue;}
-      let localPath;
-      if (options.stageAttachments) {
-        const hash = digest(bytes), extension = extname(name).slice(1).toLowerCase(), suffix = /^[a-z0-9]{1,10}$/.test(extension) ? '.' + extension : '.bin';
-        const base = '.harness/runs/context/' + options.contextId + '/' + attachmentSourceId + '-' + hash; localPath = base + suffix;
-        // Preserve an altered local copy while publishing fresh, hash-verified reader input.
-        if (existsSync(consumerPath(roots, localPath)) && !stagedBytesMatch(roots, {localPath, hash}, options.contextId)) localPath = base + '-' + randomUUID() + suffix;
-        const path = consumerPath(roots, localPath); if (!existsSync(path)) publishExclusive(path, bytes);
-      }
+      const localPath = stageAttachment(roots, source, bytes, options);
       records.push({...await extractContextBytes(source, bytes, {...options, now, previous: old.get(attachmentSourceId)}), selectedFor: 'business-context', ...binding, attachmentId, ...(localPath ? {localPath} : {})});
     }
   }
@@ -184,52 +214,106 @@ async function adoRecords(roots, input, previous, options, now) {
   for (const record of records) if (selected.has(record.id)) record.selectedFor = 'business-context';
   return {records, selection: {sourceId: collection, purpose: 'business-context', origin, project, scope: result.scope, attachments: attachments.map(({id, attachmentId}) => ({id, attachmentId: attachmentId.toLowerCase()})), effectivePolicy: result.policy, metadata: result.metadata, metadataVerifiedAt: now, metadataChanges: result.metadataChanges, ...result.selection}};
 }
+async function jiraRecords(roots, input, previous, options, now) {
+  const {client, project} = options, collection = input.sourceId, configuration = client.configuration.context?.sources?.[collection] ?? {};
+  const prior = previous?.selections?.[collection]; requireThat(!prior || prior.provider === 'jira', 'Context collection belongs to another provider.');
+  const old = new Map((previous?.sources ?? []).filter(source => source.collection === collection).map(source => [source.id, source]));
+  const scope = input.scope ?? prior?.scope ?? configuration.scope ?? {}, policy = input.policy ?? (input.scope?.issueKeys !== undefined ? {excludeTypes: [], excludeStates: []} : prior?.effectivePolicy ?? configuration.policy);
+  const attachments = input.attachments ?? prior?.attachments ?? [], includeDiscussion = input.includeDiscussion ?? prior?.includeDiscussion ?? false, includeHistory = input.includeHistory ?? prior?.includeHistory ?? false;
+  const selectedAttachments = attachments.map(entry => ({...entry, issueKey: entry.id.slice((collection + '-attachment-').length, -('-' + entry.attachmentId).length)}));
+  const result = await createJiraContextSource(client).retrieve({scope, policy, previousMetadata: prior?.metadata, attachments: selectedAttachments, includeDiscussion, includeHistory});
+  if (result.status !== 'READY') return {selectionRequired: {...result, sourceId: collection}};
+  const decisions = new Map(result.selection.items.map(item => [item.id, item]));
+  requireThat(selectedAttachments.every(entry => decisions.has(entry.issueKey)), 'Selected Jira attachment does not belong to the selected issue set.');
+  const records = [], selected = new Set(), origin = project.siteUrl;
+  for (const decision of result.unavailable) {
+    const id = collection + '-item-' + decision.id; selected.add(id);
+    records.push({...old.get(id), id, provider: 'jira', kind: 'work-item', selectedFor: 'business-context', collection, workItemId: decision.id, origin: origin + '/browse/' + decision.id, projectKey: projectKey(project), status: 'unverified', coverage: 'item-unavailable-or-changed', retrievedAt: now, contributions: old.get(id)?.contributions ?? []});
+    for (const child of old.values()) if (child.parentId === id && attachments.some(entry => entry.id === child.id)) {selected.add(child.id); records.push({...child, status: 'unverified', coverage: 'parent-unavailable', retrievedAt: now});}
+  }
+  for (const {id: key, captured, relations} of result.items) {
+    const id = collection + '-item-' + key; selected.add(id);
+    const parts = captured.sections.flatMap(section => section.values.map(part => ({...part, location: section.sourceId === 'jira-story' ? part.location : section.sourceId + ':' + part.location})));
+    const availableAttachments = captured.availableAttachments.map(value => ({id: collection + '-attachment-' + key + '-' + value.id, attachmentId: value.id, name: value.name}));
+    const issueAttachments = selectedAttachments.filter(entry => entry.issueKey === key);
+    requireThat(issueAttachments.every(entry => availableAttachments.some(value => value.id === entry.id) || prior?.attachments.some(value => value.id === entry.id)), 'Cannot verify the new Jira attachment selection within its issue.');
+    const removedAttachments = issueAttachments.filter(entry => !availableAttachments.some(value => value.id === entry.id));
+    const extracted = contextParts(parts, 'observation'), omissions = captured.omissions.filter(value => !removedAttachments.some(entry => value.sourceId === 'jira-attachment-' + entry.attachmentId && value.reason === 'unverified-selected-attachment'));
+    const links = captured.links.map(link => ({...link, ...requirementDestination(link.destination)}));
+    if (links.some(link => link.status === 'redacted')) omissions.push({sourceId: 'jira-story', reason: 'redacted-link'});
+    const incomplete = extracted.redacted > 0 || omissions.some(value => !['absent', 'not-configured'].includes(value.reason));
+    const version = fingerprint(captured.revisions), binding = {projectKey: projectKey(project), parentRevision: version};
+    records.push({id, provider: 'jira', kind: 'work-item', selectedFor: 'business-context', collection, workItemId: key, origin: origin + '/browse/' + key, title: captured.sections.find(section => section.sourceId === 'jira-story' && section.values[0]?.location === 'summary')?.values[0].text.slice(0, 300) ?? key,
+      projectKey: projectKey(project), version, updated: captured.metadata.updated, hash: fingerprint({revisions: captured.revisions, parts, links, omissions}), recipeVersion: RECIPE, availableAttachments, links, omissions, relations: relations ?? [], relationGaps: [], ...extracted,
+      status: incomplete ? 'unverified' : 'verified', coverage: incomplete ? 'incomplete-selected-content' : 'complete', retrievedAt: now, revisionVerifiedAt: now, membershipVerifiedAt: now, ...(!incomplete ? {verifiedAt: now} : {})});
+    for (const entry of issueAttachments) {
+      selected.add(entry.id); const attachment = captured.attachments.find(value => value.id === entry.attachmentId);
+      const source = {id: entry.id, provider: 'jira', kind: 'attachment', selectedFor: 'business-context', origin: origin + '/browse/' + key, parentId: id, collection, attachmentId: entry.attachmentId, name: attachment?.name ?? availableAttachments.find(value => value.attachmentId === entry.attachmentId)?.name ?? 'attachment', ...(entry.extraction ? {extraction: entry.extraction} : {})};
+      const relationBinding = fingerprint({id, attachmentId: entry.attachmentId, name: source.name});
+      if (removedAttachments.some(value => value.id === entry.id)) {records.push({...source, ...binding, relationBinding, status: 'out-of-scope', coverage: 'attachment-no-longer-linked', retrievedAt: now, contributions: []}); continue;}
+      if (!attachment) {records.push({...source, ...binding, relationBinding, status: 'unverified', coverage: 'attachment-inaccessible', retrievedAt: now, contributions: old.get(entry.id)?.contributions ?? []}); continue;}
+      const localPath = stageAttachment(roots, source, attachment.bytes, options);
+      records.push({...await extractContextBytes(source, attachment.bytes, {...options, now, previous: old.get(entry.id)}), provider: 'jira', selectedFor: 'business-context', ...binding, relationBinding, attachmentId: entry.attachmentId, ...(localPath ? {localPath} : {})});
+    }
+  }
+  for (const source of old.values()) if (!selected.has(source.id)) {
+    const decision = decisions.get(source.workItemId ?? old.get(source.parentId)?.workItemId);
+    records.push({...source, status: decision && !decision.included ? 'excluded' : 'out-of-scope', reason: decision?.reason ?? 'outside-current-source-scope', retrievedAt: now, contributions: []});
+  }
+  return {records, selection: {provider: 'jira', sourceId: collection, purpose: 'business-context', origin, project, scope: result.scope, includeDiscussion, includeHistory, attachments: attachments.map(({id, attachmentId}) => ({id, attachmentId})), effectivePolicy: result.policy, metadata: result.metadata, metadataVerifiedAt: now, metadataChanges: result.metadataChanges, ...result.selection}};
+}
 const withoutVerification = source => Object.fromEntries(Object.entries(source).filter(([key]) => !['retrievedAt', 'verifiedAt', 'revisionVerifiedAt', 'membershipVerifiedAt'].includes(key)));
 
 /** Discover live selectors without loading evidence, selecting items, or saving a context. */
 export async function readContextMetadata(roots, input, options = {}) {
-  validateRequest(input); requireThat(input.ado, 'Metadata discovery needs an ADO context request.');
+  validateRequest(input); requireThat(Boolean(input.ado) !== Boolean(input.jira), 'Metadata discovery needs one explicit tracker context request.');
   const manifest = readManifest(roots, input.contextId);
   if (manifest) requireThat(fingerprint(manifest.identity) === fingerprint(input.identity) && fingerprint(manifest.scope) === fingerprint(input.scope), 'Captured context identity/scope differs; choose the matching context identifier.');
-  const {client, project} = await bindProject(roots, input, manifest, options);
-  return {status: 'METADATA', saved: false, contextId: input.contextId, identity: input.identity, scope: input.scope, sourceId: input.ado.sourceId, adoProject: project, metadata: await createAdoContextSource(client).metadata()};
+  const jira = Boolean(input.jira), {client, project} = await (jira ? bindJiraProject : bindProject)(roots, input, manifest, options);
+  return {status: 'METADATA', saved: false, contextId: input.contextId, identity: input.identity, scope: input.scope, sourceId: (input.jira ?? input.ado).sourceId, [jira ? 'jiraProject' : 'adoProject']: project, metadata: await (jira ? createJiraContextSource : createAdoContextSource)(client).metadata()};
 }
 
 /** Live reads are explicit. Captured search/read never call this composition. */
 export async function retrieveContext(roots, input, options = {}) {
   requireThat(input?.version === 1 && identifier(input.contextId), 'Invalid context request version/identifier.');
-  const now = stamp(options.now ?? new Date().toISOString()), manifest = readManifest(roots, input.contextId), refreshAll = input.sources === undefined && input.ado === undefined;
+  const now = stamp(options.now ?? new Date().toISOString()), manifest = readManifest(roots, input.contextId), refreshAll = input.sources === undefined && input.ado === undefined && input.jira === undefined;
   input = {...input, identity: input.identity ?? manifest?.identity, scope: input.scope ?? manifest?.scope, sources: input.sources ?? (refreshAll ? savedSources(roots, manifest) : [])};
   validateRequest(input);
   if (manifest) requireThat(fingerprint(manifest.identity) === fingerprint(input.identity) && fingerprint(manifest.scope) === fingerprint(input.scope), 'Captured context identity/scope differs; choose the matching context identifier.');
   // Bind the configured project before loading evidence or querying metadata/content.
-  const bound = await bindProject(roots, input, manifest, options), previous = loadSnapshot(roots, manifest); if (previous && !previous.facts) previous.facts = facts(previous.sources);
+  // A partial refresh must not authenticate to a provider whose saved evidence is only retained.
+  const legacy = manifest?.version === 1 && manifest.sources.some(source => source.collection);
+  const bound = refreshAll || input.ado || legacy ? await bindProject(roots, input, manifest, options) : {project: manifest?.adoProject};
+  const jiraBound = refreshAll || input.jira ? await bindJiraProject(roots, input, manifest, options) : {project: manifest?.jiraProject};
+  const previous = loadSnapshot(roots, manifest); if (previous && !previous.facts) previous.facts = facts(previous.sources);
   if (options.persist && manifest?.version === 1) requireThat(fingerprint(facts(previous.sources)) === fingerprint(previous.facts), 'Legacy facts differ from their source evidence; preserve and repair the original snapshot before migration.');
   const originalBaseline = baseline(roots, manifest), original = new Map((previous?.sources ?? []).map(source => [source.id, source]));
   const existing = new Map([...original].map(([id, source]) => [id, businessSource(source) ? source : {...source, status: 'out-of-scope', reason: 'business-selection-required', contributions: []}])), checked = [], selections = structuredClone(previous?.selections ?? {});
   for (const source of input.sources) {
-    const prior = existing.get(source.id); requireThat(!prior?.collection, 'A file source cannot replace a selected ADO source.');
+    const prior = existing.get(source.id); requireThat(!prior?.collection, 'A file source cannot replace a selected tracker source.');
     requireThat(source.status !== 'removed' || prior, 'Only a previously captured source can be explicitly removed.');
     requireThat(!prior || source.status === 'removed' || prior.kind === source.kind && prior.path === source.path && (!source.origin || prior.origin === source.origin), 'A source identifier cannot be reassigned to another origin.');
     const next = source.status === 'removed' ? {...prior, status: 'removed', reason: 'explicit-removal', retrievedAt: now, contributions: []} : await readFileContext(roots, source, {...options, now, previous: prior});
     existing.set(source.id, {...reconcile(prior, next), ...(source.status === 'removed' ? {} : {selectedFor: 'business-context', ...Object.fromEntries(['authority', 'encoding', 'delimiter'].filter(key => source[key] !== undefined).map(key => [key, source[key]]))})}); checked.push(source.id);
   }
-  const adoInputs = input.ado ? [input.ado] : refreshAll ? Object.entries(selections).filter(([, selection]) => selection.purpose === 'business-context').map(([sourceId]) => ({sourceId})) : [];
-  for (const adoInput of adoInputs) {
-    requireThat(!input.sources.some(source => source.id.startsWith(adoInput.sourceId + '-')), 'File and ADO context identities overlap.');
+  const remoteInputs = ['ado', 'jira'].flatMap(provider => (input[provider] ? [input[provider]] : refreshAll ? Object.entries(selections).filter(([, selection]) => selection.purpose === 'business-context' && (selection.provider ?? 'ado') === provider).map(([sourceId]) => ({sourceId})) : []).map(input => ({provider, input})));
+  for (const {provider, input: remoteInput} of remoteInputs) {
+    const remoteBound = provider === 'jira' ? jiraBound : bound;
+    requireThat(!input.sources.some(source => source.id.startsWith(remoteInput.sourceId + '-')), 'File and tracker context identities overlap.');
+    requireThat(!selections[remoteInput.sourceId] || (selections[remoteInput.sourceId].provider ?? 'ado') === provider, 'Context collection belongs to another provider.');
     let result;
-    try {result = await adoRecords(roots, adoInput, previous, {...options, ...bound, contextId: input.contextId}, now);} catch {
+    try {result = await (provider === 'jira' ? jiraRecords : adoRecords)(roots, remoteInput, previous, {...options, ...remoteBound, contextId: input.contextId}, now);} catch {
       requireThat(!options.persist || manifest?.version !== 1, 'Legacy ADO recapture failed; migration stopped without changing the snapshot.');
-      const prior = previous?.selections?.[adoInput.sourceId];
+      const prior = previous?.selections?.[remoteInput.sourceId];
       requireThat(prior?.purpose === 'business-context', 'Cannot verify the initial business selection; no context was saved. Retry the explicit selection.');
-      requireThat(!prior || (adoInput.scope === undefined || fingerprint(adoInput.scope) === fingerprint(prior.scope)) && (adoInput.policy === undefined || fingerprint(adoInput.policy) === fingerprint(prior.effectivePolicy)) && (adoInput.attachments === undefined || fingerprint(adoInput.attachments) === fingerprint(prior.attachments ?? [])), 'Cannot verify the changed selection; previous context is preserved. Retry the explicit selection.');
-      const old = [...existing.values()].filter(source => source.collection === adoInput.sourceId && businessSource(source) && !inactive.has(source.status));
-      result = {records: old.length ? old.map(source => ({...source, status: 'unverified', coverage: 'ado-unavailable', retrievedAt: now})) : [{id: adoInput.sourceId + '-unavailable', selectedFor: 'business-context', collection: adoInput.sourceId, kind: 'work-item', origin: 'configured-ado', projectKey: projectKey(bound.project), status: 'unverified', coverage: 'ado-unavailable', retrievedAt: now, contributions: []}]};
+      requireThat((remoteInput.scope === undefined || fingerprint(remoteInput.scope) === fingerprint(prior.scope)) && (remoteInput.policy === undefined || fingerprint(remoteInput.policy) === fingerprint(prior.effectivePolicy)) && (remoteInput.attachments === undefined || fingerprint(remoteInput.attachments) === fingerprint(prior.attachments ?? [])) && ['includeDiscussion', 'includeHistory'].every(name => remoteInput[name] === undefined || remoteInput[name] === prior[name]), 'Cannot verify the changed selection; previous context is preserved. Retry the explicit selection.');
+      const old = [...existing.values()].filter(source => source.collection === remoteInput.sourceId && businessSource(source) && !inactive.has(source.status));
+      result = {records: old.length ? old.map(source => ({...source, status: 'unverified', coverage: provider + '-unavailable', retrievedAt: now})) : [{id: remoteInput.sourceId + '-unavailable', selectedFor: 'business-context', collection: remoteInput.sourceId, kind: 'work-item', origin: 'configured-' + provider, projectKey: projectKey(remoteBound.project), status: 'unverified', coverage: provider + '-unavailable', retrievedAt: now, contributions: []}]};
     }
     if (result.selectionRequired) return {...result.selectionRequired, saved: false};
-    if (result.selection) selections[adoInput.sourceId] = result.selection;
+    if (result.selection) selections[remoteInput.sourceId] = result.selection;
     for (const next of result.records) {
-      requireThat(!existing.has(next.id) || existing.get(next.id).collection === adoInput.sourceId, 'ADO context identity overlaps an unrelated file source.'); existing.set(next.id, reconcile(existing.get(next.id), next)); checked.push(next.id);
+      requireThat(!existing.has(next.id) || existing.get(next.id).collection === remoteInput.sourceId, 'Tracker context identity overlaps an unrelated file source.'); existing.set(next.id, reconcile(existing.get(next.id), next)); checked.push(next.id);
     }
   }
   const sources = [...existing.values()].filter(businessSource).sort((a, b) => a.id.localeCompare(b.id)), content = facts(sources);
@@ -237,8 +321,8 @@ export async function retrieveContext(roots, input, options = {}) {
   const gaps = sources.filter(source => !inactive.has(source.status) && (source.status !== 'verified' || source.relationGaps?.length)).map(source => ({sourceId: source.id, status: source.status, coverage: source.coverage, relationGaps: source.relationGaps?.length ?? 0}));
   if (!sources.length && !Object.values(selections).some(selection => selection.includedCount === 0)) gaps.push({status: 'unverified', coverage: 'no-selected-sources'});
   if (content.some(fact => fact.status === 'conflicting')) gaps.push({status: 'conflicting', coverage: 'conflicting-facts'});
-  const snapshot = {version: 2, contextId: input.contextId, identity: structuredClone(input.identity), scope: structuredClone(input.scope), ...(bound.project ? {adoProject: bound.project} : {}), capturedAt: previous?.capturedAt ?? now,
-    updatedAt: checked.length || input.ado || !previous ? now : previous.updatedAt, status: gaps.length ? 'partial' : 'complete', sources, facts: content, selections,
+  const snapshot = {version: 2, contextId: input.contextId, identity: structuredClone(input.identity), scope: structuredClone(input.scope), ...(bound.project ? {adoProject: bound.project} : {}), ...(jiraBound.project ? {jiraProject: jiraBound.project} : {}), capturedAt: previous?.capturedAt ?? now,
+    updatedAt: checked.length || remoteInputs.length || !previous ? now : previous.updatedAt, status: gaps.length ? 'partial' : 'complete', sources, facts: content, selections,
     ...(previous?.custom === undefined ? {} : {custom: structuredClone(previous.custom)}), ...(gaps.length && previous ? {lastCompleteRevision: previous.status === 'complete' ? previous.revision : previous.lastCompleteRevision ?? null} : {})};
   // Validate bounded objects separately; the complete corpus has no one-document 1 MiB limit.
   sources.forEach(source => contextData(source, 16 * 1024 * 1024)); if (snapshot.custom !== undefined) contextData(snapshot.custom); snapshot.revision = fingerprint(snapshot);
@@ -273,7 +357,7 @@ export function exportContext(roots, id, output) {
     if (manifest.version === 1) write(JSON.stringify(manifest));
     else {
       const store = storeFor(roots, manifest), references = new Map(), custom = capturedCustom(roots, manifest);
-      write(JSON.stringify({version: 2, contextId: id, identity: manifest.identity, scope: manifest.scope, ...(manifest.adoProject ? {adoProject: manifest.adoProject} : {}), capturedAt: manifest.capturedAt, updatedAt: manifest.updatedAt, status: manifest.status, revision: manifest.revision, ...(custom === undefined ? {} : {custom}), ...(manifest.lastCompleteRevision === undefined ? {} : {lastCompleteRevision: manifest.lastCompleteRevision})}).slice(0, -1));
+      write(JSON.stringify({version: 2, contextId: id, identity: manifest.identity, scope: manifest.scope, ...(manifest.adoProject ? {adoProject: manifest.adoProject} : {}), ...(manifest.jiraProject ? {jiraProject: manifest.jiraProject} : {}), capturedAt: manifest.capturedAt, updatedAt: manifest.updatedAt, status: manifest.status, revision: manifest.revision, ...(custom === undefined ? {} : {custom}), ...(manifest.lastCompleteRevision === undefined ? {} : {lastCompleteRevision: manifest.lastCompleteRevision})}).slice(0, -1));
       write(',"sources":['); let first = true;
       for (const entry of store.entries(manifest.catalogs.sources)) {
         const source = store.source(entry.ref); if (!first) write(','); first = false; write(JSON.stringify(source));
@@ -302,15 +386,15 @@ export function exportContext(roots, id, output) {
 
 /** Save an explicitly chosen policy in the existing per-project integration configuration. */
 export async function saveContextPolicy(roots, name, input, options = {}) {
-  requireThat(identifier(name), 'Invalid configured ADO context source.'); validateContextPolicy(input);
+  requireThat(identifier(name), 'Invalid configured tracker context source.'); validateContextPolicy(input);
   const modern = readConsumerJson(roots, '.harness/integrations.json');
-  requireThat(modern.version === 1 && modern.ado, 'Configure the consumer ADO integration before saving context selection.');
-  const loaded = options.client ? undefined : loadAdoConfiguration(roots, {}, options.environment ?? process.env);
-  const client = options.client ?? createAdoClient({...loaded, roots, fetchImpl: options.fetchImpl}), metadata = await createAdoContextSource(client).metadata();
+  const client = createTrackerClient(roots, options), provider = trackerProvider(client);
+  requireThat(modern.version === 1 && modern[provider], 'Configure the selected tracker before saving context selection.');
+  const metadata = await (provider === 'jira' ? createJiraContextSource : createAdoContextSource)(client).metadata();
   const {policy, repairs} = resolveContextPolicy(input, metadata);
   if (repairs.length) return {status: 'POLICY_REPAIR_REQUIRED', repairs, metadata, saved: false};
-  const before = fingerprint(modern); modern.ado.context ??= {sources: {}}; modern.ado.context.sources[name] ??= {}; modern.ado.context.sources[name].policy = policy;
-  validateAdoConfiguration(modern.ado);
+  const before = fingerprint(modern); modern[provider].context ??= {sources: {}}; modern[provider].context.sources[name] ??= {}; modern[provider].context.sources[name].policy = policy;
+  (provider === 'jira' ? validateJiraConfiguration : validateAdoConfiguration)(modern[provider]);
   requireThat(fingerprint(readConsumerJson(roots, '.harness/integrations.json')) === before, 'Integration configuration changed during selection; save again.');
   writeJson(consumerPath(roots, '.harness/integrations.json'), modern);
   return {status: 'SAVED', policy, metadata, saved: true, path: '.harness/integrations.json'};

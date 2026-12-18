@@ -50,7 +50,7 @@
     "probe:database-neutrality": "node scripts/probes/database-neutrality.mjs",
     "test:hosts": "node --test harness-tests/host-parity.test.mjs harness-tests/host-hooks.test.mjs harness-tests/host-proof-assessment.test.mjs",
     "probe:hosts": "node scripts/probes/hosts.mjs",
-    "test:integrations": "node --test harness-tests/ado-integrations.test.mjs harness-tests/ado-case-edits.test.mjs",
+    "test:integrations": "node --test --test-concurrency=1 harness-tests/ado-*.test.mjs harness-tests/integration-selection.test.mjs harness-tests/jira-*.test.mjs harness-tests/native-fields.test.mjs harness-tests/xray-*.test.mjs harness-tests/zephyr-*.test.mjs harness-tests/publication.test.mjs",
     "test:generation": "node --test --test-concurrency=1 harness-tests/generation.test.mjs harness-tests/generation-native.test.mjs",
     "probe:generation": "node scripts/probes/generation.mjs",
     "check:generation-conventions": "node scripts/check-conventions.mjs --root harness-tests/fixtures/generation-consumer --fail-on-warn",

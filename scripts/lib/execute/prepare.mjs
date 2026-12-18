@@ -3,8 +3,9 @@ import {join, relative, resolve} from 'node:path';
 import {consumerPath} from '../consumer-paths.mjs';
 import {loadEnvironment} from '../project-config.mjs';
 import {secretFindings} from '../package-validation.mjs';
-import {adoId, loadAdoConfiguration} from '../integrations/config.mjs';
-import {createAdoClient} from '../integrations/ado-client.mjs';
+import {adoId} from '../integrations/config.mjs';
+import {createTrackerClient, selectedTestManagement, selectTracker, trackerProvider} from '../integrations/selection.mjs';
+import {captureJiraExecution} from '../integrations/jira-source.mjs';
 import {createAdoTestSource} from '../integrations/ado-source.mjs';
 import {manifestSource, writeFetched} from '../integrations/compatibility.mjs';
 import {fingerprint, requireThat} from '../execution-core/data.mjs';
@@ -15,6 +16,7 @@ import {createExecution, EXECUTION_DOCUMENT, readExecution, readFrozen, readOpti
 import {withTransition} from './lock.mjs';
 
 function matches(source, scope, config) {
+  if (scope.kind === 'jira') return source.provider === 'jira' && fingerprint(source.scope) === fingerprint(scope);
   if (scope.kind === 'local') return source.scope.kind === 'local' && source.scope.path === scope.path
     && source.scope.sourceId === scope.sourceId && fingerprint(source.scope.requested ?? null) === fingerprint(scope.requested ?? null);
   return fingerprint(source.scope) === fingerprint(scope) && source.organizationUrl === config.organizationUrl && source.project === config.project;
@@ -36,7 +38,7 @@ function findPrevious(roots, scope, config, executionId) {
     if (!entry.isDirectory() || !/^execute-[a-f0-9-]{36}$/.test(entry.name)) continue;
     try {
       const record = readOptional(consumerPath(roots, join(runs, entry.name, 'execution.json')));
-      if (!record || (scope.kind === 'local' && record.fromSnapshot) || (latest && record.createdAt <= latest.execution.createdAt)) continue;
+      if (!record || (record.fromSnapshot && ['jira', 'local'].includes(scope.kind)) || (latest && record.createdAt <= latest.execution.createdAt)) continue;
       const saved = readExecution(roots, entry.name);
       if (matches(saved.source, scope, config)) latest = saved;
     } catch { /* An incomplete run is not a preparation baseline. */ }
@@ -61,7 +63,7 @@ function reuseRefinement(roots, previous, environment, draft, source, reused) {
   try {
     // Compare against the latest preparation, but only inherit reviewed work from a freeze.
     // A change or removal anywhere between that freeze and this draft breaks continuity.
-    if (source.scope.kind === 'local') {
+    if (['local', 'jira'].includes(source.scope.kind)) {
       const seen = new Set(), hashes = new Map(source.cases.map(row => [row.id, row.contentSha256]));
       while (!previous.execution.freezeFingerprint) {
         const parent = previous.execution.parentExecutionId;
@@ -90,7 +92,12 @@ export async function prepareLocalExecution(roots, path, options) {
   const environment = loadEnvironment(roots, options.environment);
   const input = await loadLocalSource(roots, path, {selected: options.selected});
   const scope = {...input.source, sourceId: input.id};
-  const source = prepareNeutralSource(input, scope), previous = findPrevious(roots, scope);
+  const result = prepareCapturedExecution(roots, prepareNeutralSource(input, scope), environment, options);
+  return {...result, selection: selectionSummary(scope), sourceId: input.id};
+}
+
+function prepareCapturedExecution(roots, source, environment, options) {
+  const previous = findPrevious(roots, source.scope);
   const old = new Map(previous?.source.cases.map(row => [row.id, row.contentSha256]));
   const changes = {added: [], updated: [], removed: [], reused: 0}, reused = new Set();
   for (const row of source.cases) {
@@ -107,12 +114,22 @@ export async function prepareLocalExecution(roots, path, options) {
   const parentExecutionId = previous?.execution.id;
   const result = createExecution(roots, source, refinement, {...options, parentExecutionId});
   return {...result, status: 'PREPARED', changes, reusedRefinement, parentExecutionId, readiness,
-    refinement: join(result.directory, 'refinement.json'), selection: selectionSummary(scope), sourceId: input.id};
+    refinement: join(result.directory, 'refinement.json')};
 }
 
-export async function prepareExecution(roots, kind, selected, options, dependencies) {
-  const configured = loadAdoConfiguration(roots, {}, dependencies.environment);
-  const client = createAdoClient({...configured, roots, fetchImpl: dependencies.fetchImpl}), config = client.configuration;
+export async function prepareExecution(roots, kind, selected, options, dependencies = {}) {
+  const provider = dependencies.client ? trackerProvider(dependencies.client) : selectTracker(roots, options.provider);
+  requireThat(!options.provider || provider === options.provider, 'Requested execution provider differs from the selected client.');
+  if (provider === 'jira') {
+    requireThat(!options.plan, 'Select a Jira plan directly with prepare plan <key>.');
+    const environment = loadEnvironment(roots, options.environment);
+    const client = createTrackerClient(roots, {...dependencies, provider});
+    const source = await captureJiraExecution(client, selectedTestManagement(roots, client, dependencies), {kind, id: selected});
+    return prepareCapturedExecution(roots, source, environment, options);
+  }
+  requireThat(['suite', 'story'].includes(kind) && (!options.plan || kind === 'suite'), 'Azure execution requires a story or suite. Only suites accept --plan.');
+  selected = adoId(selected);
+  const client = createTrackerClient(roots, {...dependencies, provider}), config = client.configuration;
   const environment = loadEnvironment(roots, options.environment), adapter = createAdoTestSource(client);
   const scope = kind === 'suite' ? {kind, planId: adoId(options.plan ?? config.planId), suiteId: selected} : {kind, storyId: selected};
   const name = `ado-${kind}-${selected}`, manifestPath = consumerPath(roots, `execution-tests/${name}/_suite.json`);
@@ -169,7 +186,11 @@ export function prepareFrozenRerun(roots, kind, selected, options) {
     const path = relative(roots.projectRoot, resolve(roots.projectRoot, selected)).replaceAll('\\', '/');
     requireThat(scope.kind === kind && path === scope.path && !selected.split(/[\\/]/).includes('..'), 'Frozen execution does not match the requested local path.');
     requireThat(!options.selected || fingerprint(selectedIds(options.selected)) === fingerprint(saved.source.cases.map(row => row.id)), 'Frozen reruns use the captured case selection.');
-  } else requireThat(scope.kind === kind && (kind === 'story' ? scope.storyId === selected : scope.suiteId === selected && (!options.plan || scope.planId === adoId(options.plan))), 'Frozen execution does not match the requested story or suite.');
+  } else if (scope.kind === 'jira') {
+    requireThat(!options.plan && (!options.provider || options.provider === 'jira') && scope.selection.kind === kind && scope.selection.id === selected, 'Frozen execution does not match the requested Jira selection.');
+  } else {
+    requireThat((!options.provider || options.provider === 'ado') && scope.kind === kind && (kind === 'story' ? !options.plan && scope.storyId === adoId(selected) : scope.suiteId === adoId(selected) && (!options.plan || scope.planId === adoId(options.plan))), 'Frozen execution does not match the requested story or suite.');
+  }
   requireThat(!options.environment || options.environment === saved.freeze.environment.name, 'Frozen reruns use the captured environment.');
   const result = createExecution(roots, saved.source, saved.refinement, {parentExecutionId, freeze: saved.freeze, guardRefs: saved.execution.guardRefs,
     checkpoint: options.checkpoint ?? saved.execution.checkpoint, diagnostics: options.diagnostics ?? saved.execution.diagnostics});

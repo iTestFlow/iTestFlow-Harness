@@ -382,7 +382,14 @@ for (const retainedStatus of ['FAIL', 'SKIPPED', 'PASS']) test(`a contracted sub
   const original = source(['selected', 'deferred']), f = await prepared(t, {source: original, reporting: {source: original}});
   const patch = (_test, index) => index === 0 || retainedStatus === 'PASS' ? {status: 'passed', errors: 0, assertions: {passed: 1, failed: 0}, failedChecks: []} : retainedStatus === 'SKIPPED' ? {status: 'skipped', errors: 0, assertions: {passed: 0, failed: 0}, failedChecks: []} : {};
   await recorded(f, retainedStatus === 'PASS' ? 'PASS' : 'FAIL', 'prior-first', patch);
-  if (retainedStatus === 'PASS') {await recorded(f, 'PASS', 'prior-second'); assert.equal((await automationReportView(f.roots, {sourceId: f.source.id})).cases[1].status, 'READY');}
+  if (retainedStatus === 'PASS') {
+    await recorded(f, 'PASS', 'prior-second');
+    const prior = await automationReportView(f.roots, {sourceId: f.source.id}), deferred = prior.cases[1];
+    const evidence = JSON.stringify({stage: deferred.stage, reason: deferred.reason, greens: prior.greens, history: deferred.history.map(run => run.status)});
+    assert.equal(deferred.status, 'READY', evidence);
+    assert.equal(prior.greens, 2, evidence);
+    assert.equal(deferred.history.length, 2, evidence);
+  }
   await contractScope(t, f);
   const view = await automationReportView(f.roots, {sourceId: f.source.id}), deferred = view.cases[1];
   assert.equal(view.cases.length, 2); assert.equal(deferred.id, 'deferred'); assert.equal(deferred.status, retainedStatus);

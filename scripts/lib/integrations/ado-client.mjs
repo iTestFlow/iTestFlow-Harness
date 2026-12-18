@@ -1,4 +1,4 @@
-import {constants, mkdirSync, openSync, writeSync, fsyncSync, closeSync, existsSync, readFileSync, readdirSync} from 'node:fs';
+import {constants, mkdirSync, openSync, writeSync, fsyncSync, closeSync, existsSync, readdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {randomUUID, createHash} from 'node:crypto';
 import {consumerPath} from '../consumer-paths.mjs';
@@ -7,20 +7,8 @@ import {withTransition} from '../execute/lock.mjs';
 import {readOptional, writeJson} from '../execute/storage.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
-export const adoRequestFingerprint = (route, method, body, raw = false) => digest(JSON.stringify({route, method, body: raw ? digest(body) : body}));
-export function adoReceiptEvents(roots, receipt) {
-  requireValue(/^\.harness\/state\/integrations\/[a-f\d-]{36}\.jsonl$/i.test(receipt), 'Invalid delivery receipt location.');
-  const file = consumerPath(roots, receipt);
-  if (!existsSync(file)) return [];
-  const bytes = readFileSync(file);
-  requireValue(bytes.length <= 2 * 1024 * 1024, 'Delivery receipt exceeds its bound.');
-  const lines = bytes.toString('utf8').split('\n');
-  return lines.flatMap((line, index) => {
-    if (!line && index === lines.length - 1) return [];
-    try {return [JSON.parse(line)];}
-    catch {requireValue(index === lines.length - 1, 'Delivery receipt is corrupt.'); return [];}
-  });
-}
+import {requestFingerprint as adoRequestFingerprint, receiptEvents as adoReceiptEvents} from './delivery.mjs';
+export {adoRequestFingerprint, adoReceiptEvents};
 export class AdoError extends Error {
   constructor(code, status, {adoCode, fieldReference} = {}) {
     const hint = adoCode === 'TF401289' ? 'Creating tags requires Create tag definition permission and a supported access level; private-project Stakeholders cannot create tags. Delivery remains blocked until access is corrected.'

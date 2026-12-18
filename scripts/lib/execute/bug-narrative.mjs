@@ -1,4 +1,5 @@
 import {escapeHtml as h} from '../reporting/render.mjs';
+import {requireThat} from '../execution-core/data.mjs';
 
 const paragraph = text => `<p>${h(text).replace(/\r?\n/g, '<br>')}</p>`;
 const section = (title, content) => content ? `<h3>${title}</h3>${content}` : '';
@@ -64,9 +65,10 @@ export function renderBugNarrative(view, defect, edited, changed, {attachments =
   let captured;
   if (source.postRun || source.executionId) {try {captured = JSON.parse(source.content);} catch { /* A plain source description has no structured presentation fields. */ }}
   const origin = workflow === 'automate-test' ? 'Automated tests' : workflow === 'execute-test' || source.executionId || !context ? 'Test execution' : 'User report';
-  const storyId = source.storyId ?? (view.source.scope.kind === 'story' ? view.source.scope.storyId : undefined);
+  const storyId = source.storyId ?? (view.source.scope.kind === 'story' ? view.source.scope.storyId : view.source.scope.selection?.kind === 'story' ? view.source.scope.selection.id : undefined);
   const cases = [...new Set([defect.caseId, source.caseId, ...(source.postRun?.references ?? []).map(row => row.caseId), ...(captured?.scenarios ?? []).map(row => row.caseId ?? row.id)].filter(value => typeof value === 'string' || Number.isSafeInteger(value)))];
-  const sourceDetails = [`Source: ${origin}`, ...(storyId ? [`Story #${storyId}`] : []), ...cases.map(value => `Test case ${typeof value === 'number' ? '#' : ''}${value}`)];
+  const references = [...new Set([...(source.externalReferences ?? []), ...(source.postRun?.references ?? []).flatMap(row => row.jira?.externalReferences ?? []), ...(captured?.scenarios ?? []).flatMap(row => row.externalReferences ?? []), ...view.source.scenarios.filter(row => row.id === defect.scenarioId || cases.includes(row.caseId)).flatMap(row => row.externalReferences ?? [])].map(ref => ref.id).filter(value => typeof value === 'string' && value.length <= 2000 && /^https?:\/\//.test(value)))];
+  const sourceDetails = [`Source: ${origin}`, ...(storyId ? [`Story #${storyId}`] : []), ...cases.map(value => `Test case ${typeof value === 'number' ? '#' : ''}${value}`), ...references.map(value => `Test reference: ${value}`)];
   const confirmation = context?.confirmation;
   const user = confirmation ? confirmation.user === 'confirmed' ? 'Confirmed' : 'Not confirmed' : 'Not recorded';
   const agent = confirmation ? {'not-run': 'Not performed', reproduced: 'Reproduced', inconclusive: 'Inconclusive', 'not-reproduced': 'Not reproduced'}[confirmation.agent]
@@ -105,7 +107,7 @@ export function renderBugNarrative(view, defect, edited, changed, {attachments =
     : 'No conclusive actual result was recorded.') : actual;
   const renderedActual = withImages(observed);
   const configuration = edited.configuration ?? view.freeze?.environment?.name;
-  return {actual: renderedActual, html: [
+  return {actual: renderedActual, references, html: [
     paragraph(edited.description?.trim() || edited.title || defect.title || 'Bug report'),
     section('Steps', (setup.length ? paragraph(`Before you start: ${setup.join('\n')}`) : '') + (numbered ? `<ol>${numbered}</ol>` : '')),
     section('Expected Result', prose(expected) + citation),
@@ -118,4 +120,27 @@ export function renderBugNarrative(view, defect, edited, changed, {attachments =
 
 export function executionBugSteps(scenario) {
   return (scenario?.steps ?? []).map(step => step.action).filter(Boolean);
+}
+
+export function draftMetadata(drafts, fp, defaults, title, {structuredFields = false} = {}) {
+  const input = drafts?.[fp] ?? {}; requireThat(input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).every(key => ['file', 'title', 'severity', 'priority', 'notes', 'description', 'prerequisites', 'steps', 'expected', 'actual', 'configuration', 'fields', 'omitFields'].includes(key)) && (input.file === undefined || typeof input.file === 'boolean'), `Invalid bug draft: ${fp}.`);
+  const generated = title.length <= 255 ? title : `${title.slice(0, 252).replace(/[\uD800-\uDBFF]$/, '')}...`;
+  const output = {title: input.title ?? generated, ...(input.severity === undefined ? {} : {severity: input.severity}), ...(input.priority === undefined ? {} : {priority: input.priority}), notes: input.notes ?? ''};
+  requireThat(typeof output.title === 'string' && output.title.trim() && output.title.length <= 255 && typeof output.notes === 'string' && output.notes.length <= 4000, `Invalid bug title or notes: ${fp}.`);
+  if (input.configuration !== undefined) {
+    requireThat(typeof input.configuration === 'string' && input.configuration.length <= 4000 && !/[\r\n\0]/.test(input.configuration), 'Invalid bug test configuration.');
+    output.configuration = input.configuration;
+  }
+  for (const name of ['description', 'expected', 'actual']) if (input[name] !== undefined) {requireThat(typeof input[name] === 'string' && input[name].length <= 16000, `Invalid bug draft ${name}.`); output[name] = input[name];}
+  for (const name of ['prerequisites', 'steps']) if (input[name] !== undefined) {requireThat(Array.isArray(input[name]) && input[name].length <= 100 && input[name].every(value => typeof value === 'string' && value.length <= 4000), `Invalid bug draft ${name}.`); output[name] = input[name];}
+  if (input.fields !== undefined) {requireThat(input.fields && !Array.isArray(input.fields) && Object.entries(input.fields).length <= 100 && Object.entries(input.fields).every(([name, value]) => /^[A-Za-z][A-Za-z0-9_.]{0,149}$/.test(name) && (structuredFields ? JSON.stringify(value).length <= 16000 : ['string', 'number', 'boolean'].includes(typeof value) && String(value).length <= 16000)), 'Invalid bug draft fields.'); output.fields = input.fields;}
+  if (input.omitFields !== undefined) {requireThat(Array.isArray(input.omitFields) && input.omitFields.length <= 100 && input.omitFields.every(name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_.]{0,149}$/.test(name)), 'Invalid omitted bug fields.'); output.omitFields = input.omitFields;}
+  return output;
+}
+
+export function executionBugEvidence(view, defect) {
+  return defect.occurrences.flatMap(occurrence => {
+    const run = view.runs.find(item => item.runId === occurrence.runId && item.state === 'ASSESSED');
+    return run.result.evidence.filter(record => record.kind === 'screenshot' && (record.identity.invocationId === defect.stepId || occurrence.evidenceIds.includes(record.id))).slice(0, 3).map(record => ({record, evidenceRoots: run.roots}));
+  });
 }

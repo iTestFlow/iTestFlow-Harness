@@ -1,148 +1,34 @@
 import {existsSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {createAdoClient, adoRequestFingerprint, adoReceiptEvents} from '../integrations/ado-client.mjs';
+import {adoRequestFingerprint, adoReceiptEvents} from '../integrations/ado-client.mjs';
 import {createAdoTestSource} from '../integrations/ado-source.mjs';
 import {createAdoTestManagement, prepareExecutionPublication} from '../integrations/ado-management.mjs';
-import {loadAdoConfiguration, adoId, adoGuid, workItemLinkId} from '../integrations/config.mjs';
+import {adoId, adoGuid, workItemLinkId} from '../integrations/config.mjs';
 import {fingerprint, keys, requireThat} from '../execution-core/data.mjs';
-import {escapeHtml} from '../reporting/render.mjs';
-import {bugScreenshots, renderBugNarrative} from './bug-narrative.mjs';
+import {bugMetadata, prepareBug, legacyBugOperation, verifyBug, workItem} from '../integrations/ado-bugs.mjs';
+import {draftMetadata, executionBugEvidence} from './bug-narrative.mjs';
 import {collectExecution, executionDefects, executionBugObservation, deliverableDefects, readVerifiedEvidence} from './report.mjs';
+import {createTrackerClient, trackerProvider, selectedTestManagement} from '../integrations/selection.mjs';
+import {createJiraBugs, reconcileJiraBugStory} from '../integrations/jira-bugs.mjs';
+import {checkJiraSourceRevisions} from '../integrations/jira-source.mjs';
+import {prepareExecutionRows} from '../integrations/publication.mjs';
+import {deliverNativeResults} from '../integrations/native-publication.mjs';
+import {aggregateSourceConditions} from './verdicts.mjs';
 import {checkSourceRevisions} from './source.mjs';
 import {EXECUTION_DOCUMENT, readBounded, writeJson, ownedFile} from './storage.mjs';
 import {withTransition} from './lock.mjs';
 import {consumerPath, packageRoot} from '../consumer-paths.mjs';
 import {digest} from '../execution-core/data.mjs';
-import {loadBugSchema, bugSchemaFingerprint, inspectBugFields, allowedFieldValue, equivalentFieldValue, validFieldType} from '../integrations/bug-fields.mjs';
+import {bugSchemaFingerprint, allowedFieldValue} from '../integrations/bug-fields.mjs';
 import {discoverWorkItems} from '../integrations/ado-discovery.mjs';
-import {normalizeParagraphSpacing} from '../integrations/ado-html.mjs';
 
-const workItem = async (client, id) => {const item = await client.read(`wit/workitems/${adoId(id)}?$expand=relations&api-version=7.1`); requireThat(adoId(item.id) === adoId(id) && Number.isInteger(item.rev) && item.rev > 0 && item.fields, 'Bug readback has an invalid identity.'); await client.requireWorkItemProject(item); return item;};
-const correlationTag = tag => /^harness-(?:defect|filing)-[a-f0-9]+$/i.test(tag);
 function ledger(roots, executionId, name) {const path = ownedFile(roots, executionId, `delivery/${name}.json`), bounds = name === 'bugs' ? {...EXECUTION_DOCUMENT, compact: true} : {}; return {path, value: existsSync(path) ? readBounded(path, bounds.maximum) : {version: 1, entries: []}, save(value) {writeJson(path, value, bounds);}};}
 export function acknowledgedId(roots, receipt, operation, key, requestFingerprint) {
   if (!receipt || !requestFingerprint) return undefined;
   return adoReceiptEvents({packageRoot, ...roots}, receipt).findLast(record =>
     record.event === 'acknowledged' && record.operation === operation && record.requestFingerprint === requestFingerprint)?.identity?.[key];
 }
-async function bugMetadata(client) {
-  return loadBugSchema(client, {refresh: true});
-}
-async function validatePath(client, group, path) {
-  if (!path) return;
-  const project = await client.projectIdentity(), parts = path.split('\\'); requireThat(parts[0].toLowerCase() === project.name.toLowerCase(), 'Bug path belongs to another project.');
-  const suffix = parts.slice(1).map(encodeURIComponent).join('/'), found = await client.cachedRead(`wit/classificationnodes/${group}${suffix ? `/${suffix}` : ''}?api-version=7.1`);
-  const nodeParts = typeof found.path === 'string' ? found.path.replace(/^\\/, '').split('\\') : [];
-  const structure = group === 'areas' ? 'area' : 'iteration';
-  requireThat(nodeParts[1]?.toLowerCase() === structure && [nodeParts[0], ...nodeParts.slice(2)].join('\\').toLowerCase() === path.toLowerCase(), 'ADO area/iteration path did not match.');
-}
-export function draftMetadata(drafts, fp, defaults, title) {
-  const input = drafts?.[fp] ?? {}; requireThat(input && typeof input === 'object' && !Array.isArray(input) && Object.keys(input).every(key => ['file', 'title', 'severity', 'priority', 'notes', 'description', 'prerequisites', 'steps', 'expected', 'actual', 'configuration', 'fields', 'omitFields'].includes(key)) && (input.file === undefined || typeof input.file === 'boolean'), `Invalid bug draft: ${fp}.`);
-  const generated = title.length <= 255 ? title : `${title.slice(0, 252).replace(/[\uD800-\uDBFF]$/, '')}...`;
-  const output = {title: input.title ?? generated, ...(input.severity === undefined ? {} : {severity: input.severity}), ...(input.priority === undefined ? {} : {priority: input.priority}), notes: input.notes ?? ''};
-  requireThat(typeof output.title === 'string' && output.title.trim() && output.title.length <= 255 && typeof output.notes === 'string' && output.notes.length <= 4000, `Invalid bug title or notes: ${fp}.`);
-  if (input.configuration !== undefined) {
-    requireThat(typeof input.configuration === 'string' && input.configuration.length <= 4000 && !/[\r\n\0]/.test(input.configuration), 'Invalid bug test configuration.');
-    output.configuration = input.configuration;
-  }
-  for (const name of ['description', 'expected', 'actual']) if (input[name] !== undefined) {requireThat(typeof input[name] === 'string' && input[name].length <= 16000, `Invalid bug draft ${name}.`); output[name] = input[name];}
-  for (const name of ['prerequisites', 'steps']) if (input[name] !== undefined) {requireThat(Array.isArray(input[name]) && input[name].length <= 100 && input[name].every(value => typeof value === 'string' && value.length <= 4000), `Invalid bug draft ${name}.`); output[name] = input[name];}
-  if (input.fields !== undefined) {requireThat(input.fields && !Array.isArray(input.fields) && Object.entries(input.fields).length <= 100 && Object.entries(input.fields).every(([name, value]) => /^[A-Za-z][A-Za-z0-9_.]{0,149}$/.test(name) && ['string', 'number', 'boolean'].includes(typeof value) && String(value).length <= 16000), 'Invalid bug draft fields.'); output.fields = input.fields;}
-  if (input.omitFields !== undefined) {requireThat(Array.isArray(input.omitFields) && input.omitFields.length <= 100 && input.omitFields.every(name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_.]{0,149}$/.test(name)), 'Invalid omitted bug fields.'); output.omitFields = input.omitFields;}
-  return output;
-}
-export {allowedFieldValue} from '../integrations/bug-fields.mjs';
-async function prepareBug(client, view, defect, revisions, metadata, drafts, retainedRequest) {
-  const defaults = client.configuration.bugs ?? {}, edited = draftMetadata(drafts, defect.fingerprint, defaults, defect.title), changed = revisions.find(item => item.caseId === defect.caseId);
-  const fields = {...defaults.fields, ...(defaults.tags?.length ? {'System.Tags': defaults.tags.join('; ')} : {}), ...edited.fields, [metadata.mappings.title]: edited.title};
-  let paths = {};
-  if (defaults.pathsFrom) {
-    requireThat(defaults.pathsFrom !== 'story' || view.source.scope.kind === 'story', 'pathsFrom:story requires story scope.');
-    const parent = await workItem(client, defaults.pathsFrom === 'story' ? view.source.scope.storyId : defect.caseId); paths = parent.fields;
-  }
-  for (const [name, configured] of [['System.AreaPath', defaults.areaPath], ['System.IterationPath', defaults.iterationPath]]) if (metadata.fields.some(field => field.referenceName === name)) fields[name] ??= configured ?? paths[name] ?? (await client.projectIdentity()).name;
-  if (defaults.assignedTo) fields['System.AssignedTo'] ??= defaults.assignedTo;
-  if (edited.priority !== undefined) fields['Microsoft.VSTS.Common.Priority'] = edited.priority;
-  if (edited.severity !== undefined) fields['Microsoft.VSTS.Common.Severity'] = edited.severity;
-  const attachments = (view.reportAttachments ?? executionBugEvidence(view, defect).map(item => item.record))
-    .filter(record => record.bytes <= (defaults.maxAttachmentBytes ?? 2 * 1024 * 1024));
-  requireThat(metadata.mappings.reproSteps || metadata.mappings.description, 'Configure an available bug narrative field mapping.');
-  const narrativeFields = [...new Set([metadata.mappings.reproSteps, metadata.mappings.description].filter(Boolean))];
-  // Only a request that already dispatched can retain the previous layout.
-  const legacy = retainedRequest && edited.configuration === undefined ? renderBugNarrative(view, defect, edited, changed, {legacy: true}) : null;
-  const retainedLegacy = legacy && narrativeFields.every(field => retainedRequest.body.some(entry => entry.path === `/fields/${field}` && entry.value === legacy.html));
-  const recordedObservation = !retainedLegacy && !view.reportContext && edited.actual === undefined ? executionBugObservation(view, defect) : '';
-  const {html, actual} = retainedLegacy ? legacy : renderBugNarrative(view, defect, edited, changed, {attachments, recordedObservation});
-  for (const name of narrativeFields) fields[name] = html;
-  for (const name of ['expected', 'actual']) if (metadata.mappings[name] && edited[name] !== undefined) {const spec = metadata.fields.find(field => field.referenceName === metadata.mappings[name]), value = name === 'actual' ? actual : edited[name]; fields[metadata.mappings[name]] = /^html$/i.test(spec?.type ?? '') ? `<pre>${escapeHtml(value)}</pre>` : value;}
-  for (const name of edited.omitFields ?? []) {requireThat(!Object.values(metadata.mappings).includes(name), 'Cannot omit bug narrative fields.'); delete fields[name];}
-  requireThat(!String(fields['System.Tags'] ?? '').split(';').some(tag => correlationTag(tag.trim())), 'Harness correlation tags are not supported. Review the proposed Tags field.');
-  const inspection = inspectBugFields(metadata, fields);
-  if (!inspection.ready) {const details = inspection.problems.map(problem => problem.code === 'allowed-value' ? `Bug field ${problem.field} is outside its allowed values.` : ['unavailable', 'read-only'].includes(problem.code) ? `Bug field ${problem.field} is unavailable or read-only.` : problem.code === 'required' ? `Required bug field ${problem.field} needs a supplied value or configured default.` : `${problem.field}:${problem.code}`); const error = new Error(`Bug fields need review: ${details.join(' ')}`); error.fieldProblems = inspection.problems; error.fieldReview = inspection.review; throw error;}
-  await validatePath(client, 'areas', fields['System.AreaPath']); await validatePath(client, 'iterations', fields['System.IterationPath']);
-  const body = Object.entries(fields).map(([name, value]) => ({op: 'add', path: `/fields/${name}`, value}));
-  // A dispatched request keeps its approved links across a change to the default.
-  if (retainedRequest) body.push(...retainedRequest.body.filter(row => row.path === '/relations/-'));
-  else if (defaults.storyLink !== false && view.source.scope.kind === 'story') {
-    const rel = defaults.storyLink === true || defaults.storyLink === 'related' ? 'System.LinkTypes.Related' : 'System.LinkTypes.Hierarchy-Reverse';
-    body.push({op: 'add', path: '/relations/-', value: {rel, url: `${client.configuration.organizationUrl}/_apis/wit/workitems/${view.source.scope.storyId}`}});
-  }
-  await client.validateWorkItem(metadata.type, body, {fresh: true});
-  const request = {route: `wit/workitems/$${encodeURIComponent(metadata.type)}?api-version=7.1`, method: 'POST', body};
-  const fieldSpecifications = metadata.fields.filter(field => Object.hasOwn(fields, field.referenceName)).map(({referenceName, type, isIdentity}) => ({referenceName, type, isIdentity}));
-  const executionAttachments = !view.reportAttachments && !retainedLegacy ? bugScreenshots(attachments).map(({id, name, kind, bytes, sha256}) => ({name: name ?? `${id}.png`, kind, bytes, sha256})) : [];
-  return {defect, type: metadata.type, request, fields, fieldSpecifications, schemaFingerprint: metadata.fingerprint, review: inspection.review, revisions: changed ?? null, executionAttachments};
-}
-
-// Older standalone reports retained the approved fields and relation choices separately.
-async function legacyBugOperation(client, row, view, preview) {
-  const original = preview?.bugs.find(bug => bug.fingerprint === row.fingerprint);
-  const {organizationUrl, project} = client.configuration;
-  if (!original || original.request || !row.bodyFingerprint || !Array.isArray(original.duplicates?.closed) ||
-      preview.destination.organizationUrl !== organizationUrl || preview.destination.project !== project || row.planHash !== fingerprint(original)) return;
-  const related = id => ({op: 'add', path: '/relations/-', value: {rel: 'System.LinkTypes.Related', url: `${organizationUrl}/_apis/wit/workitems/${adoId(id)}`}});
-  const body = [...Object.entries(original.fields).map(([name, value]) => ({op: 'add', path: `/fields/${name}`, value})), ...original.duplicates.closed.map(related)];
-  const candidates = view.source.scope.kind === 'story' ? [body, [...body, related(view.source.scope.storyId)]] : [body];
-  const route = `wit/workitems/$${encodeURIComponent(original.type)}?api-version=7.1`, method = 'POST';
-  const exact = candidates.find(patch => fingerprint(patch) === row.bodyFingerprint && adoRequestFingerprint(route, method, patch) === row.requestFingerprint);
-  if (!exact) return;
-  const schema = await loadBugSchema(client);
-  requireThat(schema.type === original.type, 'The approved legacy bug type differs from the configured type.');
-  return {type: original.type, request: {route, method, body: exact}, legacyPreview: original, fieldSpecifications: schema.fields,
-    organizationUrl, projectId: (await client.projectIdentity()).id, source: view.execution.freezeFingerprint};
-}
-
-async function verifyBug(client, operation, id, userConfirmed = false) {
-  const item = await workItem(client, id), project = await client.projectIdentity();
-  const verify = async target => {
-    await client.requireWorkItemProject(target);
-    requireThat(target.id === id && target.fields['System.WorkItemType']?.toLowerCase() === operation.type.toLowerCase(), 'Bug readback type or ID differs from the approved creation.');
-    for (const row of operation.request.body) {
-      if (row.path === '/relations/-') {
-        const linkId = workItemLinkId(row.value.url, client.configuration.organizationUrl, project);
-        requireThat(linkId && (target.relations ?? []).some(relation => relation.rel === row.value.rel && workItemLinkId(relation.url, client.configuration.organizationUrl, project) === linkId), 'Bug readback lacks an approved relationship.');
-        continue;
-      }
-      const name = row.path.slice('/fields/'.length), value = row.value;
-      const actual = target.fields[name], spec = operation.fieldSpecifications.find(field => field.referenceName === name);
-      const matches = name === 'System.Tags' ? String(value).split(';').map(tag => tag.trim()).filter(tag => tag && !(operation.legacyPreview && correlationTag(tag))).every(tag => String(actual ?? '').split(';').map(tag => tag.trim()).includes(tag))
-        : ['System.AreaPath', 'System.IterationPath'].includes(name) ? typeof actual === 'string' && actual.toLowerCase() === String(value).toLowerCase()
-        : spec && equivalentFieldValue(spec, value, actual);
-      const equivalentHtml = !matches && spec?.type?.toLowerCase() === 'html'
-        && typeof value === 'string' && typeof actual === 'string' && validFieldType(spec, value) && validFieldType(spec, actual)
-        && normalizeParagraphSpacing(value) === normalizeParagraphSpacing(actual);
-      requireThat(matches || equivalentHtml, `Bug field ${name} did not match its approved value at readback.`);
-    }
-  };
-  await verify(item);
-  if (userConfirmed && item.rev !== 1) {
-    const original = await client.read(`wit/workitems/${id}/revisions/1?$expand=relations&api-version=7.1`);
-    requireThat(original.rev === 1, 'The original bug revision could not be verified.');
-    await verify(original);
-  }
-  return item;
-}
-
+export {draftMetadata, allowedFieldValue};
 const terminalBug = row => row && ['COMPLETED', 'DUPLICATE'].includes(row.state);
 const attachmentUrl = (client, id) => `${client.configuration.organizationUrl}/_apis/wit/attachments/${id}`;
 const hasAttachment = (item, url) => (item.relations ?? []).some(relation => relation.rel === 'AttachedFile' && relation.url === url);
@@ -234,13 +120,7 @@ async function reconcileBugs(client, roots, executionId, view, options) {
   }
   return {mode: 'reconcile', executionId, bugs: journal.value.entries.map(bugOutcome), ...(candidateSearch ? {candidateSearch} : {})};
 }
-function executionBugEvidence(view, defect) {
-  return defect.occurrences.flatMap(occurrence => {
-    const run = view.runs.find(item => item.runId === occurrence.runId && item.state === 'ASSESSED');
-    return run.result.evidence.filter(record => record.kind === 'screenshot' && (record.identity.invocationId === defect.stepId || occurrence.evidenceIds.includes(record.id))).slice(0, 3).map(record => ({record, evidenceRoots: run.roots}));
-  });
-}
-async function attachEvidence(client, roots, delivery, row, prepared, view, save) {
+async function attachEvidence(client, roots, delivery, row, prepared, view, save, adapter) {
   row.attachments ??= [];
   const used = new Set(); let complete = true;
   const selected = view.reportAttachments
@@ -254,18 +134,32 @@ async function attachEvidence(client, roots, delivery, row, prepared, view, save
       }
       if (attachment.state === 'ATTACHED') continue;
       if (['DISPATCHING', 'UNCERTAIN'].includes(attachment.state)) {
-        recoverUpload(roots, attachment);
+        if (adapter) {
+          const id = acknowledgedId(roots, attachment.receipt, 'upload-attachment', 'attachmentId', attachment.requestFingerprint) ?? await adapter.recoverAttachment(row, record, attachment);
+          if (id) {attachment.id = id; attachment.state = 'UPLOADED';}
+          else attachment.state = 'UNCERTAIN';
+        } else recoverUpload(roots, attachment);
         if (!attachment.id && attachment.state !== 'INTENT') {complete = false; save(); continue;}
         save();
       }
       if (!attachment.id) {
         if (view.reportAttachments) consumerPath(roots, record.path);
         const bytes = readVerifiedEvidence(evidenceRoots, record), name = record.name ?? `${record.id}.png`;
-        attachment.receipt = delivery.receipt; attachment.state = 'DISPATCHING'; attachment.requestFingerprint = adoRequestFingerprint(`wit/attachments?fileName=${encodeURIComponent(name)}&api-version=7.1`, 'POST', bytes, true); save();
+        const request = adapter?.attachmentRequest(row, record, bytes);
+        attachment.receipt = delivery.receipt; attachment.state = 'DISPATCHING';
+        attachment.requestFingerprint = request ? adoRequestFingerprint(request.route, request.options.method, request.body, request.options.raw)
+          : adoRequestFingerprint(`wit/attachments?fileName=${encodeURIComponent(name)}&api-version=7.1`, 'POST', bytes, true);
+        save();
         let result;
-        try {result = await client.upload(delivery, bytes, name, {onIdentity(identity) {attachment.id = identity.attachmentId; attachment.state = 'UPLOADED'; save();}});}
+        const onIdentity = identity => {attachment.id = identity.attachmentId; attachment.state = 'UPLOADED'; save();};
+        try {result = request ? await delivery.write('upload-attachment', request.route, request.body, {...request.options, onIdentity}) : await client.upload(delivery, bytes, name, {onIdentity});}
         catch (error) {attachment.state = attachment.id ? 'UPLOADED' : error.delivery?.effect === 'not-executed' ? 'INTENT' : 'UNCERTAIN'; save(); return false;}
-        requireThat(adoGuid(result.id), 'Attachment upload returned an invalid identity.'); attachment.id = result.id;
+        if (adapter) attachment.id = adapter.attachmentIdentity(result);
+        else {requireThat(adoGuid(result.id), 'Attachment upload returned an invalid identity.'); attachment.id = result.id;}
+      }
+      if (adapter) {
+        await adapter.verifyAttachment(delivery, row, attachment, record);
+        attachment.state = 'ATTACHED'; save(); continue;
       }
       const url = attachmentUrl(client, attachment.id);
       const item = await workItem(client, row.workItemId);
@@ -285,16 +179,26 @@ async function attachEvidence(client, roots, delivery, row, prepared, view, save
 }
 
 async function fileBugs(client, roots, executionId, view, revisions, options) {
+  const adapter = trackerProvider(client) === 'jira' ? createJiraBugs(client) : undefined;
+  const journal = ledger(roots, executionId, 'bugs');
+  for (const row of journal.value.entries) {
+    const destination = row.operation?.destination;
+    requireThat(adapter ? destination && fingerprint(destination) === fingerprint(adapter.destination)
+      : !destination && (!row.operation?.organizationUrl || row.operation.organizationUrl === client.configuration.organizationUrl),
+    'Bug delivery belongs to another provider or destination. Resume using the original tracker.');
+  }
+  requireThat(!adapter || options.referenceId === undefined && options.confirmation === undefined, 'Jira cannot use an Azure ID confirmation or reference.');
   if (options.reconcile) {
     requireThat(!options.execute && !options.recreate, 'Reconciliation is read-only in ADO. Resume publication separately.');
+    if (adapter) return adapter.reconcile(journal, view, roots);
     return reconcileBugs(client, roots, executionId, view, options);
   }
   requireThat(options.confirmation === undefined, 'Use reconciliation to confirm a missing ADO ID.');
-  if (view.source.scope.kind === 'story') {
+  if (!adapter && view.source.scope.kind === 'story') {
     const story = await workItem(client, view.source.scope.storyId);
     if (!view.reportDefects) requireThat(Number.isSafeInteger(view.source.scopeRev) && story.rev === view.source.scopeRev, 'Executed story revision changed or is unavailable; capture and review current source before filing.');
   }
-  const journal = ledger(roots, executionId, 'bugs'), save = () => journal.save(journal.value), drafts = options.draftValues ?? (options.drafts ? readBounded(options.drafts) : {}), {defects, skipped} = view.reportDefects ? {defects: view.reportDefects, skipped: []} : deliverableDefects(view, options.include), prepared = [], filed = [];
+  const save = () => journal.save(journal.value), drafts = options.draftValues ?? (options.drafts ? readBounded(options.drafts) : {}), {defects, skipped} = view.reportDefects ? {defects: view.reportDefects, skipped: []} : deliverableDefects(view, options.include), prepared = [], filed = [];
   if (options.referenceId !== undefined) {
     requireThat(view.reportDefects && !journal.value.entries.some(row => row.state !== 'INTENT'), 'Reconcile the original bug delivery before changing it to an existing reference.');
     const {type} = await bugMetadata(client), item = await workItem(client, options.referenceId);
@@ -308,6 +212,16 @@ async function fileBugs(client, roots, executionId, view, revisions, options) {
   for (const defect of defects) {
     if (drafts[defect.fingerprint]?.file === false) {skipped.push({fingerprint: defect.fingerprint, reason: 'draft-excluded'}); continue;}
     const row = journal.value.entries.find(item => item.fingerprint === defect.fingerprint);
+    if (adapter) {
+      const current = row ?? {fingerprint: defect.fingerprint, state: 'INTENT', filingId: adapter.filingId(executionId, defect, view)};
+      metadata ??= await adapter.metadata();
+      const evidence = view.reportAttachments ?? executionBugEvidence(view, defect).map(item => item.record).filter(record => record.bytes <= (client.configuration.bugs?.maxAttachmentBytes ?? 2 * 1024 * 1024));
+      const approval = current.approval ?? options.approval ?? options.approvedPlan;
+      const batch = journal.value.entries.filter(entry => entry === current || approval && entry.approval === approval);
+      const item = await adapter.prepare(view, defect, revisions, metadata, drafts, current, {attachments: evidence, recordedObservation: view.reportContext ? '' : executionBugObservation(view, defect)}, batch);
+      prepared.push({...item, row, current, request: {route: 'issue', method: 'POST', body: item.body}, executionAttachments: evidence.map(({id, name, kind, bytes, sha256}) => ({name: name ?? `${id}.png`, kind, bytes, sha256}))});
+      continue;
+    }
     if (terminalBug(row)) {
       if (options.execute && options.reportHead) requireThat(row.operation?.reportHead ? row.operation.reportHead === options.reportHead : options.approvedPreview?.bugs[0] && row.planHash === fingerprint(options.approvedPreview.bugs[0]), 'Previously dispatched bug plan changed; the edited draft was not delivered.');
       filed.push(bugOutcome(row)); continue;
@@ -319,7 +233,7 @@ async function fileBugs(client, roots, executionId, view, revisions, options) {
   }
   const attachments = view.reportAttachments ?? [];
   for (const record of attachments) {consumerPath(roots, record.path); const bytes = readVerifiedEvidence({runRoot: roots.projectRoot}, record); requireThat(bytes.length <= (client.configuration.bugs?.maxAttachmentBytes ?? 2 * 1024 * 1024), 'Bug evidence exceeds the destination attachment bound.');}
-  const bugPreview = item => item.legacyPreview ?? {fingerprint: item.defect.fingerprint, type: item.type, fields: item.fields, request: item.request, review: item.review, schemaFingerprint: item.schemaFingerprint, revision: item.revisions, attachments: view.reportAttachments ?? item.executionAttachments};
+  const bugPreview = item => item.legacyPreview ?? {fingerprint: item.defect.fingerprint, type: item.type, fields: item.fields, request: item.request, ...(adapter ? {links: item.links, duplicates: item.duplicates} : {}), review: item.review, schemaFingerprint: item.schemaFingerprint, revision: item.revisions, attachments: view.reportAttachments ?? item.executionAttachments};
   const intent = bug => fingerprint({type: bug.type, request: bug.request, attachments: bug.attachments});
   const approvedBug = item => options.approvedPreview?.bugs.find(bug => bug.fingerprint === item.defect.fingerprint);
   const matchesApproved = item => {
@@ -328,7 +242,7 @@ async function fileBugs(client, roots, executionId, view, revisions, options) {
   };
   // Old receipts hash storyLink in the schema. Accept only a full original-plan match.
   for (const item of prepared) {
-    if (!item.row?.operation || item.row.state === 'INTENT' || item.row.planHash === fingerprint(bugPreview(item))) continue;
+    if (adapter || !item.row?.operation || item.row.state === 'INTENT' || item.row.planHash === fingerprint(bugPreview(item))) continue;
     const {storyLink, ...settings} = client.configuration.bugs ?? {};
     for (const value of [undefined, 'parent', 'related', true, false]) {
       const bugs = {...settings, ...(value === undefined ? {} : {storyLink: value})};
@@ -337,13 +251,25 @@ async function fileBugs(client, roots, executionId, view, revisions, options) {
     }
   }
   const preview = {mode: 'dry-run', executionId, revisions, skipped, bugs: prepared.map(bugPreview), ...(filed.length ? {completed: filed} : {})};
-  preview.planHash = fingerprint({executionId, revisions, skipped, bugs: preview.bugs, destination: {organizationUrl: client.configuration.organizationUrl, project: client.configuration.project}});
+  preview.planHash = fingerprint({executionId, revisions, skipped, bugs: preview.bugs, destination: adapter?.destination ?? {organizationUrl: client.configuration.organizationUrl, project: client.configuration.project}, ...(adapter ? {source: view.execution.freezeFingerprint} : {})});
   if (!options.execute) return preview;
-  if (options.approvedPlan && prepared.length) requireThat(options.approvedPlan === preview.planHash || prepared.every(matchesApproved) && options.approvedPreview.planHash === options.approvedPlan
+  if (adapter) requireThat((options.approvedPlan ?? options.approval) === preview.planHash, 'Approved bug preview changed or missing. Review and approve the exact plan.');
+  else if (options.approvedPlan && prepared.length) requireThat(options.approvedPlan === preview.planHash || prepared.every(matchesApproved) && options.approvedPreview.planHash === options.approvedPlan
     && options.approvedPreview.destination.organizationUrl === client.configuration.organizationUrl && options.approvedPreview.destination.project === client.configuration.project, 'Approved bug preview changed; review and approve the updated plan.');
   for (const item of prepared) {
-    const row = item.row ?? {fingerprint: item.defect.fingerprint, state: 'INTENT'};
+    const row = item.current ?? item.row ?? {fingerprint: item.defect.fingerprint, state: 'INTENT'};
     const {request} = item, requestFingerprint = adoRequestFingerprint(request.route, request.method, request.body), itemPlanHash = fingerprint(bugPreview(item));
+    if (adapter) {
+      const saveCreated = () => {if (!item.row) {journal.value.entries.push(row); item.row = row;} save();};
+      const delivery = await adapter.ensureBug(item, row, {save: saveCreated, source: view.execution.freezeFingerprint, planHash: itemPlanHash, requestFingerprint, approval: preview.planHash, roots});
+      if (delivery) {
+        const attached = await attachEvidence(client, roots, delivery, row, item, view, save, adapter);
+        if (attached) {delivery.verified({issueKey: row.workItemId}); delivery.finish();}
+        row.state = attached ? 'COMPLETED' : 'ATTACHMENTS_PENDING'; save();
+      }
+      filed.push({fingerprint: row.fingerprint, state: row.state, id: row.workItemId ?? null});
+      continue;
+    }
     if (item.legacyPreview) requireThat(fingerprint(item.legacyPreview.attachments) === fingerprint(attachments), 'Approved legacy bug attachments changed.');
     if (row.state !== 'INTENT') {
       requireThat(row.requestFingerprint === requestFingerprint && (row.planHash === itemPlanHash || row.intent === intent(bugPreview(item)) || matchesApproved(item) && row.planHash === fingerprint(approvedBug(item))), 'Previously dispatched bug plan changed; reconcile the original report before another delivery.');
@@ -413,9 +339,12 @@ export function publicationIndexes(view, points, counters = {}, {bugs = [], revi
   for (const change of revisions) index.revisions.set(change.caseId, change);
   return index;
 }
-async function publishResults(client, roots, executionId, view, revisions, options) {
-  requireThat(view.source.scope.kind === 'suite', 'Story executions file bugs; publishing results requires suite scope.');
-  const {planId, suiteId} = view.source.scope, journal = ledger(roots, executionId, 'publications'), save = () => journal.save(journal.value), points = await client.list(`test/Plans/${planId}/Suites/${suiteId}/points?api-version=7.1`, 'offset'), suppliedPoints = options['point-map'] ? readBounded(options['point-map']) : {};
+async function publishResults(client, roots, executionId, view, revisions, options, nativeManagement) {
+  const jira = view.source.provider === 'jira';
+  requireThat(jira || view.source.scope.kind === 'suite', 'Story executions file bugs; publishing results requires suite scope.');
+  requireThat(!jira || !options['point-map'], 'Jira publication uses native case/execution identities, not Azure test points.');
+  const {planId, suiteId} = view.source.scope, journal = ledger(roots, executionId, 'publications'), save = () => journal.save(journal.value), points = jira ? [] : await client.list(`test/Plans/${planId}/Suites/${suiteId}/points?api-version=7.1`, 'offset'), suppliedPoints = options['point-map'] ? readBounded(options['point-map']) : {};
+  if (jira && options['new-run']) requireThat(!journal.value.entries.some(entry => entry.state !== 'COMPLETED'), 'Reconcile unfinished publication before starting another result delivery.');
   let pointIds = {}, omitted = [], row = options['new-run'] ? undefined : journal.value.entries.at(-1);
   const bugJournal = ledger(roots, executionId, 'bugs'), index = publicationIndexes(view, points, {}, {bugs: bugJournal.value.entries, revisions});
   requireThat(suppliedPoints && typeof suppliedPoints === 'object' && !Array.isArray(suppliedPoints) && Object.keys(suppliedPoints).every(caseId => view.source.cases.some(tc => String(tc.id) === caseId)), 'Point selections contain cases outside captured scope.');
@@ -424,16 +353,17 @@ async function publishResults(client, roots, executionId, view, revisions, optio
     if (index.legacyCases.has(tc.id)) {omitted.push({caseId: tc.id, reason: 'legacy-evidence'}); return false;}
     if (!options['include-changed'] && index.revisions.has(tc.id)) {omitted.push({caseId: tc.id, reason: 'source-changed'}); return false;}
     const candidates = index.points.get(tc.id) ?? [], selected = Object.hasOwn(suppliedPoints, tc.id) ? candidates.filter(point => adoId(point.id) === adoId(suppliedPoints[tc.id])) : candidates;
-    if (!selected.length) {omitted.push({caseId: tc.id, reason: 'no-test-point'}); return false;} requireThat(selected.length === 1, 'Ambiguous test point; provide --point-map.');
+    if (!jira && !selected.length) {omitted.push({caseId: tc.id, reason: 'no-test-point'}); return false;} requireThat(jira || selected.length === 1, 'Ambiguous test point; provide --point-map.');
     if (!(index.scenarios.get(tc.id) ?? []).some(scenario => scenario.selectedRunId && (scenario.state === 'ASSESSED' || scenario.status === 'FAIL'))) {omitted.push({caseId: tc.id, reason: 'no-verdict'}); return false;}
-    pointIds[tc.id] = adoId(selected[0].id); return true;
+    if (!jira) pointIds[tc.id] = adoId(selected[0].id); return true;
   });
   if (!eligible.length && !row?.inputs) return {mode: options.execute ? 'no-op' : 'dry-run', executionId, cases: [], omitted, revisions};
   const eligibleIds = new Set(eligible.map(tc => tc.id)), selectedRuns = new Set(view.scenarios.map(item => item.selectedRunId));
   let scope = view.source.scenarios.filter(scenario => eligibleIds.has(scenario.caseId)), selected = view.runs.filter(run => run.state === 'ASSESSED' && eligibleIds.has(index.caseByScenario.get(run.scenarioId)) && (run.result.status === 'FAIL' || selectedRuns.has(run.runId))), comments = {};
   for (const tc of eligible) {
     const scenarios = index.scenarios.get(tc.id) ?? [], methods = scenarios.reduce((sum, scenario) => ({checked: sum.checked + scenario.methods.checked, observed: sum.observed + scenario.methods.observed, mixed: sum.mixed + scenario.methods.mixed}), {checked: 0, observed: 0, mixed: 0}), bugIds = index.bugIds.get(tc.id) ?? [], current = index.revisions.get(tc.id);
-    comments[tc.id] = `Harness manual; checked=${methods.checked}; observed=${methods.observed}; mixed=${methods.mixed}; bugs=${bugIds.join(',') || 'none'}; revision=${tc.rev}/${current?.current ?? tc.rev}${current ? '; SOURCE CHANGED' : ''}`.slice(0, 400);
+    const revision = jira ? tc.revision : tc.rev;
+    comments[tc.id] = `Harness manual; checked=${methods.checked}; observed=${methods.observed}; mixed=${methods.mixed}; bugs=${bugIds.join(',') || 'none'}; revision=${revision}/${current?.current ?? revision}${current ? '; SOURCE CHANGED' : ''}`.slice(0, 400);
   }
   let inputs = {scenarioIds: scope.map(item => item.id), runIds: selected.map(item => item.runId), comments, pointIds, omitted, revisions};
   if (row?.inputs) {
@@ -442,6 +372,10 @@ async function publishResults(client, roots, executionId, view, revisions, optio
     requireThat(scope.length === scenarioIds.size && selected.every(item => item?.state === 'ASSESSED'), 'Stored publication inputs are missing or no longer assessable.');
     requireThat(scope.every(item => !index.legacyCases.has(item.caseId)), 'Legacy browser evidence cannot resume publication.');
     comments = inputs.comments; pointIds = inputs.pointIds; omitted = inputs.omitted;
+  }
+  if (jira) {
+    const publication = prepareExecutionRows(selected.map(item => item.result), scope, comments);
+    return publishJiraResults(nativeManagement, roots, executionId, view, {journal, save, row, inputs, publication, selected, scope, omitted, revisions}, options);
   }
   const publication = prepareExecutionPublication(selected.map(item => item.result), scope, comments), management = createAdoTestManagement(client), preview = await management.publish({publication, planId, suiteId, pointIds, points, name: row?.name ?? 'Manual execution preview'});
   if (!options.execute) return {...preview, executionId, omitted, revisions};
@@ -457,16 +391,72 @@ async function publishResults(client, roots, executionId, view, revisions, optio
   const result = await management.publish({publication, planId, suiteId, pointIds, points, execute: true, name: row.name, ...(row.runId ? {resumeRunId: row.runId} : {}), onReceipt(receipt) {row.receipt = receipt; if (!row.runId) row.state = 'DISPATCHING'; save();}, onIdentity(identity) {row.runId = adoId(identity.runId); row.state = 'IDENTIFIED'; save();}});
   row.runId = result.runId; row.state = 'COMPLETED'; save(); return {...result, executionId, omitted, revisions};
 }
+export function jiraStepResults(item, scope, selected) {
+  return item.stepIds.map((_id, index) => {
+    const position = index + 1 + (item.setupSteps ?? 0), keys = new Set(scope.filter(scenario => scenario.caseId === item.id).flatMap(scenario => scenario.expectations.filter(expected => expected.step === position).map(expected => expected.key)));
+    const conditions = [], latest = new Map(), failures = new Set();
+    for (const run of selected) {
+      const relevant = run.conditions.filter(condition => keys.has(condition.key));
+      conditions.push(...relevant);
+      for (const group of aggregateSourceConditions(relevant)) {
+        if (group.status === 'FAIL') failures.add(group.key);
+        latest.set(group.key, group.conditions.every(condition => condition.status === 'NOT_EVALUATED') ? 'NOT_EVALUATED' : group.status);
+      }
+    }
+    const statuses = [...keys].map(key => failures.has(key) ? 'FAIL' : latest.get(key) ?? 'NOT_EVALUATED');
+    const outcome = statuses.includes('FAIL') ? 'FAIL' : statuses.includes('INDETERMINATE') ? 'REVIEW_REQUIRED' : !statuses.length || statuses.includes('NOT_EVALUATED') ? 'NOT_RUN' : statuses.every(status => status === 'PASS') ? 'PASS' : 'REVIEW_REQUIRED';
+    return {outcome, actual: `Harness assessed ${outcome}; evidence=${[...new Set(conditions.flatMap(condition => condition.evidenceIds))].join(',') || 'none'}`.slice(0, 2000)};
+  });
+}
+async function publishJiraResults(management, roots, executionId, view, state, options) {
+  const {journal, save, inputs, publication, selected, scope, omitted, revisions} = state; let {row} = state;
+  const selection = view.source.scope.selection;
+  const groupId = options.group ?? (selection.kind === 'execution' || management.provider === 'zephyr-scale' && selection.kind === 'suite' ? selection.id : undefined);
+  requireThat(typeof groupId === 'string' && groupId, 'Select an existing native execution/cycle with --group before publishing Jira results.');
+  requireThat(!row || row.groupId === groupId, 'Publication destination changed; reconcile the original delivery first.');
+  if (row) requireThat(row.nativePlan && row.nativePlanFingerprint === fingerprint(row.nativePlan), 'Stored Jira publication plan changed; preserve it for recovery.');
+  const number = row?.number ?? journal.value.entries.length + 1;
+  const marker = row?.nativePlan.marker ?? 'pom-harness-' + fingerprint({executionId, number, groupId, inputs, publication}).slice(0, 48);
+  const statuses = options.statusValues ?? (options.statuses ? readBounded(consumerPath(roots, options.statuses)) : undefined);
+  const stepStatuses = options.stepStatusValues ?? (options['step-statuses'] ? readBounded(consumerPath(roots, options['step-statuses'])) : undefined);
+  const mapping = fingerprint({statuses: statuses ?? null, stepStatuses: stepStatuses ?? null});
+  if (row && (statuses || stepStatuses)) requireThat(row.mapping === mapping, 'Result status mapping differs from the stored approval.');
+  const plan = row?.nativePlan ?? await management.prepareResults({groupId, marker, statuses, stepStatuses, automated: false,
+    results: publication.map(item => ({caseId: item.caseId, outcome: {SKIPPED: 'NOT_RUN', NEEDS_REVIEW: 'REVIEW_REQUIRED'}[item.status] ?? item.status, comment: item.comment,
+      steps: jiraStepResults(view.source.cases.find(value => value.id === item.caseId), scope, selected)}))});
+  const approved = fingerprint({source: view.execution.sourceFingerprint, destination: view.source.scope, plan});
+  const preview = {mode: 'dry-run', executionId, fingerprint: approved, plan, omitted, revisions};
+  if (!options.execute) return preview;
+  requireThat(options.approval === approved, 'Explicit publication approval must match the exact native result preview.');
+  if (!row) {row = {number, groupId, mapping, state: 'INTENT', inputs, nativePlan: plan, nativePlanFingerprint: fingerprint(plan), identities: []}; journal.value.entries.push(row); save();}
+  return deliverNativeResults(management, {roots, row, save, plan, approved, preview, beforeWrite() {
+    requireThat(fingerprint(inputs.revisions) === fingerprint(revisions), 'Source changed after approval. Reconcile before sending any missing results.');
+  }});
+}
 export async function deliverExecution(roots, executionId, command, options = {}, dependencies = {}) {
   return withTransition(roots, () => deliverOwned(roots, executionId, command, options, dependencies), {key: `delivery-${executionId}`, attempts: 1, ...(dependencies.inventory ? {inventory: dependencies.inventory} : {})});
 }
-async function deliverOwned(roots, executionId, command, options, {client: provided} = {}) {
+async function deliverOwned(roots, executionId, command, options, dependencies = {}) {
   const view = collectExecution(roots, executionId); requireThat(!view.integrityFailures.length, `Integrity failure blocks delivery; rerun ${view.integrityFailures.join(', ')}.`);
-  requireThat(view.source.scope.kind !== 'local', 'Local executions have no tracker destination. Review defects locally and use the separate bug-report preview and approval workflow.');
-  const client = provided ?? createAdoClient({...loadAdoConfiguration(roots), roots});
-  requireThat(client.configuration.organizationUrl === view.source.organizationUrl && client.configuration.project.toLowerCase() === view.source.project.toLowerCase(), 'ADO destination differs from captured source.');
-  if (command === 'file-bugs' && options.reconcile) return fileBugs(client, roots, executionId, view, [], options);
-  const revisions = await checkSourceRevisions(view.source, createAdoTestSource(client));
+  if (view.source.provider === 'local' && command === 'publish-results') return {mode: 'local', executionId, cases: view.scenarios.map(({caseId, status, state}) => ({caseId, status, state})), detail: 'Results remain in the local execution history and report.'};
+  requireThat(view.source.provider !== 'local' || options.provider === 'jira', 'Local executions have no tracker destination. Use the separate bug-report preview and approval workflow.');
+  const sourceProvider = view.source.provider === 'jira' ? 'jira' : view.source.provider === 'local' ? undefined : 'ado';
+  requireThat(command === 'file-bugs' || options.provider === undefined || options.provider === sourceProvider, 'Result publication uses the captured test source provider.');
+  const client = createTrackerClient(roots, {...dependencies, provider: options.provider ?? sourceProvider});
+  const sourceClient = sourceProvider && trackerProvider(client) !== sourceProvider ? dependencies.sourceClient ?? createTrackerClient(roots, {...dependencies, client: undefined, provider: sourceProvider}) : client;
+  let management, revisions = [];
+  if (view.source.provider === 'jira') {
+    requireThat(sourceClient.configuration.siteUrl === view.source.scope.siteUrl && sourceClient.configuration.project === view.source.scope.project, 'Jira source differs from captured source.');
+    const checked = command === 'file-bugs' ? await reconcileJiraBugStory(sourceClient, view.source, ledger(roots, executionId, 'bugs').value.entries) : view.source;
+    management = selectedTestManagement(roots, sourceClient, dependencies); revisions = await checkJiraSourceRevisions(checked, management, sourceClient);
+  } else if (view.source.provider !== 'local') {
+    requireThat(sourceClient.configuration.organizationUrl === view.source.organizationUrl && sourceClient.configuration.project.toLowerCase() === view.source.project.toLowerCase(), 'ADO source differs from captured source.');
+    if (command === 'file-bugs' && options.reconcile) return fileBugs(client, roots, executionId, view, [], options);
+    revisions = await checkSourceRevisions(view.source, createAdoTestSource(sourceClient));
+  } else if (options.story) {
+    requireThat(trackerProvider(client) === 'jira', 'An explicit local story destination currently requires Jira.');
+    view.bugStory = {provider: 'jira', siteUrl: client.configuration.siteUrl, project: client.configuration.project, id: options.story};
+  }
   writeJson(ownedFile(roots, executionId, 'delivery/revisions.json'), {version: 1, sourceFingerprint: view.execution.sourceFingerprint, checkedAt: new Date().toISOString(), revisions});
-  return command === 'file-bugs' ? fileBugs(client, roots, executionId, view, revisions, options) : publishResults(client, roots, executionId, view, revisions, options);
+  return command === 'file-bugs' ? fileBugs(client, roots, executionId, view, revisions, options) : publishResults(client, roots, executionId, view, revisions, options, management);
 }

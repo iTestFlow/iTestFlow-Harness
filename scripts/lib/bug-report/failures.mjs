@@ -1,10 +1,12 @@
 import {consumerPath} from '../consumer-paths.mjs';
-import {data, fingerprint, keys, requireThat} from '../execution-core/data.mjs';
+import {data, digest, fingerprint, keys, requireThat} from '../execution-core/data.mjs';
 import {readBounded} from '../execute/storage.mjs';
 import {collectExecution, executionDefects, deliverableDefects} from '../execute/report.mjs';
 import {automationReportView} from '../generation/report.mjs';
 import {generationSource, readReportingObservations} from '../generation/reporting-context.mjs';
 import {adoStoryToSource, adoSuiteToSource} from '../integrations/ado-source.mjs';
+import {jiraCasesToSource} from '../integrations/jira-source.mjs';
+import {jiraFetchScope} from '../integrations/compatibility.mjs';
 
 function adoReference(scenario, snapshot) {
   const refs = (scenario.externalReferences ?? []).filter(ref => ref.system.toLowerCase() === 'ado');
@@ -22,6 +24,28 @@ function adoReference(scenario, snapshot) {
       ...(snapshot.storyId ? {storyId: snapshot.storyId, storyRev: snapshot.storyRev} : {})}});
   }
   return {references, sourceGaps: []};
+}
+
+function jiraReference(scenario, snapshot) {
+  const refs = (scenario.externalReferences ?? []).filter(ref => ['xray', 'zephyr-scale'].includes(ref.system.toLowerCase()));
+  if (!refs.length) return {references: [], sourceGaps: []};
+  const gap = {references: [], sourceGaps: ['Original Jira test and story versions are unavailable; select the pre-execution fetch manifest with jiraSnapshot.']};
+  if (!snapshot) return gap;
+  requireThat(snapshot.provider === 'jira' && snapshot.sourceFingerprint === digest(JSON.stringify(jiraFetchScope(snapshot))), 'Original Jira manifest fingerprint changed.');
+  const neutral = jiraCasesToSource(snapshot.cases, snapshot), references = [];
+  for (const ref of refs) {
+    const index = neutral.scenarios.findIndex(row => row.externalReferences.some(item => item.system === ref.system && item.id === ref.id));
+    const original = neutral.scenarios[index], tc = snapshot.cases[index];
+    requireThat(original && fingerprint({title: original.title, steps: original.steps, externalReferences: original.externalReferences}) === fingerprint({title: scenario.title, steps: scenario.steps, externalReferences: scenario.externalReferences}), 'Original Jira snapshot does not match the executed automation source.');
+    if (snapshot.selection.kind === 'story' && (!snapshot.story || snapshot.story.id !== snapshot.selection.id)) return gap;
+    references.push({provider: 'jira', caseId: tc.id, jira: {scope: {kind: 'jira', siteUrl: snapshot.siteUrl, project: snapshot.project, projectId: snapshot.projectId, testManagement: snapshot.testManagement, ...(snapshot.region ? {region: snapshot.region} : {}), selection: snapshot.selection},
+      memberIds: snapshot.cases.map(row => row.id), cases: [{id: tc.id, nativeId: tc.nativeId, stepIds: tc.steps.map(step => step.id), revision: tc.revision, nativeFingerprint: tc.fingerprint}], ...(snapshot.story ? {story: snapshot.story} : {}), externalReferences: original.externalReferences}});
+  }
+  return {references, sourceGaps: []};
+}
+function nativeReferences(scenario, adoSnapshot, jiraSnapshot) {
+  const ado = adoReference(scenario, adoSnapshot), jira = jiraReference(scenario, jiraSnapshot);
+  return {references: [...ado.references, ...jira.references], sourceGaps: [...ado.sourceGaps, ...jira.sourceGaps]};
 }
 
 /** Reassess native records before the agent classifies failures. No ADO or test execution. */
@@ -56,7 +80,7 @@ export async function reviewRunFailures(roots, input) {
     }
   } else {
     requireThat(run.workflow === 'automate-test', 'Select execute-test or automate-test for failure review.');
-    keys(run, ['workflow', 'sourceId', 'source', 'selected', 'notes', 'observed', 'adoSnapshot'], 'automation bug review');
+    keys(run, ['workflow', 'sourceId', 'source', 'selected', 'notes', 'observed', 'adoSnapshot', 'jiraSnapshot'], 'automation bug review');
     requireThat(run.selected === undefined || run.source, 'Case selection requires a source.');
     const observed = run.observed ? await readReportingObservations(roots, run.observed) : null;
     const view = await automationReportView(roots, {...(run.sourceId ? {sourceId: run.sourceId} : {}),
@@ -65,13 +89,14 @@ export async function reviewRunFailures(roots, input) {
       ...(observed ? {reporting: {source: observed.assessment.source, observed: observed.assessment}} : {})});
     source = view.source;
     const adoSnapshot = run.adoSnapshot ? readBounded(consumerPath(roots, run.adoSnapshot)) : null;
+    const jiraSnapshot = run.jiraSnapshot ? readBounded(consumerPath(roots, run.jiraSnapshot)) : null;
     binding = {sourceId: view.sourceId, selectedSourceFingerprint: view.selectedSourceFingerprint, status: view.status, rounds: view.rounds, greens: view.greens, environment: view.environment, cases: view.cases, observations: observed?.fingerprint ?? null};
     const failed = row => row.status === 'FAIL' || row.observedStatus.split(', ').includes('FAIL') || row.history.some(previous => previous.caseStatus === 'FAIL');
     findings = view.cases.filter(row => failed(row) || !['PASS', 'READY', 'SKIPPED'].includes(row.status)).map(row => {
       const scenario = source.scenarios.find(item => item.id === row.id);
       return {id: `generation-${fingerprint({source: source.id, caseId: row.id}).slice(0, 20)}`, caseId: row.id, scenarioId: row.id, title: row.title,
         status: row.status, eligible: failed(row), reason: row.reason, observedStatus: row.observedStatus, history: row.history,
-        steps: scenario.steps.map(step => step.action), expected: row.expectations, ...adoReference(scenario, adoSnapshot), evidence: []};
+        steps: scenario.steps.map(step => step.action), expected: row.expectations, ...nativeReferences(scenario, adoSnapshot, jiraSnapshot), evidence: []};
     });
   }
   const review = data({version: 1, run, source, binding, findings});
