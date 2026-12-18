@@ -2,7 +2,19 @@
 
 ## Unreleased
 
-- Reuse verified locators and prefer exact accessible roles or labels after stable authored IDs. Reviewed page maps now support both strategies. The convention checker warns about inline role, label and test ID calls in page actions and validations. (#201)
+## 4.8.0 — Direct Markdown cases and accessible locators
+
+### Upgrade actions
+
+- Download the 4.8.0 archive and checksum from the same release, verify SHA-256, and rerun setup in each consumer project.
+- To run or automate cases from a Markdown file, start from `docs/templates/test-cases.md` and keep its table format. Existing JSON and Azure DevOps sources keep working without changes.
+- Expect new convention warnings for inline `getByRole`, `getByLabel` and `getByTestId` calls in page actions and validations. Move them into locator definitions when you next edit those pages.
+
+### Changes
+
+- Load test cases from a local Markdown file or directory, with optional exact IDs in the requested order. Manual execution and Playwright generation both accept reviewed design tables and need no tracker configuration or credentials for standalone files. The loader rejects ambiguous expectations, credential literals, duplicate or missing IDs, unsupported tables and unsafe paths. Replay reads the frozen selection under a new execution ID. (#203, #208)
+- Reuse verified locators and prefer exact accessible roles or labels after stable authored IDs. Reviewed page maps now support both strategies. The convention checker warns about inline role, label and test ID calls in page actions and validations. (#201, #207)
+- Recognize an existing user-level ChaosEngine Core install in the README, getting-started guide and setup output, and link to its one-command installation instructions. (#202)
 
 ## 4.7.0 — Reviewed page maps, test design and repair budgets
 
