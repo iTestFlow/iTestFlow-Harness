@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 5.0.0 — Jira Cloud workflows and test-management adapters
+
+### Upgrade actions
+
+- Download the 5.0.0 archive and checksum from the same release, verify SHA-256, and rerun setup in each consumer project.
+- Azure DevOps projects need no configuration change. Existing Azure settings, numeric IDs, saved state and compatibility scripts keep working, and Azure stays the default provider when it is configured.
+- To use Jira Cloud, add a `jira` section to `.harness/integrations.json` and choose Xray Cloud, Zephyr Scale Cloud or no test-management plugin. Merge the new `JIRA_*`, `XRAY_*` and `ZEPHYR_*` keys from the installed `.env.example` into your ignored `.env`, fill only the credentials you selected, then run `npx --no pom-harness check --add-env-keys` followed by `npx --no pom-harness check`. See `docs/tracker-providers.md` for the configuration and its limits.
+- Jira Server and Data Center are not supported. This release targets Jira Cloud.
+
+### Changes
+
+- Select Azure DevOps or Jira Cloud, and for Jira choose Xray Cloud, Zephyr Scale Cloud or no test-management plugin. The existing workflow scripts and skills share provider adapters, and commands that accept `--provider ado|jira` override the configured default. Saved source and approval bindings keep their provider and destination when the default changes. (#23, #137)
+- Use Jira for context capture and refresh, requirements, comments and mentions, bug reports with evidence, native case design and editing, manual execution and result publication, automation identity and status, and source-bound tracker and report links. Jira without a plugin uses local cases and results with Jira stories, comments and bugs.
+- Check native case fields before approval. Xray reads current Jira create and edit metadata and the native Test type. Zephyr Scale needs a complete administrator-reviewed field schema bound to the site and project because its public API does not expose field definitions.
+- Preview every write exactly, keep durable receipts, read each write back, and recover interrupted writes. Uncertain writes are not replayed.
+- Jira Cloud, Xray Cloud and Zephyr Scale Cloud behavior is verified against offline fixtures modeled on the official API contracts, not against live tenants. Live compatibility checks remain optional community work tracked in #23.
+
 ## 4.8.0 — Direct Markdown cases and accessible locators
 
 ### Upgrade actions
