@@ -1,23 +1,39 @@
 # iTestFlow Harness
 
-Conventions, skills and tools that help Claude Code and Codex write and maintain
-Playwright/TypeScript Page Object Model test automation in your project. Start
-from local scenarios, Azure DevOps, Xray or Zephyr Scale cases, explore the application, then obtain
-reviewed code and two scoped green runs. You can also execute these cases manually
-and produce verified reports without generating automation.
+iTestFlow helps Claude Code and Codex design, run and maintain tests in your
+project. Automate a case with Playwright and TypeScript using the Page Object
+Model, independent review and two passing runs. You can also execute the case
+manually and get a verified report without generating automation.
+
+Start with **local Markdown or JSON**, **Azure DevOps Test Plans**, or **Jira Cloud
+with Xray or Zephyr Scale**. The harness reads these sources into a
+[common scenario format](docs/PIPELINE.md#1-source). Markdown is optional.
+With Jira alone, keep cases and results local and link cases to Jira stories.
+
+![iTestFlow selects a local case, explores checkout, generates a Playwright test, reviews three checks and reports two passing runs.](docs/assets/itestflow-workflow.gif)
+
+This example uses [TC-002](docs/templates/test-cases.md) from a Markdown file.
+Applying an expired discount should show an error and leave the $20 subtotal
+unchanged. To try it, save the sample as `checkout.md`, configure `qa` for a
+matching checkout and give Claude Code or Codex this prompt.
+
+```text
+/automate-test local checkout.md selected TC-002 on qa
+```
 
 The harness fits teams starting a test project or extending an existing one. It
 preserves your code and customizations, keeps test data outside business classes,
-and organizes UI, API and database testing into clear layers. Choose Azure or Jira
-with Xray, Zephyr Scale or no plugin using the same scripts and skills. In no-plugin
-mode, Jira handles stories and bugs while cases/results stay local. See
-[tracker providers](docs/tracker-providers.md). **Jira Cloud, Xray Cloud and Zephyr Scale Cloud
-are not yet live-validated.** See the [offline checks and compatibility limits](docs/tracker-providers.md#validation-and-native-limits).
+and organizes UI, API and database testing into clear layers.
+
+See [tracker providers](docs/tracker-providers.md) for setup options. **Jira Cloud,
+Xray Cloud and Zephyr Scale Cloud are not yet live-validated.** See the
+[offline checks and compatibility limits](docs/tracker-providers.md#validation-and-native-limits).
 
 Version: [VERSION](VERSION); changes and upgrade
 actions: [CHANGELOG.md](CHANGELOG.md).
 
 [Get started](#get-started) · [Workflow and phases](#harness-workflow-and-phases) ·
+[Test maintenance](#diagnose-and-repair-existing-tests) ·
 [Documentation](#documentation) · [Validation and releases](#validation-and-releases)
 
 ## Expected automation structure
@@ -136,6 +152,17 @@ conflict recovery and rollback.
 
 ## Harness workflow and phases
 
+### From a requirement to a maintained test
+
+The checkout example follows one rule through [requirements analysis](docs/requirements-analysis.md),
+impact analysis, planning, [case design](docs/test-case-design.md), manual execution,
+automation and maintenance. Choose the workflows you need. You can start with
+an existing case and go straight to automation.
+
+![A team reviews the expired-discount rule, plans coverage, designs and executes TC-002, automates it and investigates a later change to the checkout button.](docs/assets/itestflow-lifecycle.gif)
+
+### Automation phases
+
 After installation and configuration, automation follows these phases. Local
 scenarios and configured Azure/Jira cases use the same workflow.
 
@@ -159,6 +186,8 @@ prepare, refine, freeze, execute and report flow without generating POM code.
 
 ## Choose your first workflow
 
+### Plan coverage and assess changes
+
 Ask **"Plan a two-day testing cycle from these requirements, risks and capacity."**
 The [test-planning skill](docs/test-planning.md) produces a versioned scope, strategy,
 feasibility and criteria plan. Planning is optional and performs no execution or
@@ -169,12 +198,7 @@ retest?"** or use `/impact-analysis local <selected-change.md>`. The
 [change impact analysis](docs/impact-analysis.md) workflow identifies affected areas
 and recommends regression scope without running tests or repairing automation.
 
-Maintain existing failed, flaky, changed or blocked cases with
-`/maintain-test cases <ids> from <run-or-report> on qa`, or select a local source,
-suite or story. Choose **diagnose only** for findings and next actions, or **diagnose
-and fix** to continue with supported repairs, review and verification. The
-[maintenance workflow](docs/maintenance.md#choose-the-requested-outcome) preserves
-the same evidence, history and budgets for both outcomes.
+### Automate test cases
 
 Generate durable automation from local scenarios or configured Azure/Jira plugin cases:
 
@@ -188,6 +212,8 @@ Generate durable automation from local scenarios or configured Azure/Jira plugin
 Required cleanup follows scenario intent and ownership. The
 [automation workflow](docs/PIPELINE.md) covers the commands and gates behind
 the phases above.
+
+### Execute cases manually
 
 For live manual execution, select a [Markdown file or directory](docs/configuration.md#markdown-test-cases),
 a local JSON source, an ADO suite or story, or native Xray or Zephyr Scale cases. Copy the
@@ -207,6 +233,22 @@ Both execution and automation finish with an offline HTML report: a case-outcome
 chart, a status-filtered case list, and visible failure/blocker reasons with known next
 actions. See [case reports](docs/reporting.md#case-results-and-blocker-notes), including
 reports for cases that stop before execution or generated tests exist.
+
+### Diagnose and repair existing tests
+
+Use `/maintain-test cases <ids> from <run-or-report> on qa` for failed, flaky,
+changed or blocked cases. You can also select a local source, suite or story.
+Choose **diagnose only** to get findings and next steps, or **diagnose and fix**
+to continue with a supported repair. The [maintenance workflow](docs/maintenance.md#choose-the-requested-outcome)
+preserves the original evidence, history and
+[repair budgets](docs/PIPELINE.md#repair-budgets-and-user-approval).
+
+In this example, the checkout button changed from **Apply** to **Redeem**.
+The agent confirms that the discount rule still holds, updates the page
+locator and keeps all three checks. The repair needs independent review and
+two fresh passing runs.
+
+![TC-002 fails on a renamed button. The agent checks the trace and affected tests, repairs the locator and verifies the reviewed change twice.](docs/assets/itestflow-maintenance.gif)
 
 ## Documentation
 
