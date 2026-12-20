@@ -41,15 +41,16 @@ The renderer reads the HTML template from the installed package and writes only 
 ```
 npx --no pom-harness tracker                       # fold history → render the report
 npx --no pom-harness tracker --sync --dry-run      # preview a pipeline sync (ALWAYS first)
-npx --no pom-harness tracker --sync                # append live _verify-state.json diffs as one event, then render
+npx --no pom-harness tracker --sync                # append status diffs as one event, then render
 npx --no pom-harness tracker --archive             # also keep a timestamped copy under reports/tracker/archive/
 npx --no pom-harness tracker --json                # machine-readable summary (for loops/agents)
 ```
 
-`--sync` maps source-bound Azure/Jira pipeline state (`_verify-state.json` alongside
-its matching native manifest), or local generation receipts, to tracker status:
-`passed`/generation `READY`→done · `fixme`/`blocked`→blocked ·
-`failed` at the 3-round cap→blocked, else doing · `pending-confirmation`→doing. A case
+`--sync` reads native compatibility `_verify-state.json` alongside the matching
+manifest for a source-bound Azure/Jira registry: `passed`→done · `fixme`/`blocked`→blocked ·
+`failed` at the legacy three-round cap→blocked, else doing · `pending-confirmation`→doing.
+For a local registry, bound generation receipts map `READY`→done, `BLOCKED`/`FAIL`→blocked,
+and other reported states→doing. A case
 whose folders disagree is skipped with a warning. It never touches cases under
 a `manual` ruling, and never overrides a history event newer than the verify-state
 file (team rulings outrank stale pipeline state — skips are warned). Run `--dry-run`
@@ -98,8 +99,8 @@ event (one event, note = "imported <name>'s export of <date>").
   local source ID; native sync also checks source fingerprints. Preserve unresolved
   blockers, exhausted repair budgets and manual rulings.
 
-- Suite-level pipeline state and NEEDS-HUMAN queue → `scripts/harness-metrics.mjs`
-  (reads the same `_verify-state.json`; this skill renders the plan-scope view).
+- `metrics` reads the legacy Azure suite/story state and NEEDS-HUMAN queue.
+  Use `generate status` for current candidate readiness.
 - Filing the bug itself is out of scope; this skill only registers the filed
   bug's id/severity/blocked-cases in the registry.
 - Tracker data edits ride the normal branch & PR law like every other change.

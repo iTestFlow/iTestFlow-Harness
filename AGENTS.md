@@ -1,8 +1,10 @@
 # For AI agents
 
-This is the **Playwright POM Harness** — a portable, versioned Claude Code harness
-(convention skill library + lifecycle hooks + ADO pipeline scripts) for
-Playwright/TypeScript Page-Object-Model test-automation repos.
+**iTestFlow Harness** supports Claude Code and Codex across requirements, test
+planning and design, manual execution, reporting, automation and maintenance.
+It uses Playwright/TypeScript with a composition-based Page Object Model and
+supports Azure DevOps and Test Plans, Jira Cloud with optional Xray Cloud or
+Zephyr Scale Cloud, and local Markdown or JSON cases.
 
 If you are an AI agent asked to install, configure or update this harness in a project:
 follow the **"For AI agents"** section of [README.md](README.md) exactly. It resolves one

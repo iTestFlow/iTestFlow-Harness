@@ -166,8 +166,9 @@ and absence/restoration postconditions; they earn no scenario coverage in hooks.
 Ordinary actions perform; validation methods (prefixed `verify`, placed last under
 `///// Validations`) assert. Mixing them makes actions unreusable in negative
 tests (a `login()` that asserts success can never test a failed login) and
-hides the oracle from the spec. No `expect()` of any kind inside an action —
-rely on Playwright's auto-waiting for readiness, not manual visibility checks.
+hides the oracle from the spec. Keep `expect()` out of ordinary actions. Native
+auto-waiting checks actionability. Application readiness such as hydration needs
+an application-specific signal when the interaction depends on it.
 Everything assertion-shaped routes to
 [validation-methods](../../validation-methods/SKILL.md).
 

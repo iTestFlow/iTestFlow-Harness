@@ -509,13 +509,13 @@ npx --no pom-harness tracker --json
 npx --no pom-harness metrics --json
 ```
 
-Run from the consumer or pass project-root. Inspect sync dry-run first. Suite/story
-verification maps passed→done, fixme/blocked→blocked, failed at repair cap→blocked
-(otherwise doing), pending-confirmation→doing. Conflicts/manual rulings/newer history
-are skipped with warnings. Sync appends events and renders; archive adds a dated copy.
-Native sync requires a matching source-bound manifest and verification fingerprint;
-local sync reads the bound generation receipts. Generation READY still requires
-independent review and two scoped green runs.
+Run from the consumer or pass `--project-root`. Preview sync before appending events.
+Native compatibility sync maps `_verify-state.json`: passed→done, fixme/blocked→blocked,
+failed at the legacy three-round cap→blocked (otherwise doing), pending-confirmation→doing.
+Source-bound native registries require a matching manifest and verification fingerprint.
+Local registries use bound generation receipts: READY→done, BLOCKED/FAIL→blocked,
+other reported states→doing. Sync skips conflicts, manual rulings and newer history
+with warnings. Archive adds a dated copy.
 
 Events use ISO at, source, explanatory note and set entries for todo/doing/done/blocked,
 optionally assign registered owners. Done requires two scoped greens. Filed bugs are
@@ -526,8 +526,10 @@ Browser clicks are local triage reset by regeneration; assignees persist unless 
 overrides them. To persist exported browser changes, translate them into a dated
 history event with evidence. Never treat generated HTML as project truth.
 
-Metrics reads verification/drift/review histories, showing coverage (passed+fixme),
-rounds/greens, classifications, NEEDS-HUMAN and drift flags at three entries/element.
+Metrics reads legacy Azure suite/story verification and review/drift records. It
+shows legacy coverage (passed+fixme), rounds/greens, classifications, NEEDS-HUMAN
+and drift flags at three entries per element. Use `generate status` for current
+candidate readiness.
 Malformed files warn/skip, absent state gives empty sections, exit is 0; metrics is
 triage, not success gating. Manual execution creates no tracker events.
 

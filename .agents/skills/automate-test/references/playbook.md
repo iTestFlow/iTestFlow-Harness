@@ -16,21 +16,17 @@ Missing facts are reported, not guessed. Existing helpers and fixed parameterize
 definitions remain valid; no catalog migration is required. Imported team resources
 are immutable sources for derived assets.
 
-The sections below retain the existing ADO-specific workflow for compatibility.
-They do not establish that the later neutral executor or generation integration is
-implemented. M3's validated local scope is loading, configuration and refinement input.
-The approved plan keeps sequential execution as the default until bounded parallel
-execution is separately implemented and validated.
+Local Markdown and JSON use the current neutral generation workflow above.
+This playbook retains the earlier Azure DevOps artifact layout for compatibility.
 
 # Automate-Test Playbook
 
 ## Compatibility scope
 
-This document preserves historical ADO artifacts and conventions. For current execution, generation, repair budgets and verification use [automation workflow](../../../../docs/PIPELINE.md). AgenTeX, catalog migration, automatic restoration and parallel execution are not prerequisites. Current environment capabilities authorize ordinary permitted operations.
-
-The phases in execution order. Each phase states its **inputs**, **exact
-commands**, **outputs**, and **failure handling**. State lives on disk (§8), so any
-phase can be re-entered idempotently.
+The numbered sections describe the historical Azure DevOps layout. For active
+execution, repair budgets, verification and delivery, follow the
+[automation workflow](../../../../docs/PIPELINE.md). Inspect existing artifacts for
+migration or compatibility and reconcile uncertain effects before replay.
 
 ---
 
@@ -45,7 +41,7 @@ phase can be re-entered idempotently.
 | PAT | script exits 1 with a clear message if `AZURE_PAT` / `AZURE_DEVOPS_EXT_PAT` missing in `.env` | Ask the user to fill `.env` (never ask them to paste the PAT in chat) |
 | Browser exploration (EXPLORE only) | `npx --no pom-harness check` reports `browser exploration` ready | Rerun `npx --no pom-harness setup`, which downloads the browser for the CLI the harness ships with |
 | Playwright deps (VERIFY only) | `npx --no pom-harness check` reports `generation verification` ready | Install the versions it names — use the registry approved for the consumer project |
-| Conventions linter clean | `npx --no pom-harness check-conventions` | New FAILs on an untouched tree mean someone bypassed the hooks — surface to the user |
+| Conventions linter clean | `npx --no pom-harness check-conventions` | Report new violations and check the relevant diff and baseline |
 
 The PAT needs **Work Items: Read & Write**, **Test Management: Read & Write** (both
 verified in this project), and **Code: Read & Write** for PR creation.
@@ -68,7 +64,7 @@ when a case turns out riskier than its suite name suggested.
 ### 0c. Branch — before anything touches a file
 
 All pipeline work rides a purposefully-named feature branch; **nothing is ever
-committed to or pushed to master directly** (repo rule, hook-enforced). In order
+committed to or pushed to master directly** (repository rule, with optional advisory hooks). In order
 (Bash tool — the `&&` chains are not PowerShell 5.1 syntax):
 
 1. **Dirty tree is a STOP.** `git status --porcelain` must be empty; anything else
@@ -321,37 +317,15 @@ decision), never a third silent loop. Only an APPROVE verdict releases VERIFY.
 
 ---
 
-## 5. VERIFY — run the generated spec until honestly green, twice in a row
+## 5. VERIFY — current verification and legacy state
 
-From the repo root (data files are CWD-relative), non-interactive:
+Use [current verification](../../../../docs/PIPELINE.md#8-verify) for two
+independent scoped processes on the same reviewed candidate. The verifier sets
+zero retries. On failure, use [maintenance](../../../../docs/maintenance.md) to
+classify the outcome, verify unblock conditions and plan the repair before
+resuming. Keep scoped diagnostic runs separate from verification evidence.
 
-```powershell
-$env:AUTO_ALLURE_OPEN='false'; $env:PW_TEST_HTML_REPORT_OPEN='never'; npx playwright test tests/<Feature>Tests.spec.ts --project=chromium
-```
-
-(Bash: `AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test …`.
-Without those vars the HTML report server BLOCKS the terminal and the Allure report
-pops open a browser window after every run.)
-
-**Green means green twice (2026-08-24 ruling).** A single passing run proves the
-script works once; it does not prove the tests are reusable. Greens are counted **per
-case**: a case earns a green each time a run EXECUTES it and it passes — a sibling's
-failure, a `fixme` skip, or a terminal-red sibling never blocks it. After the spec
-first passes, run the SAME command once more with no intervening edits — the
-confirmation run (sanctioned and required; the guard only warns about identical FAILED
-reruns, never a rerun after a pass). When a terminal-failing sibling makes a
-full-spec pass impossible, confirm the remaining cases with the guard-sanctioned
-variation `-g "<test title>"` — a `-g` run still executes and greens the selected
-case. Green-earning runs use retries 0 (the chromium project's local default): a
-result that passed only on retry (Playwright reports it "flaky") is NOT a green —
-classify it. Pass-then-fail
-⇒ classify the failure (the data-reusability row below is the usual culprit), fix,
-and re-earn both greens; if the confirmation run fails on a no-edit classification
-(environment), the case is BLOCKED — once the environment is restored, re-enter with
-a varied command (`-g "<title>"`), which satisfies the guard and still counts toward
-greens. The confirmation run never consumes a fix round.
-
-For each failure, classify before touching anything:
+Historical Azure classifications in `_verify-state.json`:
 
 | Class | Signal | Action |
 |---|---|---|
@@ -359,45 +333,14 @@ For each failure, classify before touching anything:
 | Data reusability (script-defect family) | passed an earlier run, now fails with already-exists / duplicate / unique-constraint / leftover-record symptoms — typically on the confirmation run | Fix via the test-data reusability ladder (practice 8): per-case + per-run unique data → API/DB seed-and-cleanup (consult `resources/apisCollections/` / `resources/Queries/`) → GUI cleanup in teardown under design-conventions §4a ONLY when no lower-layer path exists (flag it in the PR). Record as `script-defect` with note `data-reusability: …` |
 | App defect | EXPLORE phase saw the same failure on the manual path | Keep the assertion and failure; prepare an editable draft through [bug-report](../../bug-report/SKILL.md); link a verified existing/filed issue only |
 | Environment | connectivity, credentials, seed API down | Report BLOCKED to the user; do not "fix" the test around it |
-| Unclassifiable | EXPLORE was skipped, no manual-path data | After the final round, reproduce the failing step once manually in a scratch playwright-cli session: reproduces → app defect; doesn't → report UNCLASSIFIED with both hypotheses |
+| Unclassifiable | EXPLORE was skipped, no manual-path data | Retain unresolved cause and evidence. Investigate through the current maintenance workflow |
 
-**Track rounds on disk.** Keep `execution-tests/ado-suite-<suiteId>/_verify-state.json` — per
-TC id: fix rounds used, consecutive greens, classification, last run result
-(`{ "sourceFingerprint": "<from the verified _suite.json>", "cases": { "<tcId>": { "status":
-"passed|failed|blocked|fixme|pending-confirmation", "rounds": n, "greens": n,
-"classification": "app-defect|script-defect|environment|unclassified",
-"note": "…" } } }` — the exact contract `scripts/publish-ado-results.mjs`
-consumes; use those classification values verbatim, the marking logic matches on
-them). `greens` counts consecutive runs in which the CASE executed and passed since
-the last behavior-file edit affecting its spec; a case that passed its latest run but
-holds `greens: 1` is recorded `"status": "pending-confirmation"` (incomplete: publication is refused until the selected scope is verified); record
-`"status": "passed"` ONLY when `greens ≥ 2` (the rerun-reusability gate). A failure
-of the case, or an edit to its behavior files — its spec, its paired data JSON, or
-any `pages/`/`apis/`/`dbs/`/`utils/` file (conservatively: any such edit resets the
-whole spec's greens; documentation and `resources/Queries/README.md` /
-`resources/apisCollections/README.md` index/ledger edits never do) — resets its
-`greens` to 0. A state file without a `greens` field is
-legacy single-green state — re-earn the confirmation run before treating its
-`passed` as terminal. The cap is **at most 3 fix rounds per test, cumulative across
-sessions and `/loop` iterations** (read the file before fixing, update it after
-every run); confirmation runs never count as fix rounds; a TC at 3 recorded rounds
-whose case STILL FAILS is terminal — report it, never retry it (a case whose third
-fix worked keeps its free confirmation run: rounds stay 3, greens proceed 1 → 2).
-Terminal cases — 3 rounds exhausted and still failing, blocked-environment,
-app-defect awaiting triage, unclassified — form the **NEEDS-HUMAN QUEUE**, derived
-live from `_verify-state.json` by `npx --no pom-harness metrics` (no separate
-ledger to maintain): a terminal case is never retried, it is queued for a human.
-Debugging aids: `--headed`, `-g "<test title>"`, `--trace on`.
-Hard rules: never weaken/delete a validation to pass, never add `waitForTimeout`,
-never mark `test.skip` just to go green. Remaining failures are REPORTED as failures
-— a red report that tells the truth beats a green one that lies.
-
-**Red flags — stop and classify instead of rerunning a FAILURE** when you catch any
-of these in your own reasoning about a red run: "should pass now", "probably the
-environment", "probably flaky", "close enough". (The current advisory guard warns about
-rerunning an identical failed `playwright test` command with no intervening edit.)
-The one sanctioned "one more run to be sure" is the required confirmation run after a
-PASS — that is the reusability gate, not flake-chasing.
+Legacy `execution-tests/ado-suite-<suiteId>/_verify-state.json` records a source
+fingerprint and each case's `status`, `rounds`, `greens`, `classification` and
+`note`. A single green meant `pending-confirmation`. Compatibility publication
+still requires two scoped greens for `passed`. `metrics` reads legacy terminal
+states for triage. Current repair budgets, approvals and status come from
+`generate status` and generation history. Preserve assertions and failed results.
 
 **Every locator repair proposes a drift entry**: record `old → new + cause + date`
 in `.harness/knowledge-candidates/ui/`; review and sanitize before appending to the
@@ -409,9 +352,8 @@ not unlucky.
 
 ## 6. DELIVER & REPORT
 
-Generated code is not delivered until it is merged and ADO reflects reality. The
-delivery chain, in order — each step's failure is reported to the user, never
-silently skipped:
+These are the historical Azure delivery artifacts. For active delivery, use the
+[selected provider's preview, approval and recovery contract](../../../../docs/tracker-providers.md#deliver-and-recover).
 
 1. **Lint gate**: `npx --no pom-harness check-conventions --changed` must show 0 new FAILs
    (--changed includes staged and untracked files).
@@ -433,8 +375,8 @@ silently skipped:
    delivery convention — `git ls-files execution-tests/` is empty, and no suite delivery ever
    commits an `execution-tests/ado-suite-*/` folder. This file is therefore local-only, NOT a
    committed/versioned artifact — its content reaches the PR only via the
-   description matrix + the posted comment thread (step 5 below). framework-review
-   still cross-checks it against the spec, just locally, never from a git diff.
+   description matrix or a separately authorized PR comment. The legacy framework
+   review cross-checks the local file against the spec.
 3. **Commit ONLY the pipeline's artifacts** on the `automation/ado-suite-<suiteId>-*`
    branch: the generated `tests/` / `pages/` / `apis/` /
    `dbs/` / `resources/testData/` files, `.harness/knowledge/ui/` updates, and the
@@ -481,10 +423,9 @@ silently skipped:
    valid assertion correctly detecting a real bug counts as automated; team ruling
    2026-08-22). Script-defect and environment failures are never marked. The team's
    rule is that a case is "Automated" only once its script is on master. Record
-   `"markedAutomated": true` in `_suite.json` afterwards. **Resume
-   contract**: a session that finds `pr` recorded but no `markedAutomated` checks
-   the PR's merge status and runs this step if merged; a session ending before merge
-   hands the user this exact command as the remaining step in its final message.
+   `"markedAutomated": true` in `_suite.json` after confirming the write. On resume,
+   verify the merge and reconcile existing delivery receipts. Preview the marking
+   operation and obtain explicit authorization before writing.
 
 **Report to the user** (also the PR description's source):
 - Render and share the standard QA report with its Summary and Defects companions.
@@ -510,8 +451,6 @@ silently skipped:
 - The suite's NEEDS-HUMAN QUEUE (`npx --no pom-harness metrics`): every
   terminal case — rounds exhausted, blocked, app-defect awaiting triage,
   unclassified — listed by TC id so none hides in the run report.
-- Optionally generate the interactive dashboard: `/extent-report` over the recorded
-  explore run.
 
 **Learning step (closes every pipeline — run at session end regardless of merge
 state).** Scan the run for durable knowledge and route each item once. The
@@ -525,54 +464,33 @@ tell the user to fix it at the source. "Nothing durable this run" is a valid res
 
 ---
 
-## 7. Looping until green (`/loop` integration)
+## 7. Resume after a failure
 
-For long convergence (flaky app, many cases), the user can hand the verify loop to
-the loop skill:
-
-```
-/loop /automate-test <planId>/<suiteId> verify
-```
-
-Each iteration re-enters this pipeline at VERIFY. **In loop mode the `verify`
-keyword's continue-through-DELIVER rule is suspended: each iteration ends after
-updating `_verify-state.json`.** DELIVER runs exactly once, after
-`TERMINAL — matrix converged` (as the terminal iteration's tail, or as a fresh
-`/automate-test <ids> deliver`); outcome publishing is once-per-pipeline opt-in,
-never per-iteration. **At VERIFY entry read `_verify-state.json` first**: when every
-case is green with `greens ≥ 2` (the rerun-reusability gate) or terminally classified
-(fixme'd app defect, BLOCKED, or round cap reached with the case still failing),
-print `TERMINAL — matrix converged` and make NO further runs or edits. A case at
-`greens: 1` (`pending-confirmation`) is NOT terminal — the iteration's job is its
-confirmation run; when a terminal-red sibling blocks a full-spec pass, confirm the
-remaining cases with `-g "<title>"` runs (greens count per executed case). In
-`/loop` dynamic mode that line is the stop condition — end the loop; in
-fixed-interval mode tell the user to stop it. The 3-round cap is cumulative via
-`_verify-state.json`, so a loop iteration never re-earns fix attempts on a terminal
-test. Deliberate flake-retries inside a loop must vary the command (the guard's
-sanctioned forms: `--retries=1` or `-g "<title>"`) — an identical failed command
-with no intervening edit violates the workflow; the current hook is advisory.
+Preserve the failed attempt and follow [repair and recovery](../../../../docs/PIPELINE.md#repairs).
+Resume from `generate status`. Keep uncertain effects and cleanup open until
+reconciled. Command variations and Playwright retries do not release the failed
+candidate gate or earn a green.
 
 ---
 
 ## 8. State on disk (resume rules)
 
-| Phase considered done when | Artifact |
+Use this inventory to interpret existing Azure records. Current resumption uses
+[neutral generation state](../../../../docs/PIPELINE.md#where-state-lives).
+
+| Historical phase | Compatibility artifact |
 |---|---|
 | BRANCH | current branch is `automation/ado-suite-<suiteId>-*` (never master) |
 | FETCH | `execution-tests/ado-suite-<suiteId>/_suite.json` exists (with ≥1 case) |
 | REFINE | every spec in the suite folder ends with a `## Refinement log` section, and every prose precondition is resolved per [prerequisite-dictionary.md](prerequisite-dictionary.md) (seed steps, GUI-chain expansion, or NEEDS-FIXTURE) |
 | EXPLORE | Assessed exploration has a verified frozen [automation workflow generation handoff](../../../../docs/PIPELINE.md), preserving each source expectation and its evidence; missing evidence requires scoped exploration before generation |
 | GENERATE | every file in `_suite.json.resolvedSpecFiles` exists and, across them, every manifest tms id appears in an `allure.tms` call (grep `tests/*.spec.ts` before declaring a partial), AND the framework-review verdict is APPROVE |
-| VERIFY | `_verify-state.json` shows every case green with `greens ≥ 2` (two consecutive passing runs — the rerun-reusability gate) or terminally classified; a fresh session with no such file runs the spec (twice when green) to establish state |
+| VERIFY | `_verify-state.json` shows every case green with `greens ≥ 2` (two consecutive passing runs — the rerun-reusability gate) or records a terminal classification |
 | DELIVER | PR exists for the branch (`_suite.json.pr` records its id/url); outcomes published when the user opted in; `--mark-automated` run only after merge |
 
-No phase keyword in the arguments → start at the first incomplete phase. `refetch`
-forces phase 1 (refined specs survive it unless `--force`, and the fetch script
-carries the pipeline keys — `explore`, `resolvedSpecFiles`, `pr`, `markedAutomated`
-— forward automatically; diff the new `_suite.json` against the old one, report what
-changed in ADO, and redo REFINE only for changed cases). `refine` forces phase 2
-over the existing fetch.
+Legacy refetch preserves refined specs unless `--force` is supplied and carries
+forward `_suite.json` keys such as `explore`, `resolvedSpecFiles`, `pr` and
+`markedAutomated`. Assess source changes before reusing any refinement.
 
 M12 compatibility: configure the optional ADO adapter in the consumer; see
 [ADO configuration and receipts](../../../../docs/azure-devops.md). All external writes

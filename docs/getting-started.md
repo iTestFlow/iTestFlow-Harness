@@ -8,8 +8,8 @@ application-specific automation. See [architecture](architecture.md) for both la
 
 Use Node 24, git, and Claude Code or Codex. Setup can add a minimal Playwright
 starter to a new project or preserve an existing framework. You need access to
-the application and only the API, database or Azure DevOps services your scenarios use.
-Local automation does not require Azure DevOps.
+the application and any API, database or tracker services your workflow uses.
+Local Markdown and JSON cases can run without a tracker.
 
 ## Install with an agent
 
@@ -52,8 +52,8 @@ The first profile starts with empty target lists. Add target definitions and
 environment references together before execution. Rerunning setup with a different
 mode does not silently change an existing profile.
 
-Use your existing user-level installation of ChaosEngine Core, or follow the
-[one-command install instructions](https://github.com/ShaftHQ/chaos-engine#one-command-install).
+For optional user-level ChaosEngine Core, see its
+[installation instructions](https://github.com/AutomatestHQ/chaos-engine#one-command-install).
 
 ## What setup adds
 
@@ -115,7 +115,7 @@ does not prove connectivity or successful application execution. A link is also
 not proof that a host loaded a skill: confirm discovery in the actual host. Reload
 skills in Claude Code or restart Codex if discovery needs refreshing.
 
-For automation, start with one small local source or configured ADO suite/story:
+For automation, start with a small local source or configured Azure or Jira plugin cases:
 
 ```text
 /automate-test local .harness/sources/<name>.json on qa
@@ -145,7 +145,9 @@ in that order. For the consumer's Playwright tests:
 npx playwright install --with-deps chromium
 ```
 
-Map CI secrets to the same variable names used locally. The setup skill can adapt
+Playwright runs the specs without an AI host. Harness-assisted reporting and the
+optional convention check use the installed package. Map CI secrets to the same
+variable names used locally. The setup skill can adapt
 the supplied GitHub Actions or Azure Pipelines templates while preserving existing
 steps; setup does not enable a pipeline automatically.
 
@@ -219,7 +221,7 @@ Restoration replays previous files and link targets; it runs `npm ci` only when 
 lockfile existed before the setup run. For a deliberate version rollback, preserve
 your current work, detach managed links with `npx --no pom-harness unlink`, restore
 the reviewed dependency/lockfile/archive state, then run `npm ci` and readiness again.
-Keep the current generation history. Generation records written as version 2 changes
-require a harness release that reads that format.
+Keep the current generation history. Version 2 generation records require a
+harness release that reads that format.
 The [setup playbook](../.agents/skills/harness-setup/references/playbook.md) owns
 the detailed recovery procedure.

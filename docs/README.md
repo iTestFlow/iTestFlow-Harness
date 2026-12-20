@@ -4,7 +4,7 @@ For a quick introduction, see the [harness workflow and phases](../README.md#har
 in the main README.
 
 Start with [getting started](getting-started.md) to install and configure the
-Playwright POM Harness in your own project. The [architecture guide](architecture.md)
+iTestFlow Harness in your own project. The [architecture guide](architecture.md)
 explains how the harness and the automation it helps you author fit together.
 
 ## Adopt and use

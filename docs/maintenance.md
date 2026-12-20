@@ -237,9 +237,10 @@ Preserve the exact source binding and native/local identity described in
   A manual PASS alone does not meet that condition.
 - Preserve manual/non-automatable rulings and newer team decisions.
 
-Legacy `tracker --sync` reads `_verify-state.json` only: preview with `--dry-run`
-before applying. Neutral generation uses an explicit append-only event based on
-`generate status` and its receipts; do not manufacture a legacy verify-state file.
+Preview `tracker --sync` with `--dry-run`. Local registries can sync their bound
+generation receipts. Native Azure or Jira registries sync compatibility state from
+`_verify-state.json`. For current neutral generation in those registries, append a
+tracker event based on `generate status` and its receipts.
 Regenerate the tracker and read its summary. Local sources without a plan retain
 their maintenance report and generation history. External bug/result delivery
-requires separate authorization through the existing ADO workflow.
+requires separate authorization through the selected provider workflow.

@@ -1,4 +1,4 @@
-# Playwright POM Harness
+# iTestFlow Harness
 
 Conventions, skills and tools that help Claude Code and Codex write and maintain
 Playwright/TypeScript Page Object Model test automation in your project. Start
@@ -71,7 +71,7 @@ This repository supplies the reusable harness. Its internal tests and examples
 are separate from the application tests in your project.
 
 ```text
-Playwright-Harness/
+iTestFlow-Harness/
 ├── .agents/skills/                 # Canonical conventions and workflow skills
 │   └── <skill>/                    # SKILL.md, references and optional templates
 ├── .claude/skills/                 # Compatibility entrypoints for the same library
@@ -104,8 +104,8 @@ You need **Node 24**, git, and Claude Code or Codex. Open your project and ask:
 1. **"Install the harness from https://github.com/iTestFlow/iTestFlow-Harness."**
    The agent resolves one release, verifies its checksum and runs setup. Review
    the diff. Reload skills in Claude Code or restart Codex if discovery needs refreshing.
-   Use your existing user-level installation of ChaosEngine Core, or follow the
-   [one-command install instructions](https://github.com/ShaftHQ/chaos-engine#one-command-install).
+   For optional user-level ChaosEngine Core, see its
+   [installation instructions](https://github.com/AutomatestHQ/chaos-engine#one-command-install).
 2. **"Here is my project information; configure the harness and use it."**
    Supply application URLs and environments, plus any API/DB targets you need.
    The agent asks whether runs may change data in each environment, records the

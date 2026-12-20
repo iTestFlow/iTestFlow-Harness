@@ -16,10 +16,16 @@ Run the package privacy, secret, provenance and publication checks together. The
 diagnostics intentionally omit matching text. They are useful automated checks, not
 proof that every possible private fact was detected. Review release contents manually.
 
-The current Claude hooks are advisory and fail open. The example API/DB utilities
-are not a security sandbox or the planned future executors. Review their capture and
-retry behavior before using real systems. Reporters and native browser traces may
-include values that are not present in step titles.
+The optional Claude Code and Codex hooks are advisory and fail open. Host sandboxing
+and permissions govern execution. The harness ships browser, API and database
+runtimes for manual execution and automation exploration. The example API/DB utilities
+serve generated Playwright code and provide no sandbox. Review capture and retry
+behavior before using real systems. The example API facade can resend a request after
+a provider-authenticated 401, including writes.
+
+Keep browser authentication state private. The manual host can save or import it for
+the current execution. `report` and `stop` normally clear the saved copy. `--keep-login`
+retains it without establishing trust for reuse across executions.
 
 Use environment references for credentials. Keep private manual sources, populated
 consumer knowledge and all runtime evidence out of the public package. Public research

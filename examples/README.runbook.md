@@ -113,7 +113,7 @@ Two independent verification runs retain two native reports. Harness QA reports
 remain separate under `reports/harness/automation-<timestamp>[-NNN]/` and
 `reports/harness/execution-<timestamp>[-NNN]/`; they include blocked and ungenerated
 cases that never appear in native results. See the [complete harness report
-inventory](https://github.com/MahmoudElSharkawy/Playwright-Harness/blob/main/docs/reporting.md#locations-and-authority)
+inventory](https://github.com/iTestFlow/iTestFlow-Harness/blob/main/docs/reporting.md#locations-and-authority)
 for tracker, metrics, evidence and legacy locations.
 
 > **Keep this table honest:** any reporter or path change in
