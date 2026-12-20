@@ -50,11 +50,19 @@ npx --no pom-harness tracker --json                # machine-readable summary (f
 manifest for a source-bound Azure/Jira registry: `passed`→done · `fixme`/`blocked`→blocked ·
 `failed` at the legacy three-round cap→blocked, else doing · `pending-confirmation`→doing.
 For a local registry, bound generation receipts map `READY`→done, `BLOCKED`/`FAIL`→blocked,
-and other reported states→doing. A case
-whose folders disagree is skipped with a warning. It never touches cases under
-a `manual` ruling, and never overrides a history event newer than the verify-state
-file (team rulings outrank stale pipeline state — skips are warned). Run `--dry-run`
-first and read the would-be event before appending.
+and other reported states→doing.
+
+Review the proposed event with `--sync --dry-run` before appending. Native sync
+trusts the `passed` label without checking the green count. Confirm independent
+review and two scoped greens before accepting any proposed `done` transition.
+If the evidence is missing, leave the proposal unapplied and record only
+supported changes by hand.
+
+Sync silently skips cases under a `manual` ruling. It skips a case with a warning
+if folders map it to conflicting statuses or its last status event is dated
+after the verification file or latest local generation record. Sync compares
+calendar dates using the file's local modification date. Check same-day
+decisions before applying the preview.
 
 ## Recording an event by hand
 

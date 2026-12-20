@@ -36,7 +36,7 @@ migration or compatibility and reconcile uncertain effects before replay.
 
 | Check | Command | On failure |
 |---|---|---|
-| Fetch script healthy | `npx --no pom-harness fetch-suite --self-test` | Fix the script before anything else |
+| Check the legacy Azure parser | `node node_modules/playwright-pom-harness/scripts/fetch-ado-suite.mjs --self-test` | Report any failing parser checks |
 | Azure config | `.harness/integrations.json` (or the legacy `azure` section of `config/project.json`) | Ask the user, then configure it through the harness-setup skill |
 | PAT | script exits 1 with a clear message if `AZURE_PAT` / `AZURE_DEVOPS_EXT_PAT` missing in `.env` | Ask the user to fill `.env` (never ask them to paste the PAT in chat) |
 | Browser exploration (EXPLORE only) | `npx --no pom-harness check` reports `browser exploration` ready | Rerun `npx --no pom-harness setup`, which downloads the browser for the CLI the harness ships with |

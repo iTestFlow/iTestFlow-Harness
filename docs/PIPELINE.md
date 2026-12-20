@@ -42,8 +42,12 @@ readiness, independent review, verification and repair limits remain unchanged.
 ```text
 SOURCE → REFINE → EXPLORE → PREPARE → AUTHOR → CANDIDATE → REVIEW → VERIFY ×2 → READY → DELIVER
                                         ▲                    │        │                 (optional)
-                                        └─ repair (max 3) ───┴────────┘
+                                        └─ plan repair ──────┴────────┘
 ```
+
+Each case has three repair rounds. Shared fixes have a separate three-round
+budget per source batch. [Explicit approval](#repair-budgets-and-user-approval)
+is required for round four and every later round on each affected budget.
 
 | Phase | Purpose | Main output | Command or interface | Further reading |
 |---|---|---|---|---|

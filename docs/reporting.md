@@ -514,8 +514,14 @@ Native compatibility sync maps `_verify-state.json`: passed→done, fixme/blocke
 failed at the legacy three-round cap→blocked (otherwise doing), pending-confirmation→doing.
 Source-bound native registries require a matching manifest and verification fingerprint.
 Local registries use bound generation receipts: READY→done, BLOCKED/FAIL→blocked,
-other reported states→doing. Sync skips conflicts, manual rulings and newer history
-with warnings. Archive adds a dated copy.
+other reported states→doing. Native sync trusts `passed` without checking the
+green count. Check the independent review and two scoped green runs before
+accepting a proposed `done` transition.
+
+Sync skips manual rulings silently. It warns and skips a proposed change when
+folders disagree on the mapped status or the last status event is dated after
+the source file's local modification date. Check same-day decisions in the
+preview because sync ignores the time of day. Archive adds a dated copy.
 
 Events use ISO at, source, explanatory note and set entries for todo/doing/done/blocked,
 optionally assign registered owners. Done requires two scoped greens. Filed bugs are
