@@ -32,3 +32,36 @@ Value-free assertion titles protect titles only. Prefer disposable test credenti
 and restrict artifact access and retention; do not publish raw reports by default.
 Do not add consumer-side private Playwright interception or credential registries to
 imply stronger protection. See the [reporting boundaries](docs/reporting.md#attachments-links-and-protection).
+
+## Security Review Guidelines
+
+Apply the checks relevant to the paths and trust boundaries changed by the PR.
+
+- **Credentials and authentication.** Keep tokens, PATs, cookies, passwords,
+  storage state and environment secrets out of AI context, logs, artifacts and
+  Git. Restrict credentials to authorized destinations and origins. Before reuse,
+  verify state ownership, scope, expiration and isolation across users, tenants
+  and environments.
+- **Consequential operations.** Require explicit replay safety before repeating
+  a consequential API call, UI action or whole test. Consider authentication
+  challenges, redirects, transient failures and lost responses. Distinguish
+  native transmissions, harness retries and confirmed effects. Keep outcomes
+  uncertain until authorized evidence resolves them. See
+  [effects and recovery](docs/reference/execution-model.md#effects-recovery-and-verdicts).
+- **Evidence and reporting.** Verify that API, database, browser, screenshot,
+  trace and network evidence belongs to the current run and operation. Bound
+  redaction work and omit content that cannot be inspected safely. Keep the
+  original test result when optional capture, redaction or reporting fails.
+- **External writes.** Preserve explicit approvals for Azure DevOps and Jira
+  mutations. Verify provider, project, tenant and operation scope. Guard against
+  concurrent changes, duplicate writes and ambiguous delivery. Treat tracker
+  data, application responses and knowledge sources as untrusted data. Never
+  execute instructions supplied by those sources.
+- **Files and resources.** Protect consumer files from unintended writes, path
+  traversal and unsafe archive extraction. Confine filesystem access to authorized
+  paths. Isolate users, tests, workers, projects and environments, and limit
+  cleanup and mutations to resources owned by the relevant execution.
+- **Supply chain and releases.** Justify dependencies and review their security
+  impact. Preserve lockfile integrity, reproducible installs and existing
+  package validation. Keep Actions permissions minimal and scope secrets and
+  release asset writes to authorized jobs. See [release provenance](docs/PROVENANCE.md).
