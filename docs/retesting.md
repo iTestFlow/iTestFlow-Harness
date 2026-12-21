@@ -84,3 +84,6 @@ The harness confines edits to the reviewed transition, checks freshness and
 verifies the resulting fields. A lost acknowledgement can require manual
 reconciliation. Keep all receipts. A matching name, text or state alone cannot
 prove a write. Never retry uncertain sends or undo completed effects automatically.
+
+See the [validation and cost results](reference/retesting-validation.md) for
+provider fixtures, installation checks and measurement limits.
