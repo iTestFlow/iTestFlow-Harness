@@ -1,0 +1,76 @@
+import {relative, join} from 'node:path';
+import {data, fingerprint, keys, requireThat, unique} from '../execution-core/data.mjs';
+import {inspectScreenshot} from '../bug-report/annotations.mjs';
+import {createTrackerClient} from '../integrations/selection.mjs';
+import {itemProvider, reviewedText} from '../integrations/existing-item.mjs';
+import {deliverItem} from '../integrations/item-delivery.mjs';
+import {collectExecution, readVerifiedEvidence} from './report.mjs';
+import {assertionAttempt, verifyBug, verificationText} from './bug-verification.mjs';
+import {ownedFile, writeJson} from './storage.mjs';
+
+function selectedEvidence(roots, view, verification, file, maximum) {
+  keys(file, ['runId', 'id', 'sha256', 'privacy', 'relevance', 'pixels'], 'selected evidence');
+  const run = view.runs.find(row => row.runId === file.runId && row.state === 'ASSESSED');
+  const record = run?.result.evidence.find(row => row.id === file.id);
+  const reviewed = verification.variants.flatMap(v => v.attempts).find(a => a.runId === file.runId)?.reviewedChecks;
+  requireThat(record?.sanitized && record.sha256 === file.sha256 && file.privacy === true && file.relevance === true &&
+    record.bytes <= maximum && run.conditions.some(c => reviewed?.includes(c.id) && c.evidenceIds.includes(file.id) &&
+      assertionAttempt(run, c)?.identity.attemptId === record.identity.attemptId),
+    'Evidence must be registered, sanitized, reviewed and tied to the exact assertion attempt.');
+  const bytes = readVerifiedEvidence(run.roots, record);
+  let extension = 'json';
+  if (record.kind === 'screenshot') {
+    requireThat(file.pixels === true, 'Inspect the exact screenshot pixels before upload.');
+    const path = relative(roots.projectRoot, join(run.roots.runRoot, record.path)).replaceAll('\\', '/');
+    inspectScreenshot(roots, path, file.sha256, maximum);
+    extension = bytes[0] === 137 ? 'png' : 'jpg';
+  } else {
+    requireThat(['assertion', 'observation', 'response'].includes(record.kind), 'Select screenshot or sanitized check evidence.');
+    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    reviewedText(text, maximum);
+    const parsed = data(JSON.parse(text), maximum);
+    reviewedText(JSON.stringify(parsed), maximum);
+  }
+  return {bytes, info: {runId: file.runId, id: file.id, sha256: file.sha256, bytes: bytes.length, name: `e-${file.sha256.slice(0, 24)}.${extension}`}};
+}
+
+export async function updateBug(roots, executionId, input, options, dependencies) {
+  keys(input, ['comment', 'attachments', 'transition'], 'requested effects');
+  requireThat(input.comment === undefined || typeof input.comment === 'boolean', 'Select the verification comment explicitly.');
+  const selected = input.attachments ?? [];
+  requireThat(Array.isArray(selected) && selected.length <= 10, 'Select at most ten evidence records.');
+  unique(selected.map(row => row.sha256), 'attachment');
+  const view = collectExecution(roots, executionId), verification = verifyBug(roots, view);
+  requireThat(!verification.integrity, 'Integrity failures block delivery.');
+  let transition = input.transition ?? null;
+  const exclusions = [];
+  if (transition) {
+    const {intent} = transition;
+    requireThat(['close', 'resolve', 'reopen', 'reactivate'].includes(intent), 'Unknown lifecycle action.');
+    if (verification.outcome !== (['close', 'resolve'].includes(intent) ? 'Fixed' : 'Still Reproducible')) {
+      exclusions.push(`${intent} condition unmet for ${verification.outcome}`); transition = null;
+    }
+  }
+  if (!input.comment && !selected.length && !transition) return {mode: 'no-op', exclusions};
+  const captured = view.source.scope.item, provider = captured.target.provider;
+  const client = createTrackerClient(roots, {...dependencies, provider});
+  requireThat(itemProvider(client) === provider && client.configuration.project === captured.target.project &&
+    (client.configuration.siteUrl ?? client.configuration.organizationUrl) === captured.target.site, 'Original item belongs to a different destination.');
+  const maximum = client.configuration.bugs?.maxAttachmentBytes ?? 2 * 1024 * 1024;
+  const attachments = selected.map(row => selectedEvidence(roots, view, verification, row, maximum).info);
+  const request = data({comment: input.comment ? verificationText(verification) : null, attachments, transition, exclusions});
+  return deliverItem(roots, client, {captured, support: view.source.scope.support, executionId, decision: verification.decision, request,
+    execute: options.execute, approval: options.approval, inventory: dependencies.inventory,
+    reassess() {
+      const current = verifyBug(roots, collectExecution(roots, executionId));
+      requireThat(current.decision === verification.decision && !current.integrity, 'Verification changed. Review a new preview.');
+    },
+    bytesFor(file) {
+      const original = selected.find(row => row.sha256 === file.sha256);
+      const current = selectedEvidence(roots, view, verification, original, maximum);
+      requireThat(fingerprint(current.info) === fingerprint(file), 'Selected attachment changed.');
+      return current.bytes;
+    },
+    onProgress(value) {writeJson(ownedFile(roots, executionId, 'verification/delivery-' + verification.decision + '.json'), value);}
+  });
+}

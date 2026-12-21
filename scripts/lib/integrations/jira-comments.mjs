@@ -35,11 +35,11 @@ export async function resolveJiraMentions(client, selectors) {
   }
   return result;
 }
-export function jiraComments(client, origin) {
+export function jiraComments(client, origin, itemId = origin.storyId) {
   return {
     revisionId: 'jira-discussion', id: commentId,
-    url: `${origin.siteUrl}/browse/${origin.storyId}`,
-    link: id => `${origin.siteUrl}/browse/${origin.storyId}?focusedCommentId=${commentId(id)}`,
+    url: `${origin.siteUrl}/browse/${itemId}`,
+    link: id => `${origin.siteUrl}/browse/${itemId}?focusedCommentId=${commentId(id)}`,
     candidates: () => jiraMentionCandidates(client), resolveMentions: selectors => resolveJiraMentions(client, selectors),
     async requireDestination() {
       const project = await client.projectIdentity();
@@ -48,12 +48,12 @@ export function jiraComments(client, origin) {
     write(draft, state, source, mentions) {
       const body = renderCommentDocument(draft, state, source, mentions);
       const marker = fingerprint({consumer: state.consumer, snapshot: state.snapshot, review: state.review, destination: origin, body});
-      return {method: 'POST', route: `issue/${origin.storyId}/comment`, body: {body, properties: [{key: 'pom-harness.delivery', value: {marker}}]}};
+      return {method: 'POST', route: `issue/${itemId}/comment`, body: {body, properties: [{key: 'pom-harness.delivery', value: {marker}}]}};
     },
     matches: (write, comment) => comment.content === fingerprint(write.body.body),
     acknowledged(write, response) {requireThat(response && fingerprint(response.body) === fingerprint(write.body.body), 'Jira comment acknowledgement mismatch.'); return commentId(response.id);},
     async verify(write, id, mentions) {
-      const after = await client.read(`issue/${origin.storyId}/comment/${commentId(id)}`);
+      const after = await client.read(`issue/${itemId}/comment/${commentId(id)}`);
       requireThat(commentId(after.id) === String(id) && fingerprint(after.body) === fingerprint(write.body.body), 'Jira comment readback mismatch.');
       const property = await client.read(`comment/${commentId(id)}/properties/pom-harness.delivery`);
       requireThat(property.key === 'pom-harness.delivery' && fingerprint(property.value) === fingerprint(write.body.properties[0].value), 'Jira comment recovery marker mismatch.');

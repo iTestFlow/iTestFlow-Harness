@@ -16,7 +16,7 @@ import {createExecution, EXECUTION_DOCUMENT, readExecution, readFrozen, readOpti
 import {withTransition} from './lock.mjs';
 
 function matches(source, scope, config) {
-  if (scope.kind === 'jira') return source.provider === 'jira' && fingerprint(source.scope) === fingerprint(scope);
+  if (['jira', 'bug'].includes(scope.kind)) return source.provider === scope.kind && fingerprint(source.scope) === fingerprint(scope);
   if (scope.kind === 'local') return source.scope.kind === 'local' && source.scope.path === scope.path
     && source.scope.sourceId === scope.sourceId && fingerprint(source.scope.requested ?? null) === fingerprint(scope.requested ?? null);
   return fingerprint(source.scope) === fingerprint(scope) && source.organizationUrl === config.organizationUrl && source.project === config.project;
@@ -38,7 +38,7 @@ function findPrevious(roots, scope, config, executionId) {
     if (!entry.isDirectory() || !/^execute-[a-f0-9-]{36}$/.test(entry.name)) continue;
     try {
       const record = readOptional(consumerPath(roots, join(runs, entry.name, 'execution.json')));
-      if (!record || (record.fromSnapshot && ['jira', 'local'].includes(scope.kind)) || (latest && record.createdAt <= latest.execution.createdAt)) continue;
+      if (!record || (record.fromSnapshot && ['jira', 'local', 'bug'].includes(scope.kind)) || (latest && record.createdAt <= latest.execution.createdAt)) continue;
       const saved = readExecution(roots, entry.name);
       if (matches(saved.source, scope, config)) latest = saved;
     } catch { /* An incomplete run is not a preparation baseline. */ }
@@ -63,7 +63,7 @@ function reuseRefinement(roots, previous, environment, draft, source, reused) {
   try {
     // Compare against the latest preparation, but only inherit reviewed work from a freeze.
     // A change or removal anywhere between that freeze and this draft breaks continuity.
-    if (['local', 'jira'].includes(source.scope.kind)) {
+    if (['local', 'jira', 'bug'].includes(source.scope.kind)) {
       const seen = new Set(), hashes = new Map(source.cases.map(row => [row.id, row.contentSha256]));
       while (!previous.execution.freezeFingerprint) {
         const parent = previous.execution.parentExecutionId;
@@ -96,7 +96,7 @@ export async function prepareLocalExecution(roots, path, options) {
   return {...result, selection: selectionSummary(scope), sourceId: input.id};
 }
 
-function prepareCapturedExecution(roots, source, environment, options) {
+export function prepareCapturedExecution(roots, source, environment, options) {
   const previous = findPrevious(roots, source.scope);
   const old = new Map(previous?.source.cases.map(row => [row.id, row.contentSha256]));
   const changes = {added: [], updated: [], removed: [], reused: 0}, reused = new Set();
@@ -182,7 +182,9 @@ export async function prepareExecution(roots, kind, selected, options, dependenc
 
 export function prepareFrozenRerun(roots, kind, selected, options) {
   const parentExecutionId = options['from-snapshot'], saved = readFrozen(roots, parentExecutionId), scope = saved.source.scope;
-  if (kind === 'local') {
+  if (kind === 'bug') {
+    requireThat(scope.kind === kind && scope.item.target.key === selected && (!options.provider || options.provider === scope.item.target.provider), 'Frozen execution does not match the selected defect.');
+  } else if (kind === 'local') {
     const path = relative(roots.projectRoot, resolve(roots.projectRoot, selected)).replaceAll('\\', '/');
     requireThat(scope.kind === kind && path === scope.path && !selected.split(/[\\/]/).includes('..'), 'Frozen execution does not match the requested local path.');
     requireThat(!options.selected || fingerprint(selectedIds(options.selected)) === fingerprint(saved.source.cases.map(row => row.id)), 'Frozen reruns use the captured case selection.');

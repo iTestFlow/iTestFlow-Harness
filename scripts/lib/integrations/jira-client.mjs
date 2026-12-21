@@ -82,7 +82,8 @@ export function createJiraClient({configuration, roots, resolveEmail, resolveCre
     } finally {clearTimeout(timer); if (response?.body && !response.bodyUsed) await response.body.cancel().catch(() => {});}
   }
   let authenticated, project;
-  async function identity() {
+  async function identity({fresh = false} = {}) {
+    if (fresh) {authenticated = undefined; project = undefined;}
     if (!authenticated) authenticated = Promise.resolve().then(async () => {
       if (config.authType === 'scoped') {
         const server = await send('serverInfo');

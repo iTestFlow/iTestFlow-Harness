@@ -66,7 +66,7 @@ export function allowedFieldValue(spec, value) {
   return spec.allowedValues.some(item => validType(spec, item) && normalize(item) === normalize(value));
 }
 
-async function bugWorkItemType(read, configured) {
+export async function bugWorkItemType(read, configured) {
   let type = configured.workItemType;
   if (type === undefined) {
     const category = await read('wit/workitemtypecategories/Microsoft.BugCategory?api-version=7.1');

@@ -11,18 +11,27 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
   const activePath = `.harness/state/integrations/compat-${kind}-${fingerprint(binding)}-active.json`;
   async function run() {
     const active = readOptional(consumerPath(roots, activePath));
+    let previous;
     if (active && active.inputFingerprint !== inputFingerprint) {
       requireValue(typeof active.path === 'string' && /^\.harness\/state\/integrations\/compat-[a-z-]+-[a-f0-9]{64}\.json$/.test(active.path), 'Invalid active native batch.');
-      requireValue(readOptional(consumerPath(roots, active.path), 16 * 1024 * 1024)?.state === 'COMPLETED', 'Reconcile the prior native batch before approving a different operation.');
+      previous = readOptional(consumerPath(roots, active.path), 16 * 1024 * 1024);
+      requireValue(previous?.state === 'COMPLETED' || kind === 'existing-item' && ['REVIEW', 'REJECTED'].includes(previous?.state), 'Reconcile the prior native batch before approving a different operation.');
     }
     let row = readOptional(consumerPath(roots, path), 16 * 1024 * 1024);
     if (row) requireValue(row.version === 1 && row.inputFingerprint === inputFingerprint && fingerprint(row.plan) === row.approval, 'Stored native approval or plan changed.');
-    const plan = row?.plan ?? {version: 1, kind, binding, inputFingerprint, plans: await prepare()}, approved = fingerprint(plan);
+    // A definitive rejection can resume under the original approval only while
+    // the same batch is active. A new preview must re-read revision and rules.
+    const retry = !previous && execute && approval === row?.approval;
+    const replace = kind === 'existing-item' && (row?.state === 'REVIEW' || row?.state === 'REJECTED' && !retry);
+    if (replace) {previous ??= row; row = null;}
+    const plan = row?.plan ?? {version: 1, kind, binding, inputFingerprint, plans: await prepare(kind === 'existing-item' ? previous : undefined)}, approved = fingerprint(plan);
     const preview = {...plan, mode: 'dry-run', fingerprint: approved};
+    if (kind === 'existing-item' && plan.plans.some(item => item.problems.length)) return {...preview, mode: 'blocked', fingerprint: null};
     if (!execute) return preview;
     requireValue(approval === approved, 'Execute needs --approval matching the exact reviewed preview fingerprint.');
     if (row?.state === 'COMPLETED' && !results) return {...preview, mode: 'resumed', receipt: row.receipt};
-    if (!row) {row = {version: 1, inputFingerprint, approval: approved, plan, state: 'INTENT', identities: [], completed: [], receipts: []}; writeJson(consumerPath(roots, path), row, {exclusive: true, maximum: 16 * 1024 * 1024, maxNodes: 200000});}
+    if (!row) {row = {version: 1, inputFingerprint, approval: approved, plan, state: 'INTENT', identities: [], completed: [], receipts: []}; writeJson(consumerPath(roots, path), row, {exclusive: !replace, maximum: 16 * 1024 * 1024, maxNodes: 200000});}
+    if (kind === 'existing-item' && row.state === 'COMPLETED') return results({row, plan: plan.plans[0], approved, preview});
     writeJson(consumerPath(roots, activePath), {inputFingerprint, path});
     const save = () => writeJson(consumerPath(roots, path), row, {maximum: 16 * 1024 * 1024, maxNodes: 200000});
     if (results) return results({row, save, plan: plan.plans[0], approved, preview});
@@ -62,5 +71,6 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
       receipt.finish(); row.state = 'COMPLETED'; save(); return {...preview, mode: 'execute', receipt: row.receipt};
     } catch {row.state = 'UNCERTAIN'; save(); return {...preview, mode: 'reconciliation-required', receipt: row.receipt, detail: 'Native batch was not fully verified. Re-execute the same approval to read back effects and complete only proven undispatched requests.'};}
   }
-  return execute ? withTransition(roots, run, {...lockOptions, key: `compat-${kind}-${fingerprint(binding).slice(0, 32)}`}) : run();
+  const lock = kind === 'existing-item' ? {site: binding.target.site, id: binding.target.id} : binding;
+  return execute ? withTransition(roots, run, {...lockOptions, key: `compat-${kind}-${fingerprint(lock).slice(0, 32)}`}) : run();
 }

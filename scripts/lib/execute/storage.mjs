@@ -68,7 +68,7 @@ export function createExecution(roots, source, refinement, options = {}) {
   if (options.freeze) writeJson(join(directory, 'freeze.json'), options.freeze, {exclusive: true, ...EXECUTION_DOCUMENT});
   writeJson(join(directory, 'execution.json'), {version: 1, id: executionId, createdAt: Date.now(), sourceFingerprint: fingerprint(source), runs: [], checkpoint: Boolean(options.checkpoint), diagnostics: options.diagnostics ?? 'end',
     ...(options.parentExecutionId ? {parentExecutionId: options.parentExecutionId} : {}),
-    ...(options.freeze && ['local', 'jira'].includes(source.scope.kind) ? {fromSnapshot: true} : {}),
+    ...(options.freeze && ['local', 'jira', 'bug'].includes(source.scope.kind) ? {fromSnapshot: true} : {}),
     ...(options.freeze ? {freezeFingerprint: fingerprint(options.freeze), ...(options.guardRefs ? {guardRefs: options.guardRefs} : {})} : {})}, {exclusive: true});
   return {executionId, directory, scenarios: source.scenarios.length, exclusions: source.excluded};
 }

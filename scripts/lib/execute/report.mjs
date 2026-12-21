@@ -5,7 +5,8 @@ import {fingerprint, digest, requireThat} from '../execution-core/data.mjs';
 import {timestampedReportDirectory} from '../reporting/directories.mjs';
 import {renderExecutionHtml, executionCaseExplanation} from './report-html.mjs';
 import {outcome} from '../reporting/case-view.mjs';
-import {readExecution, readFrozen, readBounded, ownedFile, listRunRecords} from './storage.mjs';
+import {readExecution, readFrozen, readBounded, ownedFile, listRunRecords, readOptional, writeJson} from './storage.mjs';
+import {verifyBug, verificationText} from './bug-verification.mjs';
 import {scopedReadiness} from './refinement.mjs';
 import {caseNotes} from '../reporting/case-notes.mjs';
 import {restoreRun, deleteLogin} from './host.mjs';
@@ -66,7 +67,7 @@ export function defectFingerprint(source, item) {
     ...(item.kind === 'expectation' ? {expectedIndex: item.expectedIndex, conditionIndex: item.conditionIndex, conditionTemplate: item.conditionTemplate} : {signature: item.signature})};
   return `harness-defect-${fingerprint(canonical).slice(0, 12)}`;
 }
-function conditionRecords(result, roots, scenario) {
+function conditionRecords(result, roots, scenario, verification) {
   const conditions = [], diagnostics = [], parsed = new Map();
   // A single verified byte buffer supplies both comparisons and diagnostics.
   const read = record => {if (!parsed.has(record.id)) parsed.set(record.id, JSON.parse(readVerifiedEvidence(roots, record).toString('utf8'))); return parsed.get(record.id);};
@@ -74,9 +75,19 @@ function conditionRecords(result, roots, scenario) {
     const attempts = result.scenarios[0].attempts.filter(attempt => attempt.identity.invocationId === step.id);
     const pairs = attempts.map(attempt => ({attempt, assertion: attempt.assertions.find(item => item.id === contract.id)})).filter(pair => pair.assertion);
     const pair = pairs.find(pair => pair.assertion.status === 'FAIL' && pair.assertion.reliable) ?? pairs.at(-1);
-    let provenance = null, method = 'unresolved';
+    let provenance = null, method = 'unresolved', scalar;
     if (pair) {
-      if (step.family !== 'browser' && ['PASS', 'FAIL'].includes(pair.assertion.status)) method = 'checked';
+      if (step.family !== 'browser' && ['PASS', 'FAIL'].includes(pair.assertion.status)) {
+        method = 'checked';
+        if (verification) {
+          const proof = result.evidence.find(e => e.kind === 'assertion' && e.bytes <= ASSERTION_BYTES && pair.assertion.evidenceIds.includes(e.id));
+          if (proof) {
+            const {check, actual} = read(proof);
+            requireThat(check === contract.id, 'Assertion belongs to another check.');
+            if (Number.isFinite(actual) || typeof actual === 'boolean') scalar = actual;
+          }
+        }
+      }
       for (const evidenceId of step.family === 'browser' ? pair.assertion.evidenceIds : []) {
         const record = result.evidence.find(item => item.id === evidenceId && item.kind === 'assertion'); if (!record) continue;
         requireThat(record.bytes <= ASSERTION_BYTES, 'Assertion evidence exceeds its bound.');
@@ -99,7 +110,7 @@ function conditionRecords(result, roots, scenario) {
       }
     }
     conditions.push({stepId: step.id, family: step.family, legacy: provenance?.schema === 'execute-assertion/1', ...contract, status: pair?.assertion.status ?? 'NOT_EVALUATED', method, provenance,
-      evidenceIds: pair?.assertion.evidenceIds ?? []});
+      ...(scalar === undefined ? {} : {scalar}), evidenceIds: pair?.assertion.evidenceIds ?? []});
   }
   for (const record of result.evidence.filter(item => item.kind === 'observation' && item.bytes <= 256 * 1024)) {
     let value; try {value = read(record);} catch (error) {if (error instanceof SyntaxError) continue; throw error;}
@@ -112,7 +123,7 @@ function conditionRecords(result, roots, scenario) {
   return {conditions, diagnostics};
 }
 /** Always re-create and reassess. result.json is deliberately never consulted. */
-export function collectExecution(roots, executionId, {notes} = {}) {
+export function collectExecution(roots, executionId, {notes, ancestry = []} = {}) {
   const captured = readExecution(roots, executionId), loaded = captured.execution.freezeFingerprint ? readFrozen(roots, executionId) : {...captured, freeze: null}, runs = [];
   requireThat(loaded.freeze || !loaded.execution.runs.length, 'Unfrozen execution cannot contain run history.');
   for (const snapshot of loaded.freeze ? listRunRecords(roots, executionId) : []) {
@@ -122,14 +133,20 @@ export function collectExecution(roots, executionId, {notes} = {}) {
       const run = restoreRun(snapshot, loaded);
       if (existsSync(observationsFile)) {
         const result = assessRun(run, runRoots, readBounded(observationsFile, 8 * 1024 * 1024)), scenario = loaded.freeze.scenarios.find(item => item.id === snapshot.scenarioId);
-        row = {...row, state: 'ASSESSED', result, roots: runRoots, ...conditionRecords(result, runRoots, scenario)};
+        row = {...row, state: 'ASSESSED', result, roots: runRoots, ...conditionRecords(result, runRoots, scenario, loaded.source.scope.kind === 'bug')};
       }
     } catch {row = {...row, state: 'INTEGRITY_FAILURE', reason: 'INTEGRITY FAILURE (no verdict)'};}
     runs.push(row);
   }
   const runOrder = new Map(loaded.execution.runs.map((run, index) => [run.runId, index]));
   runs.sort((left, right) => (runOrder.get(left.runId) ?? -1) - (runOrder.get(right.runId) ?? -1));
-  const blockers = caseNotes(loaded.source, notes, runs.filter(run => run.state === 'ASSESSED').map(run => run.scenarioId));
+  const covered = runs.filter(run => run.state === 'ASSESSED').map(run => run.scenarioId);
+  const bug = loaded.source.scope.kind === 'bug';
+  if (bug && notes === undefined) {
+    const saved = readOptional(ownedFile(roots, executionId, 'verification/blockers.json'));
+    if (saved) notes = {...saved, cases: saved.cases.filter(row => !covered.includes(row.scenarioId))};
+  }
+  const blockers = caseNotes(loaded.source, notes, covered);
   const scenarios = loaded.source.scenarios.map(source => {
     const history = runs.filter(run => run.scenarioId === source.id), valid = history.filter(run => run.state === 'ASSESSED'), latest = history.at(-1), chosen = valid.at(-1);
     const replacement = [...valid].reverse().find(run => run.explicitRerun), unresolvedIntegrity = history.filter(run => run.state === 'INTEGRITY_FAILURE' && (!replacement || history.indexOf(run) >= history.indexOf(replacement)));
@@ -144,7 +161,14 @@ export function collectExecution(roots, executionId, {notes} = {}) {
   });
   const revisionFile = ownedFile(roots, executionId, 'delivery/revisions.json'), revisionCheck = existsSync(revisionFile) ? readBounded(revisionFile) : null;
   if (revisionCheck) requireThat(revisionCheck.version === 1 && revisionCheck.sourceFingerprint === loaded.execution.sourceFingerprint && typeof revisionCheck.checkedAt === 'string' && Number.isFinite(Date.parse(revisionCheck.checkedAt)) && Array.isArray(revisionCheck.revisions), 'Revision receipt differs from captured execution.');
-  return {...loaded, runs, scenarios, revisionCheck, integrityFailures: scenarios.filter(scenario => scenario.state === 'INTEGRITY_FAILURE').map(scenario => scenario.id)};
+  let prior;
+  if (bug && loaded.execution.parentExecutionId) {
+    requireThat(ancestry.length < 100 && !ancestry.includes(executionId), 'Invalid defect execution ancestry.');
+    const parent = collectExecution(roots, loaded.execution.parentExecutionId, {ancestry: [...ancestry, executionId]});
+    requireThat(parent.execution.sourceFingerprint === loaded.execution.sourceFingerprint, 'Prior verification has a different scope.');
+    prior = verifyBug(roots, parent);
+  }
+  return {...loaded, runs, scenarios, revisionCheck, ...(prior ? {prior} : {}), integrityFailures: scenarios.filter(scenario => scenario.state === 'INTEGRITY_FAILURE').map(scenario => scenario.id)};
 }
 export function executionDefects(view) {
   const groups = new Map();
@@ -182,6 +206,10 @@ export function deliverableDefects(view, include = '') {
 }
 export function writeExecutionReport(roots, executionId, {keepLogin = false, notes} = {}) {
   const view = collectExecution(roots, executionId, {notes}), defects = executionDefects(view), {directory: path, path: output} = timestampedReportDirectory(roots, {parent: 'reports/harness', prefix: 'execution-'}), artifacts = [];
+  const verification = view.source.scope.kind === 'bug' ? verifyBug(roots, view) : null;
+  if (verification && notes) writeJson(ownedFile(roots, executionId, 'verification/blockers.json'), notes);
+  const delivery = verification && readOptional(ownedFile(roots, executionId, 'verification/delivery-' + verification.decision + '.json'));
+  const details = verification ? {verification, delivery, verificationSummary: verificationText(verification) + '\nDelivery — ' + (delivery ? delivery.effects.map(e => e.operation + ' ' + e.status).join(', ') : 'local only')} : {};
   const apiDiscoveries = view.runs.filter(row => row.roots).map(row => readApiDiscoverySummary(roots, row.roots.runRoot, row.runId)).filter(row => row.candidates.length || row.gaps.length);
   const dbDiscoveries = readDbDiscoverySummary(roots, {runIds: view.runs.map(row => row.runId).filter(Boolean), scenarioIds: view.scenarios.map(row => row.id)});
   const write = (name, body) => {writeFileSync(join(output, name), body, {flag: 'wx', mode: 0o600, flush: true}); artifacts.push({path: name, sha256: digest(body), bytes: Buffer.byteLength(body)});};
@@ -210,11 +238,11 @@ export function writeExecutionReport(roots, executionId, {keepLogin = false, not
   }
   const summary = `# ${markdownText(view.source.title)}\n\n${view.scenarios.map(row => {const explanation = executionCaseExplanation(row, view.runs.filter(run => run.scenarioId === row.id), assertionEvidence); return `## Case ${markdownText(row.caseId ?? row.id)}: ${markdownText(row.title)}\n\nStatus: ${markdownText(outcome(row.status ?? row.state).label)}\n\n${explanation.reason ? `Reason: ${markdownText(explanation.reason)}\n\n` : ''}${explanation.nextAction ? `Next action: ${markdownText(explanation.nextAction)}\n\n` : ''}`;}).join('')}`;
   const discoveryLines = dbDiscoveryLines(dbDiscoveries);
-  write('summary.md', summary + (discoveryLines.length ? `\n## Database query knowledge\n\n${discoveryLines.map(markdownText).join('\n\n')}\n` : ''));
+  write('summary.md', (verification ? '# Defect verification\n\n' + markdownText(details.verificationSummary) + '\n\n' : '') + summary + (discoveryLines.length ? `\n## Database query knowledge\n\n${discoveryLines.map(markdownText).join('\n\n')}\n` : ''));
   if (apiDiscoveries.length) write('api-discovery.json', JSON.stringify(apiDiscoveries, null, 2) + '\n');
   if (discoveryLines.length) write('db-discovery.json', JSON.stringify(dbDiscoveries, null, 2) + '\n');
-  write('index.html', renderExecutionHtml({...view, dbDiscoveries}, {defectCount: defects.length, screenshots, assertionEvidence}));
-  const manifest = {version: 1, status: 'WRITTEN', executionId, sourceFingerprint: view.execution.sourceFingerprint, freezeFingerprint: view.execution.freezeFingerprint, revisionCheck: view.revisionCheck, scenarios: view.scenarios, defects: defects.length, artifacts};
+  write('index.html', renderExecutionHtml({...view, ...details, dbDiscoveries}, {defectCount: defects.length, screenshots, assertionEvidence}));
+  const manifest = {...details, version: 1, status: 'WRITTEN', executionId, sourceFingerprint: view.execution.sourceFingerprint, freezeFingerprint: view.execution.freezeFingerprint, revisionCheck: view.revisionCheck, scenarios: view.scenarios, defects: defects.length, artifacts};
   writeFileSync(join(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', {flag: 'wx', mode: 0o600, flush: true});
-  if (!keepLogin) deleteLogin(roots, executionId); return {status: 'WRITTEN', executionId, directory: path, html: `${path}/index.html`, scenarios: view.scenarios, defects: defects.length, ...(apiDiscoveries.length ? {apiDiscoveries} : {}), ...(discoveryLines.length ? {dbDiscoveries} : {})};
+  if (!keepLogin) deleteLogin(roots, executionId); return {...details, status: 'WRITTEN', executionId, directory: path, html: `${path}/index.html`, scenarios: view.scenarios, defects: defects.length, ...(apiDiscoveries.length ? {apiDiscoveries} : {}), ...(discoveryLines.length ? {dbDiscoveries} : {})};
 }

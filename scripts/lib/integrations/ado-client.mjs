@@ -46,7 +46,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
   const base = `${config.organizationUrl}/${encodeURIComponent(config.project)}/_apis/`;
   function destination(route, projectLookup = false, teamLookup = false) {
     const scopedBase = projectLookup || teamLookup ? `${config.organizationUrl}/_apis/` : base;
-    if (projectLookup) requireValue(route === `projects/${encodeURIComponent(config.project)}?api-version=7.1`, 'Only the configured project identity can be resolved at collection scope.');
+    if (projectLookup) requireValue(route === 'connectionData?api-version=7.1-preview.1' || route === `projects/${encodeURIComponent(config.project)}?api-version=7.1`, 'Only the configured project identity can be resolved at collection scope.');
     if (teamLookup) {
       const match = /^projects\/([a-f0-9-]{36})\/teams(?:\/([a-f0-9-]{36})\/members)?\?api-version=7\.1&\$skip=\d+&\$top=100$/i.exec(route);
       requireValue(match && identity && match[1].toLowerCase() === identity.id.toLowerCase() && (!match[2] || adoGuid(match[2])), 'Only configured-project teams and members can be read at collection scope.');
@@ -121,7 +121,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
   }
   function delivery(kind, execute, sourceFingerprint) {
     requireValue(execute === true, 'External ADO writes require explicit execution authorization.');
-    requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment'].includes(kind), 'Unknown ADO delivery kind.');
+    requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment', 'existing-item'].includes(kind), 'Unknown ADO delivery kind.');
     const id = randomUUID(), receipt = `.harness/state/integrations/${id}.jsonl`;
     const file = consumerPath(roots, receipt); mkdirSync(dirname(file), {recursive: true});
     // Recheck after mkdir and use exclusive creation; each event is flushed before dispatch.
@@ -184,6 +184,12 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
     return {key, file: consumerPath(roots, `.harness/state/ado-delivery/${key}.json`)};
   }
   return Object.freeze({configuration: config, read, list, delivery, projectIdentity, requireWorkItemProject,
+    async identity({fresh = false} = {}) {
+      if (fresh) identity = undefined;
+      const {data} = await request('connectionData?api-version=7.1-preview.1', {projectLookup: true});
+      requireValue(adoGuid(data.authorizedUser?.id), 'ADO acting identity is unavailable.');
+      return {accountId: data.authorizedUser.id};
+    },
     receiptEvents: receipt => adoReceiptEvents(roots, receipt),
     previousReceipt(kind, matches) {
       const directory = '.harness/state/integrations', path = consumerPath(roots, directory);

@@ -282,6 +282,11 @@ export async function startScenario(roots, executionId, {rerun, foreground = fal
   }
   const scenario = rerun ? loaded.freeze.scenarios.find(item => item.id === rerun) : loaded.freeze.scenarios.find(item => !loaded.execution.runs.some(run => run.scenarioId === item.id && run.state !== 'START_FAILED'));
   requireThat(scenario || !rerun, 'Unknown rerun scenario.'); if (!scenario) return {status: 'EXECUTION_COMPLETE', executionId};
+  if (loaded.source.scope.kind === 'bug' && (rerun || loaded.execution.parentExecutionId)) {
+    const {collectExecution} = await import('./report.mjs');
+    const {guardRepetition} = await import('./bug-verification.mjs');
+    guardRepetition(roots, collectExecution(roots, executionId), scenario);
+  }
   const readiness = scopedReadiness(roots, loaded.freeze, scenario.id); requireThat(readiness.ready, `Selected scenario is missing environment references: ${readiness.missing.join(', ')}`);
   const runId = `run-${randomUUID()}`, lock = await acquireLauncher(roots, {executionId, runId}, {inventory}), input = runInput(loaded.freeze, loaded.source.scenarios.find(item => item.id === scenario.id), scenario, runId), run = createRun(input);
   const snapshot = {version: 1, executionId, scenarioId: scenario.id, runId, freezeFingerprint: loaded.execution.freezeFingerprint, inputFingerprint: run.inputFingerprint, input, explicitRerun: Boolean(rerun)};

@@ -24,6 +24,8 @@ const USAGE = `pom-harness ${VERSION}
   check [--add-env-keys] [--json]
         per-feature readiness; --add-env-keys adds empty .env entries for missing secrets
   unlink                   remove the harness skill links, for example before a rollback
+  execute inspect-bug <key> | prepare bug <key> | verify-bug <exec> | update-bug <exec> --input <file>
+                           retest an existing Azure or Jira defect, with local reporting by default
   ${Object.keys(SCRIPTS).join(', ')}
                            run an existing harness script in this project`;
 

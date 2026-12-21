@@ -1,0 +1,169 @@
+import {data, fingerprint, keys, requireThat, unique} from '../execution-core/data.mjs';
+import {deploymentProof} from './bug-source.mjs';
+import {reviewedText} from '../integrations/existing-item.mjs';
+import {ownedFile, readOptional, writeJson} from './storage.mjs';
+
+const advice = {
+  Reproduced: 'Record the reproduction and any untested scope.',
+  Fixed: 'Consider the permitted resolve or close action if requested.',
+  'Still Reproducible': 'Record persistence. Reopen only if applicable and requested.',
+  'Partially Fixed': 'Keep open and follow up on the remaining variants.',
+  'Not Reproducible': 'Record the tested limits without attributing a fix.',
+  Blocked: 'Resolve the recorded obstacle before another safe attempt.',
+  Inconclusive: 'Resolve gaps, contradictory evidence or missing proof before deciding.'
+};
+
+/** Presence is existential. A correction requires positive coverage of the whole original scope. */
+export function classifyBug(scope, variants, integrity) {
+  const present = variants.filter(v => v.occurrences), clean = variants.filter(v => v.clean);
+  const post = scope.mode === 'post-fix', candidate = post && scope.candidate;
+  if (integrity) return ['Inconclusive', 'The run history or its supporting evidence failed integrity checks.'];
+  if (present.length) {
+    if (!post) return ['Reproduced', 'The original symptom occurred under comparable conditions.'];
+    if (!candidate) return ['Inconclusive', 'Symptom observed without proof of the candidate deployment.'];
+    if (clean.length) return ['Partially Fixed', 'Distinct variants show both correction and persistence on the candidate.'];
+    return ['Still Reproducible', 'The original symptom occurred on the verified candidate.'];
+  }
+  if (variants.some(v => v.blockers.length && !v.clean)) return ['Blocked', 'A required check could not complete.'];
+  if (!variants.length || clean.length !== variants.length || scope.gaps.length || scope.deviations.length)
+    return ['Inconclusive', 'Missing, conflicting or noncomparable checks prevent confirmation.'];
+  return candidate ? ['Fixed', 'Every original check has positive evidence on the verified deployment.']
+    : ['Not Reproducible', 'Comparable triggers completed without the symptom. Fix attribution is unavailable.'];
+}
+
+function inspectAttempt(run, variant, scope, review, trigger) {
+  const result = run.result, execution = result?.scenarios[0];
+  const proof = fingerprint({run: run.runId, result: result ?? null, state: run.state});
+  const replaySafe = Boolean(execution?.requiredLifecycleComplete && !execution.attempts.some(a => a.effect.certainty === 'uncertain' && a.reconciliation?.kind !== 'confirmed-no-effect')
+    && !(execution.resources ?? []).some(row => ['pending', 'failed', 'conflict'].includes(row.lifecycle?.status)));
+  const record = {runId: run.runId, proof, replaySafe, native: result?.status ?? run.state, stability: result?.stability ?? null,
+    checks: (run.conditions ?? []).map(c => ({id: c.id, status: c.status, evidence: c.evidenceIds, ...(c.scalar === undefined ? {} : {actual: c.scalar})})),
+    effects: execution?.attempts.map(a => a.effect.certainty) ?? [], finding: 'unknown'};
+  if (!execution || result.status === 'BLOCKED' || result.status === 'SKIPPED') {
+    if (run.state === 'INTERRUPTED' || result) record.blocker = review?.blocker ?? 'Interrupted or blocked execution';
+    return record;
+  }
+  if (!review || review.proof !== proof) return record;
+  const {observed, build, deviation, blocker} = review;
+  Object.assign(record, {observed, build: build ?? null, deviation: deviation ?? null, blocker: blocker ?? null});
+  const reliable = condition => Boolean(assertionAttempt(run, condition));
+  const conditions = run.conditions;
+  if (!variant.mapped || !variant.expected || !variant.symptom || deviation || blocker || !review.reached || !review.comparable ||
+      review.environment !== scope.environment || fingerprint(review.conditions) !== fingerprint(variant.conditions) ||
+      scope.candidate && (scope.candidate.build !== build || review.deployment !== scope.candidate.deployment) ||
+      !conditions.length || !replaySafe || result.stability === 'unstable') return record;
+  // A same-step failure with a different measured value is not the reported discrepancy.
+  const observedValues = observed.toLowerCase().match(/-?\d+(?:\.\d+)?|\b(?:true|false)\b/g) ?? [];
+  if (review.symptom === 'same' && observed === variant.symptom && conditions.some(c => c.key === trigger &&
+      c.id === review.check && reliable(c) && c.status === 'FAIL' && (c.scalar === undefined || observedValues.includes(String(c.scalar))))) record.finding = 'present';
+  if (review.symptom === 'absent' && observed !== variant.symptom && result.status === 'PASS' && conditions.every(c => reliable(c) && c.status === 'PASS')) record.finding = 'absent';
+  if (record.finding !== 'unknown') record.reviewedChecks = conditions
+    .filter(c => c.key === trigger && (record.finding === 'absent' || c.id === review.check)).map(c => c.id);
+  return record;
+}
+export function assertionAttempt(run, condition) {
+  if (condition.legacy || condition.synthetic || condition.condition.ambiguous || condition.condition.precondition ||
+      !['checked', 'observed', 'mixed'].includes(condition.method) || !condition.evidenceIds.length) return;
+  return run.result.scenarios[0].attempts.find(a => a.identity.invocationId === condition.stepId && a.assertions.some(assertion =>
+    assertion.id === condition.id && assertion.reliable && assertion.status === condition.status &&
+    fingerprint(assertion.evidenceIds) === fingerprint(condition.evidenceIds)));
+}
+function validateReview(row, runs) {
+  keys(row, ['runId', 'proof', 'environment', 'build', 'deployment', 'conditions', 'reached', 'comparable', 'symptom', 'observed', 'check', 'deviation', 'blocker'], 'evidence review');
+  const run = runs.find(r => r.runId === row.runId);
+  requireThat(run?.state === 'ASSESSED' && row.proof === fingerprint({run: row.runId, result: run.result, state: run.state}), 'Reassess the selected run before recording observations.');
+  requireThat(typeof row.reached === 'boolean' && typeof row.comparable === 'boolean' && ['same', 'absent', 'different', 'unknown'].includes(row.symptom), 'Record trigger reachability, comparability and symptom review.');
+  keys(row.conditions, ['role', 'data', 'configuration', 'prerequisites'], 'observed conditions');
+  for (const value of [row.environment, row.observed]) reviewedText(value);
+  for (const value of [row.check, row.build, row.deployment, row.deviation, row.blocker, ...Object.values(row.conditions)]) if (value != null) reviewedText(value);
+  if (row.symptom === 'same') requireThat(run.conditions.some(c => c.id === row.check && c.status === 'FAIL'), 'Identify the failed check showing the exact discrepancy.');
+}
+
+export function verifyBug(roots, view, input) {
+  const {execution, source, runs} = view, scope = source.scope;
+  requireThat(scope.kind === 'bug' && source.provider === 'bug', 'Verification requires a captured defect.');
+  const file = name => ownedFile(roots, execution.id, 'verification/' + name + '.json');
+  const reviews = new Map(), reviewFile = runId => file('review-' + fingerprint(runId));
+  const seal = observation => fingerprint({source: execution.sourceFingerprint, observation});
+  let invalidReview = false;
+  for (const {runId} of runs) {
+    try {
+      const saved = readOptional(reviewFile(runId));
+      if (!saved) continue;
+      requireThat(saved.observation.runId === runId && seal(saved.observation) === saved.digest, 'Recorded observation changed.');
+      validateReview(saved.observation, runs);
+      reviews.set(runId, saved.observation);
+    } catch {invalidReview = true;}
+  }
+  if (input) {
+    keys(input, ['observations'], 'evidence review');
+    requireThat(Array.isArray(input.observations) && input.observations.length > 0, 'Supply reviewed observations.');
+    requireThat(!invalidReview, 'Recorded observation failed integrity checks.');
+    const observations = data(input.observations);
+    unique(observations.map(row => row.runId), 'reviewed run');
+    for (const row of observations) {
+      validateReview(row, runs);
+      const prior = reviews.get(row.runId);
+      requireThat(!prior || seal(row) === seal(prior), 'A recorded observation cannot be replaced.');
+    }
+    for (const observation of observations) {
+      if (reviews.has(observation.runId)) continue;
+      writeJson(reviewFile(observation.runId), {observation, digest: seal(observation)}, {exclusive: true});
+      reviews.set(observation.runId, observation);
+    }
+  }
+  let deployment;
+  try {deployment = deploymentProof(roots, scope, scope.candidate);} catch {deployment = undefined;}
+  const integrity = scope.deploymentProof !== deployment || Boolean(view.prior?.integrity) || runs.length !== execution.runs.length ||
+    new Set(runs.map(r => r.runId)).size !== runs.length || new Set(execution.runs.map(r => r.runId)).size !== runs.length ||
+    runs.some(r => r.state === 'INTEGRITY_FAILURE' || !execution.runs.some(row => row.runId === r.runId && row.scenarioId === r.scenarioId && row.startedAt === r.startedAt)) ||
+    invalidReview;
+  const variants = scope.variants.map((variant, index) => {
+    const scenario = view.scenarios[index];
+    const trigger = source.scenarios[index].expectations.at(-1).key;
+    const attempts = runs.filter(r => r.scenarioId === scenario.id).map(r => inspectAttempt(r, variant, scope, reviews.get(r.runId), trigger));
+    const history = [...(view.prior?.variants[index].history ?? []), ...attempts.map(a => ({executionId: execution.id, runId: a.runId, proof: a.proof, finding: a.finding, replaySafe: a.replaySafe}))];
+    const occurrences = history.filter(a => a.finding === 'present').length;
+    const positives = history.filter(a => a.finding === 'absent').length;
+    const blockers = attempts.flatMap(a => a.blocker ? [a.blocker] : []);
+    if (scenario.status === 'BLOCKED' && scenario.reason) blockers.push(scenario.reason);
+    const clean = attempts.length > 0 && positives >= (scope.sample?.samples ?? 1) && positives === history.length && !blockers.length &&
+      (!scope.sample || history.length <= scope.sample.budget);
+    return {...variant, attempts, history, occurrences, comparable: positives + occurrences, excluded: history.length - positives - occurrences, clean, blockers, native: scenario.status ?? scenario.state};
+  });
+  const [outcome, rationale] = classifyBug(scope, variants, integrity);
+  const {item, candidate, environment, mode, deviations, gaps, sample} = scope;
+  const result = data({executionId: execution.id, source: execution.sourceFingerprint, freeze: execution.freezeFingerprint ?? null, target: item.target,
+    revision: item.revision, url: item.url, title: item.values.title, mode, environment, candidate, variants, gaps, deviations, sample,
+    outcome, rationale, recommendation: advice[outcome], integrity}, 1024 * 1024);
+  const decision = fingerprint(result);
+  if (input) writeJson(file(decision), result);
+  return {...result, decision};
+}
+export function verificationText(result) {
+  const {target, title, mode, environment, candidate, outcome, rationale, recommendation, variants, gaps, deviations} = result;
+  return [`${target.key} · ${title ?? 'Defect verification'} · ${mode} on ${environment} · build ${candidate?.build ?? 'unattributed'}`,
+    `${outcome}. ${rationale}`, ...(candidate ? [`${candidate.fix} · ${candidate.deployment}`] : []),
+    ...(result.sample ? [`Sample target ${result.sample.samples} · budget ${result.sample.budget} · ${result.sample.justification} · stop ${result.sample.stop}`] : []),
+    ...variants.flatMap(v => [
+      ...(v.reuse ? [`Case ${v.reuse.caseId} · revision ${v.reuse.revision} · matched ${v.reuse.matched.length} steps · excluded ${v.reuse.excluded.length}`] : []),
+      `${v.id} · ${v.native} · ${v.occurrences}/${v.comparable} occurrences · ${v.excluded} excluded${v.clean ? ' · verified absence' : !v.occurrences ? ' · unverified' : ''}`,
+      `Conditions — ${Object.entries(v.conditions).map(([key, value]) => key + ' ' + (value ?? 'unknown')).join(', ')}`,
+      `Trigger — ${v.actions.join(' → ')}`,
+      ...v.checks.map(c => `Step ${c.position} — ${c.expected} (${c.source})`),
+      `Expected — ${v.expected ?? 'unknown'} (${v.source}). Reported — ${v.symptom ?? 'unknown'}`,
+      ...v.attempts.map((a, i) => `Attempt ${i + 1} · ${a.native} · ${a.build ?? 'build unknown'} · ${a.observed ?? 'unreviewed'}${a.deviation ? ' · ' + a.deviation : ''}`),
+      ...v.blockers.map(b => 'Blocked — ' + b)]),
+    ...[...gaps, ...deviations].map(text => 'Remaining — ' + text), recommendation].join('\n');
+}
+
+/** A rerun is never permission to replay a business effect. */
+export function guardRepetition(roots, view, scenario) {
+  const result = verifyBug(roots, view);
+  const variant = result.variants[view.scenarios.findIndex(row => row.id === scenario.id)];
+  if (!variant.history.length) return;
+  requireThat(!result.integrity && !variant.history.some(row => row.finding === 'present' && result.sample), 'Stop and reconcile the prior evidence or confirmed recurrence.');
+  requireThat(!result.sample || variant.history.length < result.sample.budget, 'Exposure budget exhausted.');
+  requireThat(!scenario.steps.some(step => step.capability !== 'reads'), 'Consequential replay requires a newly isolated scope and verified reset.');
+  requireThat(variant.history.every(row => row.replaySafe), 'Resolve prior effects and cleanup before repetition.');
+}

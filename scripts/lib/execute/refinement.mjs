@@ -107,7 +107,9 @@ export function freezeExecution(roots, executionId) {
   keys(refinement, ['version', 'environment', 'references', 'scenarios', 'limits'], 'execution refinement');
   requireThat(refinement.version === 1 && refinement.scenarios?.length === loaded.source.scenarios.length, 'Refinement must cover every scenario.');
   const refinementFingerprint = fingerprint(refinement);
+  if (loaded.source.scope.kind === 'bug') requireThat(refinement.environment === loaded.source.scope.environment, 'Defect target differs from capture.');
   const environment = loadEnvironment(roots, refinement.environment), referenceValues = references(roots, refinement.references), scenarios = [];
+  if (loaded.source.scope.kind === 'bug') requireThat(fingerprint(environment) === loaded.source.scope.environmentFingerprint, 'Defect target configuration changed.');
   for (const source of loaded.source.scenarios) {
     const refined = refinement.scenarios.find(item => item.id === source.id); requireThat(refined, 'Missing refined scenario.'); keys(refined, ['id', 'steps'], 'refined scenario');
     requireThat(Array.isArray(refined.steps) && refined.steps.length > 0 && refined.steps.length <= 1000, 'Refined steps must be bounded and nonempty.');

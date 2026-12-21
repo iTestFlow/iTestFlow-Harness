@@ -30,7 +30,11 @@ export function validateJiraConfiguration(input) {
     requireValue(Object.values(input.issueTypes).every(value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 150 && !/[\x00-\x1f]/.test(value)), 'Invalid Jira issue-type mapping.');
   }
   if (input.bugs !== undefined) {
-    keys(input.bugs, ['fields', 'labels', 'storyLink', 'linkType', 'maxAttachmentBytes'], 'Jira bug configuration');
+    keys(input.bugs, ['fields', 'labels', 'storyLink', 'linkType', 'maxAttachmentBytes', 'fieldMap'], 'Jira bug configuration');
+    if (input.bugs.fieldMap !== undefined) {
+      keys(input.bugs.fieldMap, ['title', 'description', 'reproSteps', 'expected', 'actual', 'prerequisites', 'role', 'data', 'configuration', 'environment', 'build', 'fix'], 'Jira defect mapping');
+      requireValue(Object.values(input.bugs.fieldMap).every(value => typeof value === 'string' && /^(?:[a-z][a-zA-Z0-9]*|customfield_[1-9]\d*)$/.test(value)), 'Jira defect mappings require stable field IDs.');
+    }
     if (input.bugs.fields !== undefined) {
       requireValue(input.bugs.fields && typeof input.bugs.fields === 'object' && !Array.isArray(input.bugs.fields) && Object.keys(input.bugs.fields).length <= 100 && Object.keys(input.bugs.fields).every(name => /^(?:[a-z][a-zA-Z0-9]*|customfield_[1-9]\d*)$/.test(name)) && Buffer.byteLength(JSON.stringify(input.bugs.fields)) <= 128 * 1024, 'Jira bug fields must be bounded native field defaults.');
     }
