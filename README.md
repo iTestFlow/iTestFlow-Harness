@@ -33,7 +33,7 @@ Version: [VERSION](VERSION); changes and upgrade
 actions: [CHANGELOG.md](CHANGELOG.md).
 
 [Get started](#get-started) · [Workflow and phases](#harness-workflow-and-phases) ·
-[Bug retesting (unreleased)](#reproduce-and-verify-bugs) ·
+[Bug retesting](#reproduce-and-verify-bugs) ·
 [Test maintenance](#diagnose-and-repair-existing-tests) ·
 [Documentation](#documentation) · [Validation and releases](#validation-and-releases)
 
@@ -237,9 +237,7 @@ reports for cases that stop before execution or generated tests exist.
 
 ### Reproduce and verify bugs
 
-> **Unreleased.** The `retest-bug` skill and its CLI commands are available in
-> the source repository. The [v5.0.0 release](https://github.com/iTestFlow/iTestFlow-Harness/releases/tag/v5.0.0)
-> does not include them.
+The `retest-bug` skill and its CLI commands are available starting in v5.1.0.
 
 Start with an Azure DevOps bug ID or Jira issue key. No test case or test
 management plugin is required.
@@ -288,7 +286,7 @@ two fresh passing runs.
 | Design/revise test cases, review source coverage and publish an approved native selection or keep local cases | [Test case design](docs/test-case-design.md) |
 | Explicitly ask business questions with readable citations from saved evidence | [Business context questions](docs/context-qa.md) |
 | Generate automation or execute manual cases | [Automation workflow](docs/PIPELINE.md) · [Manual execution](docs/manual-execution.md) |
-| Reproduce an Azure DevOps or Jira bug and verify a fix | [Bug retesting (unreleased)](docs/retesting.md) |
+| Reproduce an Azure DevOps or Jira bug and verify a fix | [Bug retesting](docs/retesting.md) |
 | Connect ADO, retrieve cases or deliver results | [Azure DevOps](docs/azure-devops.md) |
 | Find reports, Allure and plan progress | [Reporting](docs/reporting.md) |
 | Understand shared runtimes or develop the harness | [Documentation hub](docs/README.md) · [Contributing](docs/contributing.md) |

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 5.1.0 — Bug retesting and updated documentation
+
+### Upgrade actions
+
+- Download the 5.1.0 archive and checksum from the same release, verify SHA-256, and rerun setup in each consumer project.
+- To use `retest-bug`, configure the tracker and target environment as described in `docs/retesting.md`, then check that the skill is discoverable in your agent. Existing project configuration, reports and delivery journals require no migration.
+
+### Changes
+
+- Reproduce existing Azure DevOps and Jira Cloud bugs and verify deployed fixes from a bug ID or issue key. The `retest-bug` skill captures temporary steps and uses the existing browser, API and database execution paths. It records evidence locally and supports reviewed comments, attachments and state changes on the original bug. (#219)
+- Compare attempts on the same deployment, track sampling for intermittent defects, and invalidate earlier close approvals when the defect recurs. (#219)
+- Update the README and guides for setup, host discovery, planning, automation, pipelines and reporting. Add walkthroughs for the testing lifecycle, automation, maintenance and bug retesting. (#217)
+
 ## 5.0.0 — Jira Cloud workflows and test-management adapters
 
 ### Upgrade actions
