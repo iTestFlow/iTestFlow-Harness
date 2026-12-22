@@ -130,9 +130,8 @@ Playwright Core 1.64.0-alpha-1790635538000, all Apache-2.0. It also pins the alr
 recorded `@js-joda/core` 6.1.0 (BSD-3-Clause), `tedious` 20.0.0 (MIT) and
 `@azure/msal-browser` 5.23.0 (MIT), which npm otherwise re-resolved on a plain install.
 M18 installed these packages from the registry. Current releases bundle their
-validated runtime files and preserve upstream notices. The [runtime inventory](../scripts/runtime-dependency-licenses.json)
-gains the three CLI records, with the same integrity values as the spike inventory, and
-now covers 90 records. The spike keeps its own lock and inventory for its development tests.
+validated runtime files and preserve upstream notices. At M18 the runtime inventory
+reached 90 records, including the three CLI entries from the spike inventory. The spike keeps its own lock and inventory for its development tests.
 
 Fresh consumer installs also pin the already-recorded `readable-stream` 4.7.0 (MIT).
 This keeps npm from resolving a newer transitive version through `bl`; the runtime
@@ -143,8 +142,8 @@ No upstream implementation was copied into M1. Exact research revisions are reco
 in [the provenance inventory](../scripts/provenance.json). Architectural ideas and links
 do not change the licenses of dependencies or any future copied source.
 
-Dependency versions are resolved in the example lockfile and all 279 dependency
-records are listed in [the dependency inventory](../scripts/dependency-licenses.json).
+Current lockfile entries are listed in the [runtime inventory](../scripts/runtime-dependency-licenses.json)
+and the [example dependency inventory](../scripts/dependency-licenses.json).
 The original M1 audit inspected 122 Windows packages and recorded declarations for
 28 uninstalled optional platform packages. The Allure 3 follow-up installed and
 inspected 131 added packages, removed the old Java CLI package, and retained every

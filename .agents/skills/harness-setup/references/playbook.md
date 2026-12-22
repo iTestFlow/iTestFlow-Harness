@@ -39,9 +39,8 @@ npm-cache prompts.
    - `DONE` or `INCOMPLETE`: show the version change, the changed files, the link
      counts, each feature's readiness, the notes, the upgrade actions and the next steps.
 
-   After installation, ask the user to set up
-   [ChaosEngine Core](https://github.com/ShaftHQ/chaosengine-harness#quick-start)
-   in the same project if they have not already.
+   For optional user-level [ChaosEngine Core](https://github.com/AutomatestHQ/chaos-engine#60-second-quickstart),
+   reuse the existing installation or follow its install instructions.
 
    Then show `git status --short`.
 6. **Commit.** The user reviews and commits the changes, or asks you to. The commit

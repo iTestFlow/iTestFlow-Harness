@@ -1,5 +1,9 @@
 # Retest an existing bug
 
+> **Unreleased.** This guide describes the source repository. The
+> [v5.0.0 release](https://github.com/iTestFlow/iTestFlow-Harness/releases/tag/v5.0.0)
+> lacks the `retest-bug` skill and its CLI commands.
+
 Ask “Reproduce bug 12345 on QA” for local results, or “Retest PROJ-123 on
 staging and close it if fixed” to review a conditional update. No test case,
 plan, suite, test management plugin or automation is needed. On slash hosts use
@@ -13,7 +17,7 @@ plan, suite, test management plugin or automation is needed. On slash hosts use
 
 Use the discovered Codex skill, for example `$retest-bug` or
 `$playwright-pom-harness:retest-bug`. Follow [host discovery](reference/hosts.md).
-For an existing installation use normal [setup and upgrade](getting-started.md).
+Once a release includes `retest-bug`, follow the [setup and upgrade guide](getting-started.md).
 Check both host links and preserve any team-owned name on conflict. Existing
 configuration, reports and pending delivery journals remain valid. No migration
 or service is required.
@@ -56,7 +60,7 @@ must match exactly. Prose alone cannot establish deployment.
 |---|---|
 | Reproduced | Initial attempt showed the same discrepancy at the original trigger. |
 | Fixed | Every original variant has positive comparable evidence on the confirmed deployment. |
-| Still Reproducible | The same symptom occurred on the claimed candidate. |
+| Still Reproducible | The original symptom recurred on a build confirmed to contain the claimed fix. |
 | Partially Fixed | Distinct variants show both correction and persistence. |
 | Not Reproducible | Sufficient comparable checks passed without attribution to a fix. |
 | Blocked | A known obstacle prevents a required observation. |

@@ -20,8 +20,8 @@ review. Mutable sources, knowledge and evidence belong to the consumer.
 See [ROOTS.md](../../.agents/skills/ROOTS.md).
 
 Both hosts expose canonical `project-context`, `context-update` and `context-qa` skills. They share
-the same [context contract](../project-context.md), metadata-driven ADO selection and
-hash-bound file-reader receipts. Reader availability varies by host; unsupported or
+the same [context contract](../project-context.md), provider-scoped Azure or Jira
+selection and hash-bound file-reader receipts for selected documents. Reader availability varies by host; unsupported or
 partial extraction stays visible. Source retrieval and refresh are explicit workflows;
 explicitly invoked Q&A reads saved snapshots without fetching references.
 The managed instructions activate `context-qa` only on explicit user invocation.

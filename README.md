@@ -1,23 +1,40 @@
-# Playwright POM Harness
+# iTestFlow Harness
 
-Conventions, skills and tools that help Claude Code and Codex write and maintain
-Playwright/TypeScript Page Object Model test automation in your project. Start
-from local scenarios, Azure DevOps, Xray or Zephyr Scale cases, explore the application, then obtain
-reviewed code and two scoped green runs. You can also execute these cases manually
-and produce verified reports without generating automation.
+iTestFlow helps Claude Code and Codex design, run and maintain tests in your
+project. Automate a case with Playwright and TypeScript using the Page Object
+Model, independent review and two passing runs. You can also execute the case
+manually and get a verified report without generating automation.
+
+Start with **local Markdown or JSON**, **Azure DevOps Test Plans**, or **Jira Cloud
+with Xray or Zephyr Scale**. The harness reads these sources into a
+[common scenario format](docs/PIPELINE.md#1-source). Markdown is optional.
+With Jira alone, keep cases and results local and link cases to Jira stories.
+
+![iTestFlow selects a local case, explores checkout, generates a Playwright test, reviews three checks and reports two passing runs.](docs/assets/itestflow-workflow.gif)
+
+This example uses [TC-002](docs/templates/test-cases.md) from a Markdown file.
+Applying an expired discount should show an error and leave the $20 subtotal
+unchanged. To try it, save the sample as `checkout.md`, configure `qa` for a
+matching checkout and give Claude Code or Codex this prompt.
+
+```text
+/automate-test local checkout.md selected TC-002 on qa
+```
 
 The harness fits teams starting a test project or extending an existing one. It
 preserves your code and customizations, keeps test data outside business classes,
-and organizes UI, API and database testing into clear layers. Choose Azure or Jira
-with Xray, Zephyr Scale or no plugin using the same scripts and skills. In no-plugin
-mode, Jira handles stories and bugs while cases/results stay local. See
-[tracker providers](docs/tracker-providers.md). **Jira Cloud, Xray Cloud and Zephyr Scale Cloud
-are not yet live-validated.** See the [offline checks and compatibility limits](docs/tracker-providers.md#validation-and-native-limits).
+and organizes UI, API and database testing into clear layers.
+
+See [tracker providers](docs/tracker-providers.md) for setup options. **Jira Cloud,
+Xray Cloud and Zephyr Scale Cloud are not yet live-validated.** See the
+[offline checks and compatibility limits](docs/tracker-providers.md#validation-and-native-limits).
 
 Version: [VERSION](VERSION); changes and upgrade
 actions: [CHANGELOG.md](CHANGELOG.md).
 
 [Get started](#get-started) · [Workflow and phases](#harness-workflow-and-phases) ·
+[Bug retesting (unreleased)](#reproduce-and-verify-bugs) ·
+[Test maintenance](#diagnose-and-repair-existing-tests) ·
 [Documentation](#documentation) · [Validation and releases](#validation-and-releases)
 
 ## Expected automation structure
@@ -71,7 +88,7 @@ This repository supplies the reusable harness. Its internal tests and examples
 are separate from the application tests in your project.
 
 ```text
-Playwright-Harness/
+iTestFlow-Harness/
 ├── .agents/skills/                 # Canonical conventions and workflow skills
 │   └── <skill>/                    # SKILL.md, references and optional templates
 ├── .claude/skills/                 # Compatibility entrypoints for the same library
@@ -104,8 +121,8 @@ You need **Node 24**, git, and Claude Code or Codex. Open your project and ask:
 1. **"Install the harness from https://github.com/iTestFlow/iTestFlow-Harness."**
    The agent resolves one release, verifies its checksum and runs setup. Review
    the diff. Reload skills in Claude Code or restart Codex if discovery needs refreshing.
-   Use your existing user-level installation of ChaosEngine Core, or follow the
-   [one-command install instructions](https://github.com/ShaftHQ/chaos-engine#one-command-install).
+   For optional user-level ChaosEngine Core, see its
+   [installation instructions](https://github.com/AutomatestHQ/chaos-engine#60-second-quickstart).
 2. **"Here is my project information; configure the harness and use it."**
    Supply application URLs and environments, plus any API/DB targets you need.
    The agent asks whether runs may change data in each environment, records the
@@ -136,6 +153,17 @@ conflict recovery and rollback.
 
 ## Harness workflow and phases
 
+### From a requirement to a maintained test
+
+The checkout example follows one rule through [requirements analysis](docs/requirements-analysis.md),
+impact analysis, planning, [case design](docs/test-case-design.md), manual execution,
+automation and maintenance. Choose the workflows you need. You can start with
+an existing case and go straight to automation.
+
+![A team reviews the expired-discount rule, plans coverage, designs and executes TC-002, automates it and investigates a later change to the checkout button.](docs/assets/itestflow-lifecycle.gif)
+
+### Automation phases
+
 After installation and configuration, automation follows these phases. Local
 scenarios and configured Azure/Jira cases use the same workflow.
 
@@ -159,6 +187,8 @@ prepare, refine, freeze, execute and report flow without generating POM code.
 
 ## Choose your first workflow
 
+### Plan coverage and assess changes
+
 Ask **"Plan a two-day testing cycle from these requirements, risks and capacity."**
 The [test-planning skill](docs/test-planning.md) produces a versioned scope, strategy,
 feasibility and criteria plan. Planning is optional and performs no execution or
@@ -169,12 +199,7 @@ retest?"** or use `/impact-analysis local <selected-change.md>`. The
 [change impact analysis](docs/impact-analysis.md) workflow identifies affected areas
 and recommends regression scope without running tests or repairing automation.
 
-Maintain existing failed, flaky, changed or blocked cases with
-`/maintain-test cases <ids> from <run-or-report> on qa`, or select a local source,
-suite or story. Choose **diagnose only** for findings and next actions, or **diagnose
-and fix** to continue with supported repairs, review and verification. The
-[maintenance workflow](docs/maintenance.md#choose-the-requested-outcome) preserves
-the same evidence, history and budgets for both outcomes.
+### Automate test cases
 
 Generate durable automation from local scenarios or configured Azure/Jira plugin cases:
 
@@ -189,9 +214,7 @@ Required cleanup follows scenario intent and ownership. The
 [automation workflow](docs/PIPELINE.md) covers the commands and gates behind
 the phases above.
 
-For an existing defect, [retest the original bug](docs/retesting.md) with
-`/retest-bug PROJ-123 on staging` or “Reproduce bug 12345 on QA”.
-Results stay local unless you request and approve a specific tracker update.
+### Execute cases manually
 
 For live manual execution, select a [Markdown file or directory](docs/configuration.md#markdown-test-cases),
 a local JSON source, an ADO suite or story, or native Xray or Zephyr Scale cases. Copy the
@@ -212,6 +235,46 @@ chart, a status-filtered case list, and visible failure/blocker reasons with kno
 actions. See [case reports](docs/reporting.md#case-results-and-blocker-notes), including
 reports for cases that stop before execution or generated tests exist.
 
+### Reproduce and verify bugs
+
+> **Unreleased.** The `retest-bug` skill and its CLI commands are available in
+> the source repository. The [v5.0.0 release](https://github.com/iTestFlow/iTestFlow-Harness/releases/tag/v5.0.0)
+> does not include them.
+
+Start with an Azure DevOps bug ID or Jira issue key. No test case or test
+management plugin is required.
+
+Ask **“Reproduce bug 12345 on QA”** to check whether the reported problem
+occurs. To verify a deployed fix, ask **“Retest PROJ-123 on staging and close
+it if fixed”**. For a local report only, use `/retest-bug PROJ-123 on staging`.
+
+In this example, an expired code drops the subtotal from $20 to $15. The
+harness confirms which build contains the fix, repeats the same checkout
+steps and checks both the error message and the unchanged $20 subtotal.
+
+![The harness reproduces the discount bug on v6, verifies the fix on v7, reports locally and waits for approval before closing the Jira issue.](docs/assets/itestflow-retest-bug.gif)
+
+A passing run alone cannot establish **Fixed**. The harness needs deployment
+evidence and successful checks for every original condition. Results stay
+local unless you request and explicitly approve the exact tracker update.
+See [bug retesting and verification outcomes](docs/retesting.md#what-the-result-means).
+
+### Diagnose and repair existing tests
+
+Use `/maintain-test cases <ids> from <run-or-report> on qa` for failed, flaky,
+changed or blocked cases. You can also select a local source, suite or story.
+Choose **diagnose only** to get findings and next steps, or **diagnose and fix**
+to continue with a supported repair. The [maintenance workflow](docs/maintenance.md#choose-the-requested-outcome)
+preserves the original evidence, history and
+[repair budgets](docs/PIPELINE.md#repair-budgets-and-user-approval).
+
+In this example, the checkout button changed from **Apply** to **Redeem**.
+The agent confirms that the discount rule still holds, updates the page
+locator and keeps all three checks. The repair needs independent review and
+two fresh passing runs.
+
+![TC-002 fails on a renamed button. The agent checks the trace and affected tests, repairs the locator and verifies the reviewed change twice.](docs/assets/itestflow-maintenance.gif)
+
 ## Documentation
 
 | Need | Guide |
@@ -225,6 +288,7 @@ reports for cases that stop before execution or generated tests exist.
 | Design/revise test cases, review source coverage and publish an approved native selection or keep local cases | [Test case design](docs/test-case-design.md) |
 | Explicitly ask business questions with readable citations from saved evidence | [Business context questions](docs/context-qa.md) |
 | Generate automation or execute manual cases | [Automation workflow](docs/PIPELINE.md) · [Manual execution](docs/manual-execution.md) |
+| Reproduce an Azure DevOps or Jira bug and verify a fix | [Bug retesting (unreleased)](docs/retesting.md) |
 | Connect ADO, retrieve cases or deliver results | [Azure DevOps](docs/azure-devops.md) |
 | Find reports, Allure and plan progress | [Reporting](docs/reporting.md) |
 | Understand shared runtimes or develop the harness | [Documentation hub](docs/README.md) · [Contributing](docs/contributing.md) |

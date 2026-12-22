@@ -42,8 +42,12 @@ readiness, independent review, verification and repair limits remain unchanged.
 ```text
 SOURCE → REFINE → EXPLORE → PREPARE → AUTHOR → CANDIDATE → REVIEW → VERIFY ×2 → READY → DELIVER
                                         ▲                    │        │                 (optional)
-                                        └─ repair (max 3) ───┴────────┘
+                                        └─ plan repair ──────┴────────┘
 ```
+
+Each case has three repair rounds. Shared fixes have a separate three-round
+budget per source batch. [Explicit approval](#repair-budgets-and-user-approval)
+is required for round four and every later round on each affected budget.
 
 | Phase | Purpose | Main output | Command or interface | Further reading |
 |---|---|---|---|---|
@@ -494,7 +498,8 @@ then register the repair and go through REVIEW and VERIFY again.
   separate shared repair rounds**. Include environment-only fixes in the applicable
   budget. Initial generation, diagnosis, and verification use zero rounds.
 - A repair resets the review and the green count, never the history.
-- An unchanged failed or interrupted candidate cannot be rerun until it turns green.
+- Verification refuses to rerun an unchanged failed or interrupted candidate.
+  A new process can repeat business effects.
 - Genuine application failures stay failures. Never repair them by weakening
   assertions.
 - After an interruption, reconcile possible effects and required cleanup before
