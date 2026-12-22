@@ -4,6 +4,9 @@ import {OrderPage} from '../src/pages/OrderPage';
 import {ApisOrders} from '../src/apis/ApisOrders';
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
+import {startApiTestBudget} from '../src/utils/ApiActions';
+
+test.beforeEach(() => startApiTestBudget());
 
 let orderPage: OrderPage;
 let apisOrders: ApisOrders | undefined;

@@ -2,6 +2,9 @@ import {test} from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import {ApisCustomers} from '../src/apis/ApisCustomers';
 import * as fs from 'node:fs';
+import { startApiTestBudget } from '../src/utils/ApiActions';
+
+test.beforeEach(() => startApiTestBudget());
 
 let testData: typeof import('../resources/testData/CustomerAccessTestJsonFile.json');
 let apisCustomers: ApisCustomers;

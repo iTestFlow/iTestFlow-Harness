@@ -4,6 +4,9 @@ import * as allure from 'allure-js-commons';
 import { LoginPage } from '../src/pages/LoginPage';
 import { ApisUserManagement } from '../src/apis/ApisUserManagement';
 import * as fs from 'fs';
+import { startApiTestBudget } from '../src/utils/ApiActions';
+
+test.beforeEach(() => startApiTestBudget());
 
 let loginPage: LoginPage;
 let apisUserManagement: ApisUserManagement;

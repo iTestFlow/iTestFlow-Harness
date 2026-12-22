@@ -228,6 +228,11 @@ test('restore on a fresh project removes what setup created instead of running n
  const root=project(t);archive(join(root,archiveName));
  const result=setup(root);assert.equal(result.status,'DONE');assert(result.starter.includes('playwright.config.ts'));
  assert(result.starter.includes('src/utils/AllureReport.ts'));
+ for(const name of ['ApiActions','ApiReplay']) {
+  const file='src/utils/'+name+'.ts';
+  assert(result.starter.includes(file));
+  assert.deepEqual(readFileSync(join(root,file)),readFileSync(join(packageRoot,'examples',file)));
+ }
  assert(result.starter.includes('src/utils/DbActions.ts'));
  assert(result.starter.includes('src/utils/Logger.ts'));
  assert(result.starter.includes('src/config/logging.ts'));
@@ -237,6 +242,75 @@ test('restore on a fresh project removes what setup created instead of running n
  assert(!config.includes("['allure-playwright'"));
  const npm=npmStub(root);assert.equal(restoreLastRun(root,{npm,packageRoot}).status,'RESTORED');
  assert.deepEqual(npm.calls,[]);assert.deepEqual(readdirSync(root),[archiveName]);
+});
+
+test('API guidance upgrades independently of customized consumer code and survives interrupted setup and rollback',t=>{
+ const root=project(t),previous='4.8.0',oldFile='.harness/vendor/playwright-pom-harness-'+previous+'.tgz';
+ const old=archive(join(root,oldFile),{name:'playwright-pom-harness',version:previous});
+ const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.63.0','playwright-pom-harness':'file:'+oldFile}});
+ const lock=JSON.stringify({lockfileVersion:3,packages:{'node_modules/playwright-pom-harness':{version:previous,resolved:'file:'+oldFile,integrity:integrity(old)}}});
+ const helper='src/utils/ApiActions.ts',policy='src/utils/ApiReplay.ts',config='src/config/logging.ts';
+ const custom="export const customHeader = 'x-fixture';\n",settings='export const loggingDefaults = {api: true};\n';
+ const legacy=custom+`import type {APIRequestContext} from '@playwright/test';
+ export class ApiActions {
+  constructor(private request: APIRequestContext, private options: {bearerTokenProvider: () => Promise<string>}) {}
+  async post(url: string, input: {headers: Record<string,string>}) {
+   const send = async () => this.request.fetch(url, {method:'POST', headers:{...input.headers,authorization:await this.options.bearerTokenProvider()}});
+   const first = await send();
+   return first.status() === 401 ? send() : first;
+  }
+ }`;
+ const read=file=>readFileSync(join(root,file),'utf8');
+ const shipped=file=>readFileSync(join(packageRoot,'examples',file),'utf8');
+ const originals=[shipped(helper),shipped(policy)];
+ put(root,'package.json',manifest);put(root,'package-lock.json',lock);put(root,helper,legacy);put(root,config,settings);
+ archive(join(root,archiveName));
+ const interrupted=setup(root,{handoff:()=>({status:'FAILED',stops:['interrupted after install']})});
+ assert.equal(interrupted.status,'FAILED');assert.equal(read(helper),legacy);
+ assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
+ assert.equal(read('package-lock.json'),lock);
+ const upgraded=setup(root);
+ assert.equal(upgraded.status,'DONE',JSON.stringify(upgraded.stops));assert.equal(upgraded.previousVersion,previous);
+ assert.equal(read(helper),legacy);assert.equal(read(config),settings);assert(!existsSync(join(root,policy)));
+ const deps=join(packageRoot,'examples/node_modules');
+ for(const name of ['@types','@playwright','playwright','playwright-core']) {
+  symlinkSync(join(deps,name),join(root,'node_modules',name),process.platform==='win32'?'junction':'dir');
+ }
+ function exercise(merged) {
+  put(root,'caller.ts',`import {ApiActions, customHeader} from './src/utils/ApiActions';
+    import type {APIRequestContext} from '@playwright/test';
+    let sends = 0;
+    const context = {fetch: async (_:string, options:{headers: Record<string,string>}) => {
+      if (options.headers[customHeader] !== 'preserved') throw Error('Lost the customization');
+      const status = ++sends === 1 ? 401 : 200;
+      return {status: () => status};
+    }} as unknown as APIRequestContext;
+    const api = new ApiActions(context, {bearerTokenProvider: async () => 'synthetic',
+      ${merged ? "transport: {baseURL:'https://example.test',httpCredentials:'none'}" : ''}});
+    api.post('/orders', {headers:{[customHeader]:'preserved'}}).then(r => console.log(JSON.stringify([sends,r.status()])));`);
+  const compile=spawnSync(process.execPath,[join(deps,'typescript/bin/tsc'),'--module','NodeNext','--target','ES2021',
+    '--types','node','--skipLibCheck','--outDir','out','caller.ts'],{cwd:root,encoding:'utf8'});
+  assert.equal(compile.status,0,compile.stdout+compile.stderr);
+  const run=spawnSync(process.execPath,['out/caller.js'],{cwd:root,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout.trim().split(/\r?\n/).at(-1)),merged?[1,401]:[2,200]);
+ }
+ exercise(false);
+ const canonical=realpathSync(join(packageRoot,'docs/reference/api-replay.md'));
+ for(const host of ['.agents','.claude']) {
+  const skill=realpathSync(join(root,host,'skills/utility-classes/SKILL.md'));
+  const link=readFileSync(skill,'utf8').match(/\[consumer replay policy\]\(([^)]+)\)/);
+  assert.equal(realpathSync(join(dirname(skill),link[1])),canonical);
+ }
+ // Setup rollback restores package state. A later human merge is outside the setup journal.
+ put(root,helper,custom+originals[0]);put(root,policy,originals[1]);put(root,'src/utils/Logger.ts',shipped('src/utils/Logger.ts'));
+ exercise(true);
+ assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
+ assert.equal(read('package-lock.json'),lock);assert.equal(read(helper),custom+originals[0]);assert.equal(read(config),settings);
+ assert.equal(setup(root).status,'DONE');
+ assert.deepEqual(configureInstalled({projectRoot:root,skipBrowsers:true,packageRoot}).changed,[]);
+ assert.equal(read(helper),custom+originals[0]);assert.equal(read(policy),originals[1]);assert.equal(read(config),settings);
+ assert.deepEqual([shipped(helper),shipped(policy)],originals);
 });
 
 test('automate-test rename rollback restores the old folder, link target and prerequisite bytes',t=>{

@@ -15,7 +15,9 @@ export class ApisCustomers {
   readonly prepareCustomerSession_serviceName = '/sessions';
 
   constructor(request: APIRequestContext) {
-    this.apiActions = new ApiActions(request);
+    this.apiActions = new ApiActions(request, {
+      transport: {baseURL: process.env.DISPOSABLE_BASE_URL!, httpCredentials: 'none', cookies: 'omit'},
+    });
   }
 
   ///// Actions
@@ -24,7 +26,9 @@ export class ApisCustomers {
   }
 
   async loginCustomer(email: string, password: string): Promise<APIResponse> {
-    return allure.step('Log in to the owned customer account', () => this.apiActions.post(this.loginCustomer_serviceName, {data: {email, password}}));
+    return allure.step('Log in to the owned customer account', () => this.apiActions.post(this.loginCustomer_serviceName, {
+      data: {email, password}, replay: false, failOnStatusCode: false,
+    }));
   }
 
   async deleteCustomer(email: string, password: string): Promise<APIResponse> {
@@ -39,7 +43,9 @@ export class ApisCustomers {
   }
 
   async lookupCustomer(customerId: string): Promise<APIResponse> {
-    return allure.step(`Look up customer identifier: ${customerId}`, () => this.apiActions.get(this.lookupCustomer_serviceName + customerId));
+    return allure.step('Look up the deleted customer', () => this.apiActions.get(this.lookupCustomer_serviceName + customerId, {
+      replay: {safety: 'read-only', statuses: [503], maxAttempts: 3}, failOnStatusCode: false,
+    }));
   }
 
   async lookupOwnedCustomer(email: string, password: string): Promise<APIResponse> {

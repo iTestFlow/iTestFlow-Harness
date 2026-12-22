@@ -16,7 +16,10 @@ export class ApisUserManagement {
 
   constructor(request: APIRequestContext) {
     this.request = request;
-    this.apiActions = new ApiActions(request);
+    // The starter request fixture has no httpCredentials. Recheck any project or fixture overrides.
+    this.apiActions = new ApiActions(request, {
+      transport: { baseURL: applications.app.url, httpCredentials: 'none' },
+    });
   }
 
   ///// Actions

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Upgrade actions
+
+- Review and merge the consumer API helpers (`ApiActions.ts`, `ApiReplay.ts`), logging configuration and existing callers together. Setup preserves existing starter files. Verify the context's origin and HTTP credentials, register `startApiTestBudget`, and replace implicit 401 replay with explicit endpoint guarantees. Follow [API replay migration and rollback](docs/reference/api-replay.md#upgrade-or-roll-back).
+- Review report consumers for metadata-only API steps and the `API attempts` attachment. Run independent review and two scoped runs with Playwright test retries off.
+
+### Changes
+
+- Breaking change for the next major release. API calls without a verified context now fail before dispatch. The starter stops implicit 401 replay, disables native resends and redirects, and supports bounded endpoint-specific recovery. Existing callers can compile and still behave differently. Apply the single-send safeguard promptly in existing projects. Reserve patch releases for compatible corrections. (#212)
+
 ## 5.1.0 — Bug retesting and updated documentation
 
 ### Upgrade actions

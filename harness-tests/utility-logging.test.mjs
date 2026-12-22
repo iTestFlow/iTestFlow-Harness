@@ -77,14 +77,14 @@ test('utility logging works with only the list reporter', {timeout: 180000}, asy
     assert(logs.includes('[ERROR] [Expect] Failed: Expect the empty field to have the confidential expected value'));
     if (enabled.includes('Expect')) assert(logs.includes('[INFO] [Expect] Passed: Expect the synchronous result to be 1'));
     assert.equal(count('ERROR', 'API'), 5);
-    assert(logs.some(line => /^\[ERROR\] \[API\] GET \/resource failed: ECONNREFUSED \(\d+ ms\)$/.test(line)));
-    assert(logs.some(line => /^\[ERROR\] \[API\] GET \/new-line failed: socket hang up \(\d+ ms\)$/.test(line)));
-    assert(logs.some(line => /^\[ERROR\] \[API\] GET \/unknown failed \(\d+ ms\)$/.test(line)));
-    assert(logs.some(line => /^\[ERROR\] \[API\] GET \/empty failed \(\d+ ms\)$/.test(line)));
-    assert(logs.some(line => /^\[ERROR\] \[API\] GET \/non-text failed \(\d+ ms\)$/.test(line)));
-    if (enabled.includes('API')) assert(logs.some(line => /^\[INFO\] \[API\] POST \/resource returned HTTP 404 \(\d+ ms\)$/.test(line)));
+    assert(logs.some(line => /^\[ERROR\] \[API\] GET API [a-f0-9-]{36} uncertain ECONNREFUSED \(\d+ ms\)$/.test(line)));
+    assert.equal(logs.filter(line => /^\[ERROR\] \[API\] GET API [a-f0-9-]{36} uncertain unknown \(\d+ ms\)$/.test(line)).length, 4);
+    if (enabled.includes('API')) {
+      assert(logs.some(line => /^\[INFO\] \[API\] POST API [a-f0-9-]{36} returned HTTP 401 \(\d+ ms\)$/.test(line)));
+      assert(logs.some(line => /^\[INFO\] \[API\] GET API [a-f0-9-]{36} recovered HTTP 200 \(\d+ ms\)$/.test(line)));
+    }
     assert.equal(count('WARN', 'API'), 2);
-    assert(logs.some(line => /^\[WARN\] \[API\] Could not attach GET \/resource details to the report$/.test(line)));
+    assert(logs.includes('[WARN] [API] Could not attach API attempts'));
     assert.equal(count('ERROR', 'DB'), 2);
     assert(logs.some(line => /^\[ERROR\] \[DB\] Connect failed: ESOCKET \(test, \d+ ms\)$/.test(line)));
     assert(logs.some(line => /^\[ERROR\] \[DB\] Connect failed \(orders-db, \d+ ms\)$/.test(line)));

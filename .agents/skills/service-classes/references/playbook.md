@@ -47,6 +47,12 @@ Every endpoint path is a `readonly <operation>_serviceName` field; every SQL sta
 §2). Why: the operation catalog reads at a glance and no string literal hides inside a
 method body.
 
+First inspect the consumer helper and the actual request context. Supply verified
+endpoint facts and expected failures. Follow the [API replay policy](../../../../docs/reference/api-replay.md)
+when adding or changing API operations. Use `replay: false, failOnStatusCode: false`
+for intentional failures. A verb, key or 401 never authorizes a repeat. Keep retry
+loops, refresh and delays in the utility. Register the test budget before fixture work.
+
 ✅ `src/apis/ApisUserManagement.ts`:
 
 ```ts
@@ -130,7 +136,9 @@ produces invisible, unredacted calls (facade internals →
 ```ts
 constructor(request: APIRequestContext) {
   this.request = request;
-  this.apiActions = new ApiActions(request);
+  this.apiActions = new ApiActions(request, {
+    transport: { baseURL: applications.app.url, httpCredentials: 'none' },
+  });
 }
 ```
 
@@ -149,7 +157,7 @@ via `process.env` — the variable the database target names, or the shared `DB_
 the flagged anti-pattern; the base URL belongs in `playwright.config.ts` / config files.
 ❌ (illustrative counterexample) `src/apis/ApisProductsList.ts` constructs `ApiActions` in its constructor
 and never uses it — every call goes `this.request.get(...)`, losing the step, the
-Request/Response attachments, and redaction:
+API attempt evidence, and redaction:
 
 ```ts
 const response = await this.request.get(this.productsList_serviceName, {});

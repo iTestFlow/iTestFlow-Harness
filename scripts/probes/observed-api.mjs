@@ -39,6 +39,9 @@ if (process.argv[2]) mkdirSync(destination, {recursive: false});
 const projectRoot = realpathSync.native(destination);
 consumerRoots(projectRoot, packageRoot); protect(projectRoot);
 cpSync(join(packageRoot, 'harness-tests/fixtures/observed-api-consumer'), projectRoot, {recursive: true});
+for (const file of ['utils/ApiActions.ts', 'utils/ApiReplay.ts', 'utils/Logger.ts', 'config/logging.ts']) {
+  cpSync(join(packageRoot, 'examples/src', file), join(projectRoot, 'src', file));
+}
 linkExampleDependencies(projectRoot, packageRoot);
 writeFileSync(join(projectRoot, 'package.json'), JSON.stringify({name: 'observed-api-proof', private: true, type: 'module'}));
 writeFileSync(join(projectRoot, 'tsconfig.json'), JSON.stringify({compilerOptions: {target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true, noEmit: true, esModuleInterop: true, resolveJsonModule: true, skipLibCheck: true, types: ['node']}, include: ['src/**/*.ts', 'tests/**/*.ts', 'playwright.config.ts']}));

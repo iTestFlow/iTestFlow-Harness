@@ -77,6 +77,25 @@ HTML reporter's `open: 'always'` server) — exactly as the shipped
 CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
 ```
 
+## API calls and upgrades
+
+Before using a service, check the consumer's actual request fixture and its overrides.
+Bind `ApiActions` to one trusted base URL and verified HTTP authentication mode.
+Before opting into replay, supply a fixed cookie or set `cookies: 'omit'` for stateless endpoints.
+Register `test.beforeEach(() => startApiTestBudget())` first in timed API specs.
+Expect a single send unless an endpoint explicitly permits replay. Keep negative
+cases observable with `replay: false, failOnStatusCode: false`. Check the
+`API attempts` attachment and reconcile any uncertain effect before further writes.
+
+Setup updates managed guidance for future generation and skips existing starter
+files. Review and merge matching `ApiActions.ts`, `ApiReplay.ts`, logging helpers,
+configuration and existing callers together. Preserve local changes and remove
+implicit 401 replay. Use the installed guide at
+`node_modules/playwright-pom-harness/docs/reference/api-replay.md` for the policy,
+independent review and two scoped runs with retries off. For an interrupted setup,
+rerun setup or use `setup --restore` before editing. For a committed rollback, unlink,
+revert the manual merge and setup commits, run `npm ci` and recheck the safe defaults.
+
 ## Report locations
 
 One run produces (mirrors the `reporter` array in `playwright.config.ts`):

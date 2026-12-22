@@ -8,6 +8,9 @@ import { ApisUserManagement } from '../../src/apis/ApisUserManagement';
 import { DbsUserManagement } from '../../src/dbs/DbsUserManagement';
 import { databases } from '../../src/config/databases';
 import * as fs from 'fs';
+import { startApiTestBudget } from '../../src/utils/ApiActions';
+
+test.beforeEach(() => startApiTestBudget());
 
 let apisUserManagement: ApisUserManagement;
 let dbsUserManagement: DbsUserManagement;

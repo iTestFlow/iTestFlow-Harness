@@ -10,7 +10,7 @@ Resolve this skill to its real path before following references. Read the
 
 `utils/` is the framework's only technically complex layer. It hosts facades
 (`ApiActions`, `DbActions`) that make every external interaction visible in the Allure
-report, redact selected credential headers/structured keys, and guarantee that reporting failures never alter a test's
+report, protect sensitive data, and guarantee that reporting failures never alter a test's
 outcome. Business meaning never enters this layer. The root-level `global-setup.ts` /
 `global-teardown.ts` lifecycle scripts are honorary members — run hygiene only
 (playbook practices 14–17).
@@ -20,6 +20,10 @@ outcome. Business meaning never enters this layer. The root-level `global-setup.
 2. Then read and follow [references/playbook.md](references/playbook.md) for the facade
    contract: step-per-operation, attachment nesting, never-throw reporting, redaction,
    options resolution, lifecycle scripts, and how to extend or add a facade.
+
+For API changes inspect the actual consumer helper and context first. Follow the
+[consumer replay policy](../../../docs/reference/api-replay.md) for origin, authentication,
+budgets, single-send defaults, safe evidence and migration.
 
 The living canonical models are `src/utils/ApiActions.ts`, `src/utils/DbActions.ts`
 and `src/utils/UiActions.ts`. Pattern-match new facades on them and use

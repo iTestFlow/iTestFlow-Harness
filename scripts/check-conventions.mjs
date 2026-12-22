@@ -67,6 +67,34 @@ function commentLines(text, tokens = sourceTokens(text)) {
 
 const exemptionAt = (text, line, comments = commentLines(text)) => /\/\/\s*conventions-ok/.test(comments[line - 1] ?? '');
 
+// A loop may intentionally process several inputs. Only ask for review, never infer replay safety.
+function serviceRetries(file, text) {
+  if (!/\.[cm]?[jt]sx?$/.test(file)) return [];
+  const tokens = sourceTokens(text, 0, {templateExpressions: true});
+  const comments = commentLines(text, tokens), hits = [];
+  const words = tokens.map(token => ['identifier', 'punctuation'].includes(token.kind) ? token.value : '');
+  for (const [i, word] of words.entries()) {
+    const native = word === 'maxRetries' && words[i + 1] === ':' && !/^0\s*[,}]/.test(text.slice(tokens[i + 2]?.start));
+    const wrapper = /^(?:retry|withRetry|retryRequest)$/.test(word) && words[i + 1] === '(';
+    let loop = false;
+    if (word === 'for' || word === 'while' || word === 'do') {
+      let depth = 0;
+      for (let j = i + 1; j < words.length; j++) {
+        if (['(', '{'].includes(words[j])) depth++;
+        if ([')', '}'].includes(words[j])) depth--;
+        if (depth < 0 || (!depth && [';', '}'].includes(words[j]))) break;
+        if (words[j] === 'apiActions' && words[j + 1] === '.' && /^(get|post|put|patch|delete|head|fetch)$/.test(words[j + 2]) &&
+            words[j + 3] === '(') { loop = true; break; }
+      }
+    }
+    if (native || wrapper || loop) {
+      const line = text.slice(0, tokens[i].start).split('\n').length;
+      if (!exemptionAt(text, line, comments)) hits.push({line, excerpt: 'Review possible service-level retry'});
+    }
+  }
+  return hits;
+}
+
 const sourceRule = (rule, reader = consumerConventionFindings) => (file, text) => {
   if (!/\.[cm]?[jt]sx?$/.test(file)) return [];
   return reader(text, {business: ['pages', 'apis', 'dbs', 'utils'].includes(layerOf(file)), spec: layerOf(file) === 'tests'})
@@ -75,6 +103,9 @@ const sourceRule = (rule, reader = consumerConventionFindings) => (file, text) =
 };
 
 const RULES = [
+  { id: 'api-service-retry', dirs: ['apis'], severity: 'warn',
+    why: 'Review repeated sends and native retries against the endpoint contract. Keep retry mechanics in ApiActions.',
+    check: serviceRetries },
   { id: 'no-test-only', dirs: ['tests'], severity: 'fail',
     why: 'test.only silently skips the suite (test-classes §12)',
     check: grepRule(/\btest\.only\s*\(/) },

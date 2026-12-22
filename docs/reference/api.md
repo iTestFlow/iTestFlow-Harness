@@ -1,5 +1,8 @@
 # API runtime
 
+For generated Playwright services and starter upgrades, see [consumer API replay](api-replay.md).
+The execution runtime below owns its own verdicts and recovery decisions.
+
 `defineApiOperation` and `createApiRuntime` provide deterministic Node HTTP(S)
 execution with shared [records and assessment](execution-model.md). They require
 no AI host, browser, Allure or catalog service. Put POM business operations in
