@@ -438,6 +438,7 @@ export async function deliverExecution(roots, executionId, command, options = {}
 }
 async function deliverOwned(roots, executionId, command, options, dependencies = {}) {
   const view = collectExecution(roots, executionId); requireThat(!view.integrityFailures.length, `Integrity failure blocks delivery; rerun ${view.integrityFailures.join(', ')}.`);
+  requireThat(['local', 'jira', 'suite', 'story'].includes(view.source.scope.kind) && [undefined, 'local', 'jira'].includes(view.source.provider), 'Bug scope or unsupported source cannot publish cases or file new bugs.');
   if (view.source.provider === 'local' && command === 'publish-results') return {mode: 'local', executionId, cases: view.scenarios.map(({caseId, status, state}) => ({caseId, status, state})), detail: 'Results remain in the local execution history and report.'};
   requireThat(view.source.provider !== 'local' || options.provider === 'jira', 'Local executions have no tracker destination. Use the separate bug-report preview and approval workflow.');
   const sourceProvider = view.source.provider === 'jira' ? 'jira' : view.source.provider === 'local' ? undefined : 'ado';

@@ -57,7 +57,7 @@ export function requireUndispatched(requests, progress) {
 export function createDelivery({roots, provider, kind, execute, sourceFingerprint, base, destination, send,
   identityFor, validIdentity = externalIdentity, validVerified = validIdentity, methods = ['POST', 'PATCH', 'PUT', 'DELETE'], isRemoteError = () => false}) {
   requireValue(execute === true, `External ${provider} writes require explicit execution authorization.`);
-  requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment'].includes(kind), `Unknown ${provider} delivery kind.`);
+  requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment', 'existing-item'].includes(kind), `Unknown ${provider} delivery kind.`);
   requireValue(sourceFingerprint === undefined || /^[a-f0-9]{64}$/.test(sourceFingerprint), 'Invalid publication fingerprint.');
   const id = randomUUID(), receipt = `.harness/state/integrations/${id}.jsonl`;
   mkdirSync(dirname(consumerPath(roots, receipt)), {recursive: true});

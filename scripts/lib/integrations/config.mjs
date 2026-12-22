@@ -53,7 +53,7 @@ export function validateAdoConfiguration(input) {
     keys(input.bugs, ['areaPath', 'iterationPath', 'pathsFrom', 'assignedTo', 'tags', 'storyLink', 'fields', 'maxAttachmentBytes', 'workItemType', 'fieldMap'], 'ADO bug configuration');
     if (input.bugs.workItemType !== undefined) requireValue(typeof input.bugs.workItemType === 'string' && input.bugs.workItemType.trim() && input.bugs.workItemType.length <= 150 && !/[\/\\?#\r\n\0]/.test(input.bugs.workItemType), 'Invalid defect work-item type.');
     if (input.bugs.fieldMap !== undefined) {
-      keys(input.bugs.fieldMap, ['title', 'description', 'reproSteps', 'expected', 'actual'], 'ADO bug field mapping');
+      keys(input.bugs.fieldMap, ['title', 'description', 'reproSteps', 'expected', 'actual', 'prerequisites', 'role', 'data', 'configuration', 'environment', 'build', 'fix', 'resolution'], 'ADO bug field mapping');
       requireValue(Object.values(input.bugs.fieldMap).every(value => typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_.]{0,199}$/.test(value)), 'Bug field mappings require stable field references.');
     }
     for (const name of ['areaPath', 'iterationPath', 'assignedTo']) if (input.bugs[name] !== undefined) requireValue(typeof input.bugs[name] === 'string' && input.bugs[name].trim() && input.bugs[name].length <= 512 && !/[\r\n\0]/.test(input.bugs[name]), 'Invalid bug field default.');

@@ -43,6 +43,8 @@ fetch sources or write files. See the [context contract](../../docs/project-cont
 
 ## Workflow skills
 
+Use [retest-bug](retest-bug/SKILL.md) for direct verification of an existing defect and approved changes to the original item.
+
 | Skill | Use when |
 |---|---|
 | [impact-analysis](impact-analysis/SKILL.md) | Identifying affected areas and recommending regression scope for selected changes; diagnosis/repair remains with maintain-test |

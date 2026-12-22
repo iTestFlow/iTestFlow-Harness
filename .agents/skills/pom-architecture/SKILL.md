@@ -57,6 +57,7 @@ utils; nothing reaches upward or skips a layer (a spec never calls `page.locator
 | Requirements/story analysis, editable chat review and confirmed story comments with requested team mentions | [requirements-analysis](../requirements-analysis/SKILL.md) |
 | Plan a testing cycle's objectives, risk-based scope, strategy, feasibility and measurable criteria | [test-planning](../test-planning/SKILL.md) |
 | Design or revise source-grounded test cases, review complete coverage in chat and optionally publish approved create/update/reuse proposals | [test-case-design](../test-case-design/SKILL.md) |
+| Reproduce an existing bug, verify a claimed fix or conditionally update the verified item | [retest-bug](../retest-bug/SKILL.md) |
 | Draft/review a bug from selected story context, a user description or verified execution evidence, including project-specific fields and approved attachments | [bug-report](../bug-report/SKILL.md) |
 | Identify affected areas and recommend regression scope for a selected story, bug fix or requirement/application/framework change | [impact-analysis](../impact-analysis/SKILL.md) |
 | Automating story-linked cases, native test groups or local scenarios into durable POM code | [automate-test](../automate-test/SKILL.md) |

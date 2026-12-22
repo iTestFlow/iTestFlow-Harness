@@ -26,13 +26,9 @@ export function operationInput(operation) {
   return checked;
 }
 
-/** Freeze effective configuration, selected assertions, reviewed content and stable definitions once. */
-export function createRun(input) {
-  input = data(input);
-  keys(input, ['id', 'startedAt', 'environment', 'scenarios', 'operations', 'knowledge', 'values', 'limits'], 'run inputs');
-  const runId = input.id ?? randomUUID(), startedAt = input.startedAt ?? Date.now(); id(runId);
-  requireThat(integer(startedAt), 'Invalid run start time.');
-  const environment = data(input.environment);
+/** Apply the run's capability defaults and select its configured destinations. */
+export function effectiveEnvironment(input) {
+  const environment = data(input);
   keys(environment, ['name', 'environmentMode', 'apiTargets', 'databaseTargets', 'browserTargets', 'capabilities', 'targets'], 'effective environment');
   id(environment.name);
   const {name, targets, ...profile} = environment;
@@ -45,6 +41,16 @@ export function createRun(input) {
   environment.targets = {api: Object.fromEntries(profile.apiTargets.map(target => [target, targets.api[target]])),
     databases: Object.fromEntries(profile.databaseTargets.map(target => [target, targets.databases[target]])),
     browser: Object.fromEntries((profile.browserTargets ?? []).map(target => [target, targets.browser[target]]))};
+  return environment;
+}
+
+/** Freeze effective configuration, selected assertions, reviewed content and stable definitions once. */
+export function createRun(input) {
+  input = data(input);
+  keys(input, ['id', 'startedAt', 'environment', 'scenarios', 'operations', 'knowledge', 'values', 'limits'], 'run inputs');
+  const runId = input.id ?? randomUUID(), startedAt = input.startedAt ?? Date.now(); id(runId);
+  requireThat(integer(startedAt), 'Invalid run start time.');
+  const environment = effectiveEnvironment(input.environment);
   const scenarios = data(input.scenarios);
   requireThat(Array.isArray(scenarios) && scenarios.length > 0 && scenarios.length <= 500, 'Run needs nonempty bounded scenario scope.');
   unique(scenarios.map(scenario => scenario.id), 'scenario identifiers');

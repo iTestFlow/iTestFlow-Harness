@@ -45,8 +45,8 @@ function sameCommentHtml(expected, actual) {
   const key = normalizeParagraphSpacing(attributeQuoteKey(expected));
   return key !== null && key === normalizeParagraphSpacing(attributeQuoteKey(actual));
 }
-export function adoComments(client, origin) {
-  const url = `${origin.organizationUrl}/${encodeURIComponent(origin.project)}/_workitems/edit/${origin.storyId}`;
+export function adoComments(client, origin, itemId = origin.storyId) {
+  const url = `${origin.organizationUrl}/${encodeURIComponent(origin.project)}/_workitems/edit/${itemId}`;
   return {
     revisionId: 'discussion', id: adoId, url, link: id => url + '?discussionId=' + adoId(id),
     candidates: () => projectMentionCandidates(client), resolveMentions: selectors => resolveTeamMentions(client, selectors),
@@ -54,15 +54,15 @@ export function adoComments(client, origin) {
       const project = await client.projectIdentity();
       requireThat(client.configuration.organizationUrl === origin.organizationUrl && project.id.toLowerCase() === origin.projectId.toLowerCase(), 'Comment destination differs from the originating story project.');
     },
-    write(draft, state, source, mentions) {return {method: 'POST', route: `wit/workitems/${origin.storyId}/comments?format=html&api-version=7.1-preview.4`, body: {text: renderComment(draft, state, source, mentions).html}};},
+    write(draft, state, source, mentions) {return {method: 'POST', route: `wit/workitems/${itemId}/comments?format=html&api-version=7.1-preview.4`, body: {text: renderComment(draft, state, source, mentions).html}};},
     matches: (write, comment) => sameCommentHtml(write.body.text, comment.text),
     acknowledged(write, response) {
       const id = adoId(response.id ?? response.commentId);
-      requireThat(response.workItemId === origin.storyId && sameCommentHtml(write.body.text, response.text), 'Comment acknowledgement mismatch.'); return id;
+      requireThat(response.workItemId === itemId && sameCommentHtml(write.body.text, response.text), 'Comment acknowledgement mismatch.'); return id;
     },
     async verify(write, id, mentions) {
-      const after = await client.read(`wit/workitems/${origin.storyId}/comments/${id}?api-version=7.1-preview.4`);
-      requireThat(adoId(after.id ?? after.commentId) === id && after.workItemId === origin.storyId && !after.isDeleted, 'Comment readback mismatch.');
+      const after = await client.read(`wit/workitems/${itemId}/comments/${id}?api-version=7.1-preview.4`);
+      requireThat(adoId(after.id ?? after.commentId) === id && after.workItemId === itemId && !after.isDeleted, 'Comment readback mismatch.');
       requireThat(sameCommentHtml(write.body.text, after.text), 'Comment readback does not match the approved text.');
       verifyCommentMentions(after, mentions);
     }

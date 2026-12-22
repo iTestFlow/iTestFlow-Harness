@@ -234,6 +234,12 @@ chart, a status-filtered case list, and visible failure/blocker reasons with kno
 actions. See [case reports](docs/reporting.md#case-results-and-blocker-notes), including
 reports for cases that stop before execution or generated tests exist.
 
+### Reproduce and verify bugs
+
+For an existing defect, [retest the original bug](docs/retesting.md) with
+`/retest-bug PROJ-123 on staging` or “Reproduce bug 12345 on QA”.
+Results stay local unless you request and approve a specific tracker update.
+
 ### Diagnose and repair existing tests
 
 Use `/maintain-test cases <ids> from <run-or-report> on qa` for failed, flaky,
