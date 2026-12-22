@@ -56,7 +56,7 @@ must match exactly. Prose alone cannot establish deployment.
 |---|---|
 | Reproduced | Initial attempt showed the same discrepancy at the original trigger. |
 | Fixed | Every original variant has positive comparable evidence on the confirmed deployment. |
-| Still Reproducible | The same symptom occurred on the claimed candidate. |
+| Still Reproducible | The original symptom recurred on a build confirmed to contain the claimed fix. |
 | Partially Fixed | Distinct variants show both correction and persistence. |
 | Not Reproducible | Sufficient comparable checks passed without attribution to a fix. |
 | Blocked | A known obstacle prevents a required observation. |

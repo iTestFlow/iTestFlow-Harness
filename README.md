@@ -9,6 +9,8 @@ Start with **local Markdown or JSON**, **Azure DevOps Test Plans**, or **Jira Cl
 with Xray or Zephyr Scale**. The harness reads these sources into a
 [common scenario format](docs/PIPELINE.md#1-source). Markdown is optional.
 With Jira alone, keep cases and results local and link cases to Jira stories.
+You can also [retest an existing bug](#reproduce-and-verify-bugs) directly
+from Azure DevOps or Jira without a test case or test management plugin.
 
 ![iTestFlow selects a local case, explores checkout, generates a Playwright test, reviews three checks and reports two passing runs.](docs/assets/itestflow-workflow.gif)
 
@@ -33,6 +35,7 @@ Version: [VERSION](VERSION); changes and upgrade
 actions: [CHANGELOG.md](CHANGELOG.md).
 
 [Get started](#get-started) · [Workflow and phases](#harness-workflow-and-phases) ·
+[Bug retesting](#reproduce-and-verify-bugs) ·
 [Test maintenance](#diagnose-and-repair-existing-tests) ·
 [Documentation](#documentation) · [Validation and releases](#validation-and-releases)
 
@@ -236,9 +239,20 @@ reports for cases that stop before execution or generated tests exist.
 
 ### Reproduce and verify bugs
 
-For an existing defect, [retest the original bug](docs/retesting.md) with
-`/retest-bug PROJ-123 on staging` or “Reproduce bug 12345 on QA”.
-Results stay local unless you request and approve a specific tracker update.
+Ask **“Reproduce bug 12345 on QA”** to check whether the reported problem
+occurs. To verify a deployed fix, ask **“Retest PROJ-123 on staging and close
+it if fixed”**. For a local report only, use `/retest-bug PROJ-123 on staging`.
+
+In this example, an expired code drops the subtotal from $20 to $15. The
+harness confirms which build contains the fix, repeats the same checkout
+steps and checks both the error message and the unchanged $20 subtotal.
+
+![The harness reproduces the discount bug on v6, verifies the fix on v7, reports locally and waits for approval before closing the Jira issue.](docs/assets/itestflow-retest-bug.gif)
+
+A passing run alone cannot establish **Fixed**. The harness needs deployment
+evidence and successful checks for every original condition. Results stay
+local unless you request and explicitly approve the exact tracker update.
+See [bug retesting and verification outcomes](docs/retesting.md#what-the-result-means).
 
 ### Diagnose and repair existing tests
 
@@ -269,6 +283,7 @@ two fresh passing runs.
 | Design/revise test cases, review source coverage and publish an approved native selection or keep local cases | [Test case design](docs/test-case-design.md) |
 | Explicitly ask business questions with readable citations from saved evidence | [Business context questions](docs/context-qa.md) |
 | Generate automation or execute manual cases | [Automation workflow](docs/PIPELINE.md) · [Manual execution](docs/manual-execution.md) |
+| Reproduce an Azure DevOps or Jira bug and verify a fix | [Bug retesting](docs/retesting.md) |
 | Connect ADO, retrieve cases or deliver results | [Azure DevOps](docs/azure-devops.md) |
 | Find reports, Allure and plan progress | [Reporting](docs/reporting.md) |
 | Understand shared runtimes or develop the harness | [Documentation hub](docs/README.md) · [Contributing](docs/contributing.md) |
