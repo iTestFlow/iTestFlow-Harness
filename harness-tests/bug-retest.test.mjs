@@ -3,13 +3,14 @@ import {executionFixture, executeApi} from './fixtures/execute.mjs';
 import {collectExecution} from '../scripts/lib/execute/report.mjs';
 import {classifyBug, guardRepetition} from '../scripts/lib/execute/bug-verification.mjs';
 import assert from 'node:assert/strict';
-import {mkdtempSync, realpathSync, rmSync, existsSync, readFileSync, copyFileSync, appendFileSync, unlinkSync, cpSync, readdirSync} from 'node:fs';
+import fs, {mkdtempSync, realpathSync, rmSync, existsSync, readFileSync, copyFileSync, appendFileSync, unlinkSync, cpSync, readdirSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {startScenario} from '../scripts/lib/execute/host.mjs';
 import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {tmpdir} from 'node:os';
 import {join, dirname, relative} from 'node:path';
 import {consumerRoots, packageRoot} from '../scripts/lib/consumer-paths.mjs';
-import {writeJson, readExecution, readFrozen} from '../scripts/lib/execute/storage.mjs';
+import {createExecution, writeJson, readExecution, readFrozen} from '../scripts/lib/execute/storage.mjs';
 import {fingerprint} from '../scripts/lib/execution-core/data.mjs';
 import {deploymentProof} from '../scripts/lib/execute/bug-source.mjs';
 import {createJiraClient} from '../scripts/lib/integrations/jira-client.mjs';
@@ -981,3 +982,57 @@ for (const provider of ['jira', 'ado']) {
     assert.equal(writes.length, 1);
   });
 }
+
+async function filesRead(action) {
+  const paths = [], original = fs.readFileSync;
+  fs.readFileSync = (path, ...args) => {paths.push(String(path)); return original(path, ...args);};
+  syncBuiltinESMExports();
+  try {await action();} finally {fs.readFileSync = original; syncBuiltinESMExports();}
+  return paths;
+}
+
+test('verification reads each related source once and skips unrelated suite sources', async t => {
+  const runtime = await executionFixture(t), f = fixture(t, 'jira', runtime);
+  for (let i = 1; i < 20; i++) createExecution(f.roots, runtime.source, runtime.refinement);
+  Object.assign(f.issue.fields, {description: jiraTextDocument('Read status'), customfield_123: variant.expected, customfield_124: variant.symptom});
+  const first = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant]}));
+  runtime.refinement.scenarios = JSON.parse(readFileSync(first.refinement)).scenarios;
+  runtime.apiStep();
+  writeJson(first.refinement, runtime.refinement);
+  await f.run('freeze', first.executionId);
+  const next = await f.run('prepare', 'bug', f.key, '--from-snapshot', first.executionId);
+  const {directory, execution} = readExecution(f.roots, first.executionId);
+  delete execution.bugTargetKey;
+  delete execution.bugHistoryKey;
+  writeJson(join(directory, 'execution.json'), execution);
+  const paths = await filesRead(() => f.run('verify-bug', next.executionId));
+  const sources = paths.filter(p => p.endsWith('source.json'));
+  assert.equal(sources.length, 2);
+  for (const id of [first.executionId, next.executionId]) assert.equal(sources.filter(p => p.includes(id)).length, 1);
+});
+
+test('delivery skips unrelated item journals and still finds a pending legacy pointer', async t => {
+  const f = fixture(t), other = fixture(t, 'ado', f.roots);
+  const {writes} = workflow(f, true);
+  workflow(other, false);
+  const prepare = async client => {
+    const {executionId} = await client.run('prepare', 'bug', client.key);
+    return (...args) => client.run('update-bug', executionId, '--input', client.input({comment: true}), ...args);
+  };
+  const owner = await prepare(f), preview = await owner();
+  f.failRead = true;
+  assert.equal((await owner('--execute', '--approval', preview.fingerprint)).mode, 'reconciliation-required');
+  const folder = join(f.roots.projectRoot, '.harness/state/integrations');
+  const pointer = readdirSync(folder).find(name => name.endsWith('-active.json'));
+  const unrelated = await prepare(other);
+  const paths = await filesRead(async () => assert.equal((await unrelated()).mode, 'dry-run'));
+  assert.equal(paths.some(path => path.includes('compat-existing-item-')), false);
+  const legacy = pointer.replace(/item-[a-f0-9]{32}-/, 'item-');
+  assert.notEqual(legacy, pointer);
+  fs.renameSync(join(folder, pointer), join(folder, legacy));
+  const sibling = await prepare(f);
+  assert.equal((await sibling()).mode, 'reconciliation-required');
+  f.failRead = false;
+  assert.equal((await owner('--execute', '--approval', preview.fingerprint)).effects[0].status, 'verified');
+  assert.equal(writes.length, 1);
+});

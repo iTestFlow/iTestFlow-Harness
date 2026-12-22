@@ -39,6 +39,7 @@ function findPrevious(roots, scope, config, executionId) {
     try {
       const record = readOptional(consumerPath(roots, join(runs, entry.name, 'execution.json')));
       if (!record || (record.fromSnapshot && ['jira', 'local', 'bug'].includes(scope.kind)) || (latest && record.createdAt <= latest.execution.createdAt)) continue;
+      if (scope.kind === 'bug' && record.bugTargetKey === null && !Object.hasOwn(record, 'bugHistoryKey')) continue;
       const saved = readExecution(roots, entry.name);
       if (matches(saved.source, scope, config)) latest = saved;
     } catch { /* An incomplete run is not a preparation baseline. */ }

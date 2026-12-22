@@ -6,7 +6,7 @@ import {itemProvider, reviewedText} from '../integrations/existing-item.mjs';
 import {deliverItem, approvedDecision} from '../integrations/item-delivery.mjs';
 import {collectExecution, readVerifiedEvidence} from './report.mjs';
 import {assertionAttempt, verifyBug, verificationText} from './bug-verification.mjs';
-import {ownedFile, readExecution, readOptional, writeJson} from './storage.mjs';
+import {ownedFile, readOptional, writeJson} from './storage.mjs';
 
 function selectedEvidence(roots, view, verification, file, maximum) {
   keys(file, ['runId', 'id', 'sha256', 'privacy', 'relevance', 'pixels'], 'selected evidence');
@@ -40,11 +40,11 @@ export async function updateBug(roots, executionId, input, options, dependencies
   const selected = input.attachments ?? [];
   requireThat(Array.isArray(selected) && selected.length <= 10, 'Select at most ten evidence records.');
   unique(selected.map(row => row.sha256), 'attachment');
-  const {scope} = readExecution(roots, executionId).source;
+  const view = collectExecution(roots, executionId), {scope} = view.source;
   requireThat(scope.kind === 'bug', 'An update requires an existing defect.');
   const captured = scope.item, provider = captured.target.provider;
   const approved = options.execute && options.approval && approvedDecision(roots, captured.target, executionId, options.approval);
-  const view = collectExecution(roots, executionId), verification = verifyBug(roots, view);
+  const verification = verifyBug(roots, view);
   const readOnly = approved && (verification.integrity || approved !== verification.decision);
   requireThat(readOnly || !verification.integrity, 'Integrity failures block delivery.');
   if (view.execution.fromSnapshot && !view.runs.length) {

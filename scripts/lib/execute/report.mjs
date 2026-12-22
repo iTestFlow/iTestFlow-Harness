@@ -7,7 +7,7 @@ import {fingerprint, digest, requireThat} from '../execution-core/data.mjs';
 import {timestampedReportDirectory} from '../reporting/directories.mjs';
 import {renderExecutionHtml, executionCaseExplanation} from './report-html.mjs';
 import {outcome} from '../reporting/case-view.mjs';
-import {bugHistoryKey, bugTargetKey, EXECUTION_DOCUMENT, readExecution, readFrozen, readBounded, ownedFile, listRunRecords, readOptional, writeJson} from './storage.mjs';
+import {bugHistoryKey, bugTargetKey, EXECUTION_DOCUMENT, readExecution, validateCapture, loadFreeze, readBounded, ownedFile, listRunRecords, readOptional, writeJson} from './storage.mjs';
 import {verifyBug, verificationText} from './bug-verification.mjs';
 import {scopedReadiness} from './refinement.mjs';
 import {caseNotes} from '../reporting/case-notes.mjs';
@@ -172,49 +172,52 @@ function priorBugEvidence(roots, loaded) {
   const checkEffects = loaded.freeze?.scenarios.some(s => s.steps.some(step => step.capability !== 'reads'));
   const writes = new Set();
   if (checkEffects) recordWrites(loaded, writes);
-  const prior = {integrity: false, variants: keys.map(() => ({attempts: [], history: []}))};
+  const prior = {integrity: false, variants: keys.map(() => ({attempts: []}))};
+  const records = new Map();
+  for (const entry of readdirSync(dirname(loaded.directory), {withFileTypes: true})) {
+    if (!entry.isDirectory() || !/^execute-[a-f0-9-]{36}$/.test(entry.name) || entry.name === execution.id) continue;
+    const record = readOptional(ownedFile(roots, entry.name, 'execution.json'));
+    // Explicit null marks a non-defect capture. Older records omit the key
+    // and still need source inspection, as do damaged or conflicting records.
+    if (record?.version === 1 && record.id === entry.name) {
+      if (record.bugTargetKey === null && !Object.hasOwn(record, 'bugHistoryKey')) continue;
+      if (/^[a-f0-9]{64}$/.test(record.bugTargetKey) && record.bugTargetKey !== target && record.bugHistoryKey !== candidate) continue;
+    }
+    records.set(entry.name, record);
+  }
   const ancestors = new Set([execution.id]);
   let parent = execution.parentExecutionId;
   while (parent) {
     requireThat(ancestors.size <= 100 && !ancestors.has(parent), 'Invalid defect execution ancestry.');
     ancestors.add(parent);
-    const saved = readExecution(roots, parent);
-    requireThat(saved.execution.sourceFingerprint === execution.sourceFingerprint, 'Prior verification has a different scope.');
-    parent = saved.execution.parentExecutionId;
+    const saved = records.get(parent);
+    requireThat(saved?.sourceFingerprint === execution.sourceFingerprint, 'Prior verification has a different scope.');
+    parent = saved.parentExecutionId;
   }
-  const related = [];
-  for (const entry of readdirSync(dirname(loaded.directory), {withFileTypes: true})) {
-    if (!entry.isDirectory() || !/^execute-[a-f0-9-]{36}$/.test(entry.name) || entry.name === execution.id) continue;
-    const record = readOptional(ownedFile(roots, entry.name, 'execution.json'));
-    if (record?.bugTargetKey && record.bugTargetKey !== target && !ancestors.has(entry.name)) continue;
-    // Older captures have no lookup key. A missing index or changed source
-    // for a comparable capture must never silently erase its attempts.
-    const source = readOptional(ownedFile(roots, entry.name, 'source.json'), EXECUTION_DOCUMENT.maximum);
+  const ordered = [...records].sort(([a, left], [b, right]) => left?.createdAt - right?.createdAt || a.localeCompare(b));
+  for (const [id, record] of ordered) {
+    const path = ownedFile(roots, id, 'source.json'), source = readOptional(path, EXECUTION_DOCUMENT.maximum);
     if (source?.scope?.kind !== 'bug' || bugTargetKey(source.scope) !== target) {
-      if (record?.bugTargetKey === target || record?.bugHistoryKey === candidate || ancestors.has(entry.name)) prior.integrity = true;
+      if (record?.bugTargetKey === target || record?.bugHistoryKey === candidate || ancestors.has(id)) prior.integrity = true;
       continue;
     }
     const comparable = bugHistoryKey(source.scope) === candidate;
     if (!comparable && !checkEffects) continue;
-    if (!record || record.id !== entry.name || fingerprint(source) !== record.sourceFingerprint) {
-      prior.integrity = true;
-      continue;
-    }
+    let capture;
+    try {capture = validateCapture(dirname(path), id, record, source);}
+    catch {prior.integrity = true; continue;}
     const indices = source.scope.variants.map(v => comparable ? keys.indexOf(behavior(v)) : -1);
-    if (indices.some(i => i >= 0) || checkEffects && record.freezeFingerprint) related.push({record, indices});
-  }
-  related.sort((a, b) => a.record.createdAt - b.record.createdAt || a.record.id.localeCompare(b.record.id));
-  for (const {record, indices} of related) {
-    const other = collectExecution(roots, record.id, {includeHistory: false});
+    const matches = indices.some(i => i >= 0);
+    if (!matches && !(checkEffects && record.freezeFingerprint)) continue;
+    const other = assessCapture(roots, capture);
     if (checkEffects) recordWrites(other, writes);
-    if (!indices.some(i => i >= 0)) continue;
+    if (!matches) continue;
     const result = verifyBug(roots, other);
     prior.integrity ||= result.integrity;
     indices.forEach((index, i) => {
       if (index < 0) return;
       if (result.sample) prior.variants[index].sampleRequired = true;
-      prior.variants[index].attempts.push(...result.variants[i].attempts);
-      prior.variants[index].history.push(...result.variants[i].history);
+      prior.variants[index].attempts.push(...result.variants[i].history);
     });
   }
   if (writes.size) loaded.freeze.scenarios.forEach((scenario, index) => {
@@ -228,8 +231,15 @@ function priorBugEvidence(roots, loaded) {
 }
 
 /** Always re-create and reassess. result.json is deliberately never consulted. */
-export function collectExecution(roots, executionId, {notes, includeHistory = true} = {}) {
-  const captured = readExecution(roots, executionId), loaded = captured.execution.freezeFingerprint ? readFrozen(roots, executionId) : {...captured, freeze: null}, runs = [];
+export function collectExecution(roots, executionId, {notes} = {}) {
+  const view = assessCapture(roots, readExecution(roots, executionId), notes);
+  if (view.source.scope.kind === 'bug') view.prior = priorBugEvidence(roots, view);
+  return view;
+}
+
+function assessCapture(roots, captured, notes) {
+  const executionId = captured.execution.id, runs = [];
+  const loaded = captured.execution.freezeFingerprint ? loadFreeze(captured) : {...captured, freeze: null};
   requireThat(loaded.freeze || !loaded.execution.runs.length, 'Unfrozen execution cannot contain run history.');
   for (const snapshot of loaded.freeze ? listRunRecords(roots, executionId) : []) {
     const runRoots = {...roots, runRoot: ownedFile(roots, executionId, snapshot.runId)}, observationsFile = join(runRoots.runRoot, 'observations.json');
@@ -275,8 +285,7 @@ export function collectExecution(roots, executionId, {notes, includeHistory = tr
   });
   const revisionFile = ownedFile(roots, executionId, 'delivery/revisions.json'), revisionCheck = existsSync(revisionFile) ? readBounded(revisionFile) : null;
   if (revisionCheck) requireThat(revisionCheck.version === 1 && revisionCheck.sourceFingerprint === loaded.execution.sourceFingerprint && typeof revisionCheck.checkedAt === 'string' && Number.isFinite(Date.parse(revisionCheck.checkedAt)) && Array.isArray(revisionCheck.revisions), 'Revision receipt differs from captured execution.');
-  const prior = bug && includeHistory ? priorBugEvidence(roots, {...loaded, runs}) : null;
-  return {...loaded, runs, scenarios, revisionCheck, ...(prior ? {prior} : {}), integrityFailures: scenarios.filter(scenario => scenario.state === 'INTEGRITY_FAILURE').map(scenario => scenario.id)};
+  return {...loaded, runs, scenarios, revisionCheck, integrityFailures: scenarios.filter(scenario => scenario.state === 'INTEGRITY_FAILURE').map(scenario => scenario.id)};
 }
 export function executionDefects(view) {
   const groups = new Map();

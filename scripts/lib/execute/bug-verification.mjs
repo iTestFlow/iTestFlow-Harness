@@ -147,8 +147,8 @@ export function verifyBug(roots, view, input) {
     // Other exposures still consume budget, and a recurrence always counts.
     const plan = fingerprint({sample: scope.sample, checks: variant.checks, steps: view.freeze?.scenarios[index].steps ?? null,
       references: view.freeze?.referenceValues ?? null});
-    const history = [...(view.prior?.variants[index].history ?? []), ...attempts.map(a => ({
-      executionId: execution.id, runId: a.runId, proof: a.proof, finding: a.finding, replaySafe: a.replaySafe,
+    const history = [...(view.prior?.variants[index].attempts ?? []), ...attempts.map(a => ({
+      executionId: execution.id, runId: a.runId, proof: a.proof, finding: a.finding, replaySafe: a.replaySafe, effects: a.effects,
       ...(a.native === 'START_FAILED' ? {notStarted: true} : {}), ...(a.finding === 'absent' ? {plan} : {})
     }))];
     const exposures = history.filter(a => !a.notStarted);

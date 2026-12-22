@@ -3,7 +3,7 @@ import {loadEnvironment} from '../project-config.mjs';
 import {createTrackerClient} from '../integrations/selection.mjs';
 import {checkItemKey, itemProvider, readExistingItem, reviewedText, supportingDetails} from '../integrations/existing-item.mjs';
 import {data, fingerprint, id, keys, requireThat, unique} from '../execution-core/data.mjs';
-import {ownedFile, readBounded, readExecution, readFrozen, writeJson} from './storage.mjs';
+import {ownedFile, readBounded, readExecution, loadFreeze, writeJson} from './storage.mjs';
 import {prepareCapturedExecution} from './prepare.mjs';
 import {prepareNeutralSource} from './source.mjs';
 
@@ -32,16 +32,15 @@ function checksAt(variant, position) {
   if (position === variant.actions.length) checks.push(variant.expected ?? 'Accepted expectation unknown');
   return checks;
 }
-function compareCase(roots, variant, {environment, environmentFingerprint}) {
-  const ref = variant.reuse;
+function compareCase(roots, variant, ref, {environment, environmentFingerprint}) {
   keys(ref, ['executionId', 'scenarioId', 'steps', 'revision', 'conditions'], 'case selection');
-  const {source, execution} = readExecution(roots, ref.executionId);
+  const capture = readExecution(roots, ref.executionId), {source, execution} = capture;
   const scenario = source.scenarios.find(row => row.id === ref.scenarioId);
   requireThat(scenario && source.scope.kind !== 'bug', 'Select a captured case scenario.');
   const selected = source.cases.find(row => row.id === scenario.caseId);
   requireThat(Array.isArray(ref.steps) && ref.steps.length && ref.steps.length <= variant.actions.length, 'Select exact case positions.');
   const seen = new Set(), matched = [], excluded = [];
-  const saved = execution.freezeFingerprint ? readFrozen(roots, ref.executionId).freeze : null;
+  const saved = execution.freezeFingerprint ? loadFreeze(capture).freeze : null;
   const frozen = saved?.scenarios.find(row => row.id === scenario.id);
   const versionMatches = saved?.environmentFingerprint === environmentFingerprint && frozen && Object.entries(scenario.bindings).every(([name, value]) =>
     Object.hasOwn(variant.conditions, name) && variant.conditions[name] === value) &&
@@ -63,10 +62,6 @@ function compareCase(roots, variant, {environment, environmentFingerprint}) {
       !scenario.needsBinding.length && fingerprint(original.expected) === fingerprint(checks);
     const stepId = selected.stepIds?.[step - 1 - (selected.setupSteps ?? 0)] ?? step;
     (matches ? matched : excluded).push({step, stepId, position});
-    if (matches) {
-      variant.actions[position - 1] = original.action;
-      if (position === variant.actions.length && variant.expected) variant.expected = original.expected.at(-1);
-    }
   }
   return {executionId: execution.id, sourceFingerprint: execution.sourceFingerprint, provider: source.provider ?? 'ado', caseId: scenario.caseId,
     revision: selected.rev ?? selected.revision ?? selected.contentSha256, scenarioId: scenario.id, matched, excluded};
@@ -158,7 +153,7 @@ export function bugSource(roots, intake, input = {}) {
       row.expected.trim().toLowerCase() !== row.symptom.trim().toLowerCase() &&
       dimensions.every(name => !values[name] || values[name] === conditions[name]));
     if (!variant.mapped) gaps.push(row.id + ' does not establish the original trigger, conditions and discrepancy.');
-    if (row.reuse) variant.reuse = compareCase(roots, {...variant, reuse: row.reuse}, intake);
+    if (row.reuse) variant.reuse = compareCase(roots, variant, row.reuse, intake);
     return variant;
   });
   unique(variants.map(({actions, expected, symptom, conditions}) => fingerprint({actions, expected, symptom, conditions})), 'original behavior');
