@@ -53,7 +53,7 @@ environment references together before execution. Rerunning setup with a differe
 mode does not silently change an existing profile.
 
 For optional user-level ChaosEngine Core, see its
-[installation instructions](https://github.com/AutomatestHQ/chaos-engine#one-command-install).
+[installation instructions](https://github.com/AutomatestHQ/chaos-engine#60-second-quickstart).
 
 ## What setup adds
 

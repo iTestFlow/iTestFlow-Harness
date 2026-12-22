@@ -39,7 +39,7 @@ npm-cache prompts.
    - `DONE` or `INCOMPLETE`: show the version change, the changed files, the link
      counts, each feature's readiness, the notes, the upgrade actions and the next steps.
 
-   For optional user-level [ChaosEngine Core](https://github.com/AutomatestHQ/chaos-engine#one-command-install),
+   For optional user-level [ChaosEngine Core](https://github.com/AutomatestHQ/chaos-engine#60-second-quickstart),
    reuse the existing installation or follow its install instructions.
 
    Then show `git status --short`.

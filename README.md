@@ -9,8 +9,6 @@ Start with **local Markdown or JSON**, **Azure DevOps Test Plans**, or **Jira Cl
 with Xray or Zephyr Scale**. The harness reads these sources into a
 [common scenario format](docs/PIPELINE.md#1-source). Markdown is optional.
 With Jira alone, keep cases and results local and link cases to Jira stories.
-You can also [retest an existing bug](#reproduce-and-verify-bugs) directly
-from Azure DevOps or Jira without a test case or test management plugin.
 
 ![iTestFlow selects a local case, explores checkout, generates a Playwright test, reviews three checks and reports two passing runs.](docs/assets/itestflow-workflow.gif)
 
@@ -35,7 +33,7 @@ Version: [VERSION](VERSION); changes and upgrade
 actions: [CHANGELOG.md](CHANGELOG.md).
 
 [Get started](#get-started) · [Workflow and phases](#harness-workflow-and-phases) ·
-[Bug retesting](#reproduce-and-verify-bugs) ·
+[Bug retesting (unreleased)](#reproduce-and-verify-bugs) ·
 [Test maintenance](#diagnose-and-repair-existing-tests) ·
 [Documentation](#documentation) · [Validation and releases](#validation-and-releases)
 
@@ -124,7 +122,7 @@ You need **Node 24**, git, and Claude Code or Codex. Open your project and ask:
    The agent resolves one release, verifies its checksum and runs setup. Review
    the diff. Reload skills in Claude Code or restart Codex if discovery needs refreshing.
    For optional user-level ChaosEngine Core, see its
-   [installation instructions](https://github.com/AutomatestHQ/chaos-engine#one-command-install).
+   [installation instructions](https://github.com/AutomatestHQ/chaos-engine#60-second-quickstart).
 2. **"Here is my project information; configure the harness and use it."**
    Supply application URLs and environments, plus any API/DB targets you need.
    The agent asks whether runs may change data in each environment, records the
@@ -239,6 +237,13 @@ reports for cases that stop before execution or generated tests exist.
 
 ### Reproduce and verify bugs
 
+> **Unreleased.** The `retest-bug` skill and its CLI commands are available in
+> the source repository. The [v5.0.0 release](https://github.com/iTestFlow/iTestFlow-Harness/releases/tag/v5.0.0)
+> does not include them.
+
+Start with an Azure DevOps bug ID or Jira issue key. No test case or test
+management plugin is required.
+
 Ask **“Reproduce bug 12345 on QA”** to check whether the reported problem
 occurs. To verify a deployed fix, ask **“Retest PROJ-123 on staging and close
 it if fixed”**. For a local report only, use `/retest-bug PROJ-123 on staging`.
@@ -283,7 +288,7 @@ two fresh passing runs.
 | Design/revise test cases, review source coverage and publish an approved native selection or keep local cases | [Test case design](docs/test-case-design.md) |
 | Explicitly ask business questions with readable citations from saved evidence | [Business context questions](docs/context-qa.md) |
 | Generate automation or execute manual cases | [Automation workflow](docs/PIPELINE.md) · [Manual execution](docs/manual-execution.md) |
-| Reproduce an Azure DevOps or Jira bug and verify a fix | [Bug retesting](docs/retesting.md) |
+| Reproduce an Azure DevOps or Jira bug and verify a fix | [Bug retesting (unreleased)](docs/retesting.md) |
 | Connect ADO, retrieve cases or deliver results | [Azure DevOps](docs/azure-devops.md) |
 | Find reports, Allure and plan progress | [Reporting](docs/reporting.md) |
 | Understand shared runtimes or develop the harness | [Documentation hub](docs/README.md) · [Contributing](docs/contributing.md) |

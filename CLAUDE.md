@@ -52,6 +52,7 @@ router) and follow its routing table.
 | Compare a selected story revision or bug fix with affected tests | `impact-analysis` |
 | Plan or revise a testing cycle | `test-planning` |
 | Diagnose or repair failed, flaky, changed or blocked tests | `maintain-test` |
+| Reproduce an existing Azure DevOps or Jira bug, verify a claimed fix, or update the original bug after verification | `retest-bug` — report locally by default and require explicit approval for tracker changes |
 | Draft or review a defect report, or file an approved draft | `bug-report` |
 | Capture source-backed project/application context | `project-context` |
 | Explicitly invoke snapshot-only Q&A | `context-qa` — only for the invoked request and its clarifications; ordinary questions and later messages use normal workflows |

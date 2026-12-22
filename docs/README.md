@@ -19,7 +19,7 @@ explains how the harness and the automation it helps you author fit together.
 | Review requirements in chat, preserve accepted/unresolved rules and approve story comments with requested team mentions | [Requirements analysis](requirements-analysis.md) |
 | Plan cycle objectives, risk-based scope, strategy, feasibility and measurable criteria | [Test planning](test-planning.md) |
 | Design/revise cases from selected requirements, review coverage and publish approved native operations or keep local cases | [Test case design](test-case-design.md) |
-| Reproduce or verify an existing Azure or Jira defect | [Retesting](retesting.md) |
+| Reproduce or verify an existing Azure or Jira defect | [Retesting (unreleased)](retesting.md) |
 | Draft/review a bug from story context or execution evidence, adapt project fields and deliver approved attachments | [Bug reporting](bug-reporting.md) |
 | Identify affected areas and recommend regression scope for a story, bug fix or technical change | [Change impact analysis](impact-analysis.md) |
 | Diagnose only, or diagnose and fix failed/flaky/changed/blocked tests | [Maintenance](maintenance.md#choose-the-requested-outcome) |
