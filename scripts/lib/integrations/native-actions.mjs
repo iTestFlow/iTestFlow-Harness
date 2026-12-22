@@ -6,9 +6,27 @@ import {withTransition} from '../execute/lock.mjs';
 import {fingerprint} from '../execution-core/data.mjs';
 import {deliveryProgress, requestFingerprint} from './delivery.mjs';
 
+const activeFile = (kind, binding) => `.harness/state/integrations/compat-${kind}-${fingerprint(binding)}-active.json`;
+function itemBatch(roots, active) {
+  requireValue(/^[a-f0-9]{64}$/.test(active?.inputFingerprint) &&
+    active.path === '.harness/state/integrations/compat-existing-item-' + active.inputFingerprint + '.json', 'Invalid active item batch.');
+  const row = readOptional(consumerPath(roots, active.path), 16 * 1024 * 1024);
+  requireValue(row?.version === 1 && row.inputFingerprint === active.inputFingerprint && row.plan.inputFingerprint === active.inputFingerprint &&
+    row.plan.kind === 'existing-item' && fingerprint(row.plan) === row.approval, 'Invalid prior item approval.');
+  return row;
+}
+
+export function owningBatch(roots, binding, approval) {
+  const active = readOptional(consumerPath(roots, activeFile('existing-item', binding)));
+  if (!active) return;
+  const row = itemBatch(roots, active);
+  requireValue(fingerprint(row.plan.binding) === fingerprint(binding), 'Stored update belongs to another execution.');
+  if (row.approval === approval) return {row, path: active.path};
+}
+
 // A different execution has a different approval, but shares the same remote
 // item. Check its existing journal under the same item lock used for dispatch.
-function pendingItem(roots, target, activePath) {
+function pendingItem(roots, target, activePath, settled) {
   const directory = '.harness/state/integrations';
   let files;
   try {files = readdirSync(consumerPath(roots, directory));}
@@ -16,24 +34,29 @@ function pendingItem(roots, target, activePath) {
   for (const name of files) {
     if (!/^compat-existing-item-[a-f0-9]{64}-active\.json$/.test(name) || directory + '/' + name === activePath) continue;
     const active = readOptional(consumerPath(roots, directory + '/' + name));
-    requireValue(/^[a-f0-9]{64}$/.test(active?.inputFingerprint) &&
-      active.path === directory + '/compat-existing-item-' + active.inputFingerprint + '.json', 'Invalid active item batch.');
-    const row = readOptional(consumerPath(roots, active.path), 16 * 1024 * 1024);
-    requireValue(row?.inputFingerprint === active.inputFingerprint && fingerprint(row.plan) === row.approval, 'Invalid prior item approval.');
+    const row = itemBatch(roots, active);
     const other = row.plan.binding.target;
-    if (target.site === other.site && target.id === other.id && !['COMPLETED', 'REJECTED', 'REVIEW'].includes(row.state)) {
+    if (target.site === other.site && target.id === other.id && !settled(row)) {
       return row.plan.binding.executionId;
     }
   }
 }
 
 /** One approved batch: recover verified effects, resume only proven undispatched requests. */
-export async function nativeActions(roots, {kind, binding, input, execute, approval, prepare, delivery, write, verify, completion, results, beforeWrite, lockOptions = {}}) {
+export async function nativeActions(roots, {kind, binding, input, execute, approval, prepare, delivery, write, verify, completion, results, settled, beforeWrite, lockOptions = {}}) {
   const inputFingerprint = fingerprint({binding, input}), path = `.harness/state/integrations/compat-${kind}-${inputFingerprint}.json`;
-  const activePath = `.harness/state/integrations/compat-${kind}-${fingerprint(binding)}-active.json`;
+  const activePath = activeFile(kind, binding);
   async function run() {
     if (kind === 'existing-item') {
-      const executionId = pendingItem(roots, binding.target, activePath);
+      if (input === null) {
+        // Recovery can only read the original payload under its original lock.
+        const owner = owningBatch(roots, binding, approval);
+        requireValue(execute && owner, 'Recovery requires the owning approval.');
+        const {row, path} = owner;
+        const save = () => writeJson(consumerPath(roots, path), row, {maximum: 16 * 1024 * 1024, maxNodes: 200000});
+        return results({row, save, plan: row.plan.plans[0], approved: approval, preview: {...row.plan, fingerprint: null}});
+      }
+      const executionId = pendingItem(roots, binding.target, activePath, settled);
       if (executionId) return {mode: 'reconciliation-required', fingerprint: null, executionId};
     }
     const active = readOptional(consumerPath(roots, activePath));
@@ -41,14 +64,14 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
     if (active && active.inputFingerprint !== inputFingerprint) {
       requireValue(typeof active.path === 'string' && /^\.harness\/state\/integrations\/compat-[a-z-]+-[a-f0-9]{64}\.json$/.test(active.path), 'Invalid active native batch.');
       previous = readOptional(consumerPath(roots, active.path), 16 * 1024 * 1024);
-      requireValue(previous?.state === 'COMPLETED' || kind === 'existing-item' && ['REVIEW', 'REJECTED'].includes(previous?.state), 'Reconcile the prior native batch before approving a different operation.');
+      requireValue(kind === 'existing-item' ? settled(previous) : previous?.state === 'COMPLETED', 'Reconcile the prior native batch before approving a different operation.');
     }
     let row = readOptional(consumerPath(roots, path), 16 * 1024 * 1024);
     if (row) requireValue(row.version === 1 && row.inputFingerprint === inputFingerprint && fingerprint(row.plan) === row.approval, 'Stored native approval or plan changed.');
     // A definitive rejection can resume under the original approval only while
     // the same batch is active. A new preview must re-read revision and rules.
     const retry = !previous && execute && approval === row?.approval;
-    const replace = kind === 'existing-item' && (row?.state === 'REVIEW' || row?.state === 'REJECTED' && !retry);
+    const replace = kind === 'existing-item' && (row?.state === 'REVIEW' || row?.state === 'REJECTED' && !retry) && settled(row);
     if (replace) {previous ??= row; row = null;}
     const plan = row?.plan ?? {version: 1, kind, binding, inputFingerprint, plans: await prepare(kind === 'existing-item' ? previous : undefined)}, approved = fingerprint(plan);
     const preview = {...plan, mode: 'dry-run', fingerprint: approved};

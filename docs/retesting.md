@@ -67,7 +67,11 @@ label, passed execution or unrelated failure can establish the decision alone.
 Map each independent expected result to a separate assertion. Unmapped lines
 prevent closure. Comparable attempts on the same deployment still count across
 tracker revisions and snapshot branches. Reconcile missing evidence before replay.
-Record intermittent exposure and uncertainty. [Optional work](../.agents/skills/retest-bug/references/optional.md)
+For intermittent defects, count only passes under the same sampling plan and
+checks toward the required minimum. Other exposures still consume budget.
+A failed startup can be retried when the host has recorded recovery before
+dispatch. Changing deployment attribution cannot authorize another business write.
+[Optional work](../.agents/skills/retest-bug/references/optional.md)
 keeps regression results, design, publication and automation independent.
 
 ## Tracker updates
@@ -86,7 +90,9 @@ Jira transition validators and concurrent edits cannot be ruled out by preflight
 The harness confines edits to the reviewed transition, checks freshness and
 verifies the resulting fields. A lost acknowledgement can require manual
 reconciliation. Resume the original execution before another update to the same
-item. A new transition requires a reviewed attempt in the current execution.
+item. If a later execution changed the decision, the original approval permits
+readback of acknowledged effects only. Review a new preview for remaining writes.
+A new transition requires a reviewed attempt in the current execution.
 Keep all receipts. A matching name, text or state alone cannot
 prove a write. Never retry uncertain sends or undo completed effects automatically.
 

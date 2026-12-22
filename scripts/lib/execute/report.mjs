@@ -6,7 +6,7 @@ import {fingerprint, digest, requireThat} from '../execution-core/data.mjs';
 import {timestampedReportDirectory} from '../reporting/directories.mjs';
 import {renderExecutionHtml, executionCaseExplanation} from './report-html.mjs';
 import {outcome} from '../reporting/case-view.mjs';
-import {bugHistoryKey, EXECUTION_DOCUMENT, readExecution, readFrozen, readBounded, ownedFile, listRunRecords, readOptional, writeJson} from './storage.mjs';
+import {bugHistoryKey, bugTargetKey, EXECUTION_DOCUMENT, readExecution, readFrozen, readBounded, ownedFile, listRunRecords, readOptional, writeJson} from './storage.mjs';
 import {verifyBug, verificationText} from './bug-verification.mjs';
 import {scopedReadiness} from './refinement.mjs';
 import {caseNotes} from '../reporting/case-notes.mjs';
@@ -124,12 +124,36 @@ function conditionRecords(result, roots, scenario, verification) {
   }
   return {conditions, diagnostics};
 }
+// Candidate attribution and assertion text do not isolate a business write.
+// Compare the actual destination and operation, independently of verdict history.
+function mutationKeys({freeze, source}, index) {
+  if (!freeze) return [];
+  const {referenceValues} = freeze;
+  const destinations = freeze.environment.targets;
+  return freeze.scenarios[index].steps.filter(step => step.capability !== 'reads').map(step => {
+    const {family, target, operation} = step, {request, sql, intent} = operation.definition;
+    // Only concrete input values can distinguish two writes. A new data label,
+    // generated value declaration or secret reference cannot prove isolation.
+    const inputs = {};
+    for (const binding of step.inputs ?? []) {
+      const [kind, name] = binding.source.split(':');
+      if (kind === 'parameter') inputs[binding.name] = source.scenarios[index].bindings[name];
+      if (kind === 'reference') inputs[binding.name] = referenceValues[name].value;
+    }
+    if (family === 'api') return fingerprint({family, destination: destinations.api[target].baseUrl, request, inputs});
+    if (family === 'database') return fingerprint({family, destination: destinations.databases[target], sql, inputs});
+    return fingerprint({family, destination: destinations.browser[target].origins, intent, inputs});
+  });
+}
+
 // Approval and refinement reuse bind the exact capture. Recurrences and exposure
 // limits follow the same defect, deployment and original behavior across captures.
 function priorBugEvidence(roots, loaded) {
   const {execution, source: {scope}} = loaded;
   const behavior = ({actions, expected, symptom, conditions}) => fingerprint({actions, expected, symptom, conditions});
-  const target = bugHistoryKey(scope), keys = scope.variants.map(behavior);
+  const target = bugTargetKey(scope), candidate = bugHistoryKey(scope), keys = scope.variants.map(behavior);
+  const mutations = keys.map((_, i) => mutationKeys(loaded, i));
+  const checkEffects = mutations.some(list => list.length);
   const prior = {integrity: false, variants: keys.map(() => ({attempts: [], history: []}))};
   const ancestors = new Set([execution.id]);
   let parent = execution.parentExecutionId;
@@ -144,24 +168,39 @@ function priorBugEvidence(roots, loaded) {
   for (const entry of readdirSync(dirname(loaded.directory), {withFileTypes: true})) {
     if (!entry.isDirectory() || !/^execute-[a-f0-9-]{36}$/.test(entry.name) || entry.name === execution.id) continue;
     const record = readOptional(ownedFile(roots, entry.name, 'execution.json'));
-    if (record?.bugHistoryKey && record.bugHistoryKey !== target && !ancestors.has(entry.name)) continue;
+    if (record?.bugTargetKey && record.bugTargetKey !== target && !ancestors.has(entry.name)) continue;
     // Older captures have no lookup key. A missing index or changed source
     // for a comparable capture must never silently erase its attempts.
     const source = readOptional(ownedFile(roots, entry.name, 'source.json'), EXECUTION_DOCUMENT.maximum);
-    if (source?.scope?.kind !== 'bug' || bugHistoryKey(source.scope) !== target) {
-      if (record?.bugHistoryKey === target || ancestors.has(entry.name)) prior.integrity = true;
+    if (source?.scope?.kind !== 'bug' || bugTargetKey(source.scope) !== target) {
+      if (record?.bugTargetKey === target || record?.bugHistoryKey === candidate || ancestors.has(entry.name)) prior.integrity = true;
       continue;
     }
+    const comparable = bugHistoryKey(source.scope) === candidate;
+    if (!comparable && !checkEffects) continue;
     if (!record || record.id !== entry.name || fingerprint(source) !== record.sourceFingerprint) {
       prior.integrity = true;
       continue;
     }
-    const indices = source.scope.variants.map(v => keys.indexOf(behavior(v)));
-    if (indices.some(i => i >= 0)) related.push({record, indices});
+    const indices = source.scope.variants.map(v => comparable ? keys.indexOf(behavior(v)) : -1);
+    if (indices.some(i => i >= 0) || checkEffects && record.freezeFingerprint) related.push({record, indices});
   }
   related.sort((a, b) => a.record.createdAt - b.record.createdAt || a.record.id.localeCompare(b.record.id));
   for (const {record, indices} of related) {
-    const result = verifyBug(roots, collectExecution(roots, record.id, {includeHistory: false}));
+    const other = collectExecution(roots, record.id, {includeHistory: false});
+    if (checkEffects) other.scenarios.forEach((scenario, i) => {
+      const previous = mutationKeys(other, i);
+      if (!previous.length) return;
+      const runs = other.execution.runs.filter(r => r.scenarioId === scenario.id);
+      if (!runs.length && !scenario.history.length) return;
+      if (runs.length === scenario.history.length && runs.every(r =>
+        scenario.history.some(h => h.runId === r.runId && h.state === 'START_FAILED'))) return;
+      mutations.forEach((operations, index) => {
+        if (operations.some(key => previous.includes(key))) prior.variants[index].priorMutation = true;
+      });
+    });
+    if (!indices.some(i => i >= 0)) continue;
+    const result = verifyBug(roots, other);
     prior.integrity ||= result.integrity;
     indices.forEach((index, i) => {
       if (index < 0) return;
@@ -181,7 +220,12 @@ export function collectExecution(roots, executionId, {notes, includeHistory = tr
     let row = {runId: snapshot.runId, scenarioId: snapshot.scenarioId, startedAt: snapshot.input.startedAt, explicitRerun: snapshot.explicitRerun, state: existsSync(runRoots.runRoot) ? 'INTERRUPTED' : 'NOT_RUN'};
     try {
       const run = restoreRun(snapshot, loaded);
-      if (existsSync(observationsFile)) {
+      const recorded = loaded.execution.runs.find(r => r.runId === snapshot.runId);
+      if (loaded.source.scope.kind === 'bug' && recorded?.state === 'START_FAILED') {
+        requireThat(recorded.startupRecovered === snapshot.inputFingerprint && !existsSync(observationsFile),
+          'Failed host startup lacks proof of recovery.');
+        row.state = 'START_FAILED';
+      } else if (existsSync(observationsFile)) {
         const result = assessRun(run, runRoots, readBounded(observationsFile, 8 * 1024 * 1024)), scenario = loaded.freeze.scenarios.find(item => item.id === snapshot.scenarioId);
         row = {...row, state: 'ASSESSED', result, roots: runRoots, ...conditionRecords(result, runRoots, scenario, loaded.source.scope.kind === 'bug')};
       }

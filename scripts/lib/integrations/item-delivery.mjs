@@ -5,8 +5,8 @@ import {adoComments} from './ado-comments.mjs';
 import {jiraComments} from './jira-comments.mjs';
 import {jiraTextDocument} from './jira-adf.mjs';
 import {sameFieldValue} from './native-fields.mjs';
-import {receiptEvents, requestFingerprint} from './delivery.mjs';
-import {nativeActions} from './native-actions.mjs';
+import {deliveryProgress, receiptEvents, requestFingerprint} from './delivery.mjs';
+import {nativeActions, owningBatch} from './native-actions.mjs';
 import {preflightItem, revisionTest} from './item-workflow.mjs';
 import {readExistingItem, reviewedText, supportingDetails} from './existing-item.mjs';
 
@@ -107,6 +107,33 @@ function requireAcknowledged(roots, state) {
   recover(roots, copy, state.approved);
   requireThat(copy.status === 'acknowledged' && same(copy.identity ?? null, state.identity ?? null), 'Missing verified receipt.');
 }
+// A crash may leave an old terminal batch label beside a newer dispatch.
+function settledItem(roots, row) {
+  if (!['COMPLETED', 'REJECTED', 'REVIEW'].includes(row?.state) ||
+      row.effects?.length !== row.plan.plans[0].effects.length || fingerprint(row.plan) !== row.approval) return false;
+  try {
+    for (const state of row.effects) {
+      if (state.status === 'verified') {requireAcknowledged(roots, state); continue;}
+      if (row.state === 'COMPLETED' || !['unsent', 'rejected'].includes(state.status)) return false;
+      if (!state.receipt) {
+        if (state.status !== 'unsent') return false;
+      } else {
+        const copy = {...state};
+        recover(roots, copy, row.approval);
+        if (copy.status !== state.status) return false;
+      }
+    }
+    if (row.receipts.length) {
+      const progress = deliveryProgress(roots, row.receipts, {sourceFingerprint: row.approval, kind});
+      for (const [request, action] of progress) {
+        if (action.dispatched && !action.rejected && (!action.confirmed ||
+          !row.effects.some(e => e.request === request && e.status === 'verified'))) return false;
+      }
+    }
+    return true;
+  } catch {return false;}
+}
+
 function completedEffects(roots, previous, binding) {
   if (!previous) return {};
   requireThat(fingerprint(previous.plan) === previous.approval && same(previous.plan.binding, binding), 'Prior approved target differs.');
@@ -141,10 +168,15 @@ function fieldChanges(item, workflow, selection) {
   return changes;
 }
 
+export function approvedDecision(roots, target, executionId, approval) {
+  return owningBatch(roots, {target, executionId}, approval)?.row.plan.plans[0].decision;
+}
+
 /** These operations know the item, the approved payload and its receipts, never the defect verdict. */
 export async function deliverItem(roots, client, {captured, support, executionId, decision, request, execute, approval, reassess, bytesFor, onProgress, inventory}) {
   const {target} = captured, binding = {target, executionId}, jira = target.provider === 'jira';
-  const extra = Object.keys(request.transition?.fields ?? {});
+  const readOnly = request === null;
+  const extra = Object.keys(request?.transition?.fields ?? {});
   const fresh = async () => {
     const current = await readExistingItem(client, target.key, {fresh: true, extra, links: Boolean(support.files.length || support.related.length)});
     if (support.notes.length || support.files.length || support.related.length) {
@@ -178,9 +210,14 @@ export async function deliverItem(roots, client, {captured, support, executionId
       const prior = plan.completed[effectKey(effect, plan.effects)];
       return prior ? {...prior, reused: true} : {operation: effect.operation, approved, status: 'unsent'};
     });
-    const persist = () => {save(); onProgress({approved, decision, effects: row.effects});};
+    const persist = () => {save(); onProgress({approved, decision: plan.decision, effects: row.effects});};
+    const matchesRequest = (state, before, effect) => {
+      // Upload readback verifies remote bytes against the approved digest.
+      if (readOnly && effect.operation === 'upload-attachment') return true;
+      return state.request === materialize(client, before, effect, row.effects, bytesFor).hash;
+    };
     const result = mode => ({...preview, mode, effects: row.effects});
-    if (row.state === 'COMPLETED') return result('resumed');
+    if (row.state === 'COMPLETED') return result(settledItem(roots, row) ? 'resumed' : 'reconciliation-required');
     persist();
     let before = plan.before;
     for (const [i, effect] of plan.effects.entries()) {
@@ -190,20 +227,26 @@ export async function deliverItem(roots, client, {captured, support, executionId
         requireAcknowledged(roots, state);
         if (state.reused) requireThat(same({...plan.completed[effectKey(effect, plan.effects)], reused: true}, state), 'Reviewed receipt changed.');
         else {
-          requireThat(state.approved === approved && state.request === materialize(client, before, effect, row.effects, bytesFor).hash, 'Verified payload differs.');
+          requireThat(state.approved === approved && matchesRequest(state, before, effect), 'Verified payload differs.');
           before = {...before, revision: state.revision};
         }
         continue;
       }
+      if (!state.receipt && state.status !== 'unsent') return result('reconciliation-required');
       // The journal distinguishes a definitive rejection from an uncertain dispatch.
       try {
         if (state.receipt) {
-          requireThat(state.request === materialize(client, before, effect, row.effects, bytesFor).hash, 'Recovery request changed.');
+          requireThat(state.approved === approved && matchesRequest(state, before, effect), 'Recovery request changed.');
           recover(roots, state, approved);
         }
         if (state.status === 'uncertain') {persist(); return result('reconciliation-required');}
         let delivery;
         if (state.status !== 'acknowledged') {
+          if (readOnly) {
+            row.state = 'REVIEW';
+            persist();
+            return result('review-required');
+          }
           if (effect.operation === 'attach-evidence') {
             const upload = row.effects[effect.upload];
             requireAcknowledged(roots, upload);
@@ -218,6 +261,7 @@ export async function deliverItem(roots, client, {captured, support, executionId
           const write = materialize(client, before, effect, row.effects, bytesFor);
           delivery = client.delivery(kind, true, approved);
           Object.assign(state, {receipt: delivery.receipt, request: write.hash, status: 'dispatching'});
+          row.state = 'IN_FLIGHT';
           row.receipts.push(delivery.receipt); persist();
           await delivery.write(write.operation, write.route, write.body, write.options);
           recover(roots, state, approved);
@@ -241,8 +285,9 @@ export async function deliverItem(roots, client, {captured, support, executionId
       }
     }
     row.state = 'COMPLETED'; persist();
-    return result('execute');
+    return result(readOnly ? 'reconciled' : 'execute');
   }
-  const run = () => nativeActions(roots, {kind, binding, input: {decision, request}, execute, approval, prepare, results, lockOptions: {inventory}});
+  const run = () => nativeActions(roots, {kind, binding, input: readOnly ? null : {decision, request}, execute, approval, prepare, results,
+    settled: row => settledItem(roots, row), lockOptions: {inventory}});
   return execute && !jira ? client.resume(kind, {id: target.id}, run) : run();
 }

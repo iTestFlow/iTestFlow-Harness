@@ -46,7 +46,7 @@ function agreesWithMeasurement(condition, text) {
 function inspectAttempt(run, variant, scope, review, trigger) {
   const result = run.result, execution = result?.scenarios[0];
   const proof = fingerprint({run: run.runId, result: result ?? null, state: run.state});
-  const replaySafe = Boolean(execution?.requiredLifecycleComplete && !execution.attempts.some(a => a.effect.certainty === 'uncertain' && a.reconciliation?.kind !== 'confirmed-no-effect')
+  const replaySafe = run.state === 'START_FAILED' || Boolean(execution?.requiredLifecycleComplete && !execution.attempts.some(a => a.effect.certainty === 'uncertain' && a.reconciliation?.kind !== 'confirmed-no-effect')
     && !(execution.resources ?? []).some(row => ['pending', 'failed', 'conflict'].includes(row.lifecycle?.status)));
   const record = {runId: run.runId, proof, replaySafe, native: result?.status ?? run.state, stability: result?.stability ?? null,
     checks: (run.conditions ?? []).map(c => ({id: c.id, status: c.status, evidence: c.evidenceIds, ...(c.scalar === undefined ? {} : {actual: c.scalar})})),
@@ -138,14 +138,23 @@ export function verifyBug(roots, view, input) {
     const scenario = view.scenarios[index];
     const trigger = source.scenarios[index].expectations.at(-1).key;
     const attempts = runs.filter(r => r.scenarioId === scenario.id).map(r => inspectAttempt(r, variant, scope, reviews.get(r.runId), trigger));
-    const history = [...(view.prior?.variants[index].history ?? []), ...attempts.map(a => ({executionId: execution.id, runId: a.runId, proof: a.proof, finding: a.finding, replaySafe: a.replaySafe}))];
-    const occurrences = history.filter(a => a.finding === 'present').length;
-    const positives = history.filter(a => a.finding === 'absent').length;
+    // Only passes under the same controls and frozen checks satisfy the minimum.
+    // Other exposures still consume budget, and a recurrence always counts.
+    const plan = fingerprint({sample: scope.sample, checks: variant.checks, steps: view.freeze?.scenarios[index].steps ?? null,
+      references: view.freeze?.referenceValues ?? null});
+    const history = [...(view.prior?.variants[index].history ?? []), ...attempts.map(a => ({
+      executionId: execution.id, runId: a.runId, proof: a.proof, finding: a.finding, replaySafe: a.replaySafe,
+      ...(a.native === 'START_FAILED' ? {notStarted: true} : {}), ...(a.finding === 'absent' ? {plan} : {})
+    }))];
+    const exposures = history.filter(a => !a.notStarted);
+    const occurrences = exposures.filter(a => a.finding === 'present').length;
+    const positives = exposures.filter(a => a.finding === 'absent' && a.plan === plan).length;
     const blockers = attempts.flatMap(a => a.blocker ? [a.blocker] : []);
     if (scenario.status === 'BLOCKED' && scenario.reason) blockers.push(scenario.reason);
-    const clean = attempts.length > 0 && positives >= (scope.sample?.samples ?? 1) && positives === history.length && !blockers.length &&
-      (!scope.sample || history.length <= scope.sample.budget);
-    return {...variant, attempts, history, occurrences, comparable: positives + occurrences, excluded: history.length - positives - occurrences, clean, blockers, native: scenario.status ?? scenario.state};
+    const clean = attempts.some(a => a.finding === 'absent') && positives >= (scope.sample?.samples ?? 1) &&
+      exposures.every(a => a.finding === 'absent') && !blockers.length && (!scope.sample || exposures.length <= scope.sample.budget);
+    return {...variant, attempts, history, occurrences, exposures: exposures.length, comparable: positives + occurrences,
+      excluded: history.length - positives - occurrences, clean, blockers, native: scenario.status ?? scenario.state};
   });
   const [outcome, rationale] = classifyBug(scope, variants, integrity);
   const {item, candidate, environment, mode, deviations, gaps, sample} = scope;
@@ -176,11 +185,13 @@ export function verificationText(result) {
 /** A rerun is never permission to replay a business effect. */
 export function guardRepetition(roots, view, scenario) {
   const result = verifyBug(roots, view);
-  const variant = result.variants[view.scenarios.findIndex(row => row.id === scenario.id)];
+  const index = view.scenarios.findIndex(row => row.id === scenario.id), variant = result.variants[index];
   requireThat(!result.integrity, 'Stop and reconcile incomplete execution evidence before replay.');
   requireThat(result.variants.every(v => v.history.every(row => row.replaySafe)), 'Resolve prior effects and cleanup before repetition.');
-  if (!variant.history.length) return;
+  const mutation = scenario.steps.some(step => step.capability !== 'reads');
+  requireThat(!mutation || !variant.exposures && !view.prior?.variants[index].priorMutation,
+    'Consequential replay requires a newly isolated scope and verified reset.');
+  if (!variant.exposures) return;
   requireThat(!result.sample || !variant.occurrences, 'Stop and reconcile the confirmed recurrence.');
-  requireThat(!result.sample || variant.history.length < result.sample.budget, 'Exposure budget exhausted.');
-  requireThat(!scenario.steps.some(step => step.capability !== 'reads'), 'Consequential replay requires a newly isolated scope and verified reset.');
+  requireThat(!result.sample || variant.exposures < result.sample.budget, 'Exposure budget exhausted.');
 }

@@ -51,7 +51,11 @@ No frozen rerun grants delivery authority.
 For intermittent symptoms use [controlled experiments](../../maintain-test/references/controlled-experiments.md).
 Before repetition record `sample` with integer `samples` and `budget`, justified
 `controls`, `reset`, `stop` and `justification`. Count comparable attempts, exclusions
-and uncertainty. Honor the stop rule. Never retry a business effect to get a pass.
+and uncertainty. Only passes with matching controls, reset and frozen checks
+count toward the sample minimum. Other exposures still consume budget and a
+confirmed recurrence still counts. A recovered startup failure before dispatch
+consumes no exposure. Honor the stop rule. Changing verification mode, build or
+a data label cannot establish that a previous business write is safe to repeat.
 
 After the shared runtime, run `verify-bug <exec>`. Inspect recorded checks and
 observations. Use `verify-bug <exec> --input review.json` for a reviewed attempt.

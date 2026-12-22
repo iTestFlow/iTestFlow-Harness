@@ -3,10 +3,10 @@ import {data, fingerprint, keys, requireThat, unique} from '../execution-core/da
 import {inspectScreenshot} from '../bug-report/annotations.mjs';
 import {createTrackerClient} from '../integrations/selection.mjs';
 import {itemProvider, reviewedText} from '../integrations/existing-item.mjs';
-import {deliverItem} from '../integrations/item-delivery.mjs';
+import {deliverItem, approvedDecision} from '../integrations/item-delivery.mjs';
 import {collectExecution, readVerifiedEvidence} from './report.mjs';
 import {assertionAttempt, verifyBug, verificationText} from './bug-verification.mjs';
-import {ownedFile, readOptional, writeJson} from './storage.mjs';
+import {ownedFile, readExecution, readOptional, writeJson} from './storage.mjs';
 
 function selectedEvidence(roots, view, verification, file, maximum) {
   keys(file, ['runId', 'id', 'sha256', 'privacy', 'relevance', 'pixels'], 'selected evidence');
@@ -40,8 +40,13 @@ export async function updateBug(roots, executionId, input, options, dependencies
   const selected = input.attachments ?? [];
   requireThat(Array.isArray(selected) && selected.length <= 10, 'Select at most ten evidence records.');
   unique(selected.map(row => row.sha256), 'attachment');
+  const {scope} = readExecution(roots, executionId).source;
+  requireThat(scope.kind === 'bug', 'An update requires an existing defect.');
+  const captured = scope.item, provider = captured.target.provider;
+  const approved = options.execute && options.approval && approvedDecision(roots, captured.target, executionId, options.approval);
   const view = collectExecution(roots, executionId), verification = verifyBug(roots, view);
-  requireThat(!verification.integrity, 'Integrity failures block delivery.');
+  const readOnly = approved && (verification.integrity || approved !== verification.decision);
+  requireThat(readOnly || !verification.integrity, 'Integrity failures block delivery.');
   if (view.execution.fromSnapshot && !view.runs.length) {
     return {mode: 'blocked', fingerprint: null, problems: ['Run and review this snapshot before delivering an update.']};
   }
@@ -56,14 +61,13 @@ export async function updateBug(roots, executionId, input, options, dependencies
       exclusions.push(`${intent} condition unmet for ${verification.outcome}`); transition = null;
     }
   }
-  if (!input.comment && !selected.length && !transition) return {mode: 'no-op', exclusions};
-  const captured = view.source.scope.item, provider = captured.target.provider;
+  if (!readOnly && !input.comment && !selected.length && !transition) return {mode: 'no-op', exclusions};
   const client = createTrackerClient(roots, {...dependencies, provider});
   requireThat(itemProvider(client) === provider && client.configuration.project === captured.target.project &&
     (client.configuration.siteUrl ?? client.configuration.organizationUrl) === captured.target.site, 'Original item belongs to a different destination.');
   const maximum = client.configuration.bugs?.maxAttachmentBytes ?? 2 * 1024 * 1024;
-  const attachments = selected.map(row => selectedEvidence(roots, view, verification, row, maximum).info);
-  const request = data({comment: input.comment ? verificationText(verification) : null, attachments, transition, exclusions});
+  const request = readOnly ? null : data({comment: input.comment ? verificationText(verification) : null,
+    attachments: selected.map(row => selectedEvidence(roots, view, verification, row, maximum).info), transition, exclusions});
   return deliverItem(roots, client, {captured, support: view.source.scope.support, executionId, decision: verification.decision, request,
     execute: options.execute, approval: options.approval, inventory: dependencies.inventory,
     reassess() {

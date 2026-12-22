@@ -21,5 +21,7 @@ On interruption use the same command for receipt recovery. Report verified,
 rejected, uncertain and unsent effects. Never resend uncertain writes, substitute
 an ID by name or compensate automatically. Reassess changes and renew approval.
 A new execution cannot clear pending effects on the same item. Resume the
-owning execution. Transitions require a reviewed attempt in this execution.
+owning execution with the original approval. If evidence changed, read back
+acknowledged effects only. For `review-required`, preview and approve the
+remaining actions separately. Transitions require a reviewed attempt in this execution.
 Regenerate the local report to see confirmed changes across approvals.

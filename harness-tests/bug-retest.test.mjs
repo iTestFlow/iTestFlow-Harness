@@ -3,7 +3,7 @@ import {executionFixture, executeApi} from './fixtures/execute.mjs';
 import {collectExecution} from '../scripts/lib/execute/report.mjs';
 import {classifyBug, guardRepetition} from '../scripts/lib/execute/bug-verification.mjs';
 import assert from 'node:assert/strict';
-import {mkdtempSync, realpathSync, rmSync, existsSync, readFileSync, copyFileSync, appendFileSync, unlinkSync} from 'node:fs';
+import {mkdtempSync, realpathSync, rmSync, existsSync, readFileSync, copyFileSync, appendFileSync, unlinkSync, cpSync, readdirSync} from 'node:fs';
 import {startScenario} from '../scripts/lib/execute/host.mjs';
 import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {tmpdir} from 'node:os';
@@ -775,3 +775,156 @@ test('Azure previews include previous custom values and withhold unsafe updates'
   assert.doesNotMatch(JSON.stringify(unsafe), /test@example/);
   assert.deepEqual(writes, []);
 });
+
+async function anotherPass(f, scope = {}) {
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], candidate, ...scope}));
+  writeJson(p.refinement, readFrozen(f.roots, f.executionId).refinement);
+  await f.run('freeze', p.executionId);
+  const {runId} = await executeApi({roots: f.roots, executionId: p.executionId});
+  const [attempt] = (await f.run('verify-bug', p.executionId)).variants[0].attempts;
+  const verification = await f.run('verify-bug', p.executionId, '--input', f.input({observations: [{
+    runId, proof: attempt.proof, environment: 'qa', conditions: variant.conditions, build: candidate.build,
+    deployment: candidate.deployment, reached: true, comparable: true, observed: 'Status is 200', symptom: 'absent'
+  }]}));
+  return {verification, update: (options, ...args) => f.run('update-bug', p.executionId, '--input', f.input(options), ...args)};
+}
+
+const sample = {samples: 2, budget: 3, controls: 'Two runs after a cold restart', reset: 'Recreate session before each run',
+  stop: 'Stop at first recurrence', justification: 'Two controlled attempts required on this release'};
+
+test('out-of-plan passes consume budget but cannot authorize closure', async t => {
+  const f = await assessed(t, 'jira');
+  const {verification, update} = await anotherPass(f, {sample});
+  const {transition} = workflow(f, true);
+  const [result] = verification.variants;
+  assert.equal(verification.outcome, 'Inconclusive');
+  assert.equal(result.comparable, 1);
+  assert.equal(result.excluded, 1);
+  assert.equal(result.exposures, 2);
+  assert.equal((await update({transition})).mode, 'no-op');
+  const last = await anotherPass(f, {sample});
+  assert.equal(last.verification.outcome, 'Fixed');
+  assert.equal(last.verification.variants[0].comparable, 2);
+  const view = collectExecution(f.roots, last.verification.executionId);
+  assert.throws(() => guardRepetition(f.roots, view, view.freeze.scenarios[0]), /budget/);
+});
+
+test('changed sampling controls exclude prior passes but preserve recurrences', async t => {
+  for (const status of [200, 409]) {
+    const f = await assessed(t, 'jira', {status, scope: {candidate, sample}});
+    f.setStatus(200);
+    const {verification} = await anotherPass(f, {sample: {...sample, reset: 'Restore database between attempts'}});
+    assert.equal(verification.outcome, status === 409 ? 'Still Reproducible' : 'Inconclusive');
+    assert.equal(verification.variants[0].exposures, 2);
+  }
+});
+
+const inventory = async () => [{pid: process.pid, identity: 'fixture'}];
+test('recovered startup failure permits another launch without consuming exposure', async t => {
+  const runtime = await executionFixture(t), f = fixture(t, 'jira', runtime);
+  Object.assign(f.issue.fields, {description: jiraTextDocument('Read status'), customfield_123: variant.expected, customfield_124: variant.symptom});
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], sample}));
+  runtime.refinement.scenarios = JSON.parse(readFileSync(p.refinement)).scenarios;
+  runtime.apiStep();
+  writeJson(p.refinement, runtime.refinement);
+  await f.run('freeze', p.executionId);
+  let launches = 0;
+  const start = () => startScenario(f.roots, p.executionId, {inventory, readyTimeoutMs: 1,
+    spawnHost() {launches++; throw Error('fixture spawn failure');}});
+  assert.equal((await start()).status, 'START_FAILED');
+  assert.equal((await start()).status, 'START_FAILED');
+  assert.equal(launches, 2);
+  assert.equal(runtime.requests.length, 0);
+  const [result] = (await f.run('verify-bug', p.executionId)).variants;
+  assert.equal(result.exposures, 0);
+  assert.deepEqual(result.attempts.map(a => a.native), ['START_FAILED', 'START_FAILED']);
+  const {directory, execution} = readExecution(f.roots, p.executionId);
+  delete execution.runs[0].startupRecovered;
+  writeJson(join(directory, 'execution.json'), execution);
+  await assert.rejects(start(), /reconcile/);
+  assert.equal(launches, 2);
+});
+
+test('removing candidate attribution cannot reset a confirmed business mutation', async t => {
+  const f = await assessed(t, 'jira', {mutate: true});
+  assert.deepEqual(f.verification.variants[0].attempts[0].effects, ['confirmed']);
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], mode: 'initial'}));
+  writeJson(p.refinement, readFrozen(f.roots, f.executionId).refinement);
+  await f.run('freeze', p.executionId);
+  const pending = await f.run('verify-bug', p.executionId);
+  assert.equal(pending.variants[0].history.length, 0);
+  let launched = false;
+  await assert.rejects(startScenario(f.roots, p.executionId, {inventory, readyTimeoutMs: 1,
+    spawnHost() {launched = true; throw Error('stop before second POST');}}), /replay/);
+  assert.equal(launched, false);
+  const renamed = {...variant, conditions: {...variant.conditions, data: 'Another label'}};
+  const next = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [renamed], mode: 'initial'}));
+  writeJson(next.refinement, readFrozen(f.roots, f.executionId).refinement);
+  await f.run('freeze', next.executionId);
+  const view = collectExecution(f.roots, next.executionId);
+  assert.throws(() => guardRepetition(f.roots, view, view.freeze.scenarios[0]), /replay/);
+});
+
+for (const provider of ['jira', 'ado']) {
+  for (const combined of [false, true]) test(provider + ' recovers an acknowledged comment after a later run' +
+    (combined ? ' and holds the remaining transition' : ''), async t => {
+    const f = await assessed(t, provider);
+    const {writes, transition} = workflow(f, provider === 'jira');
+    const options = {comment: true, ...(combined ? {transition} : {})};
+    const preview = await f.update(options);
+    const resume = () => f.update(options, '--execute', '--approval', preview.fingerprint);
+    f.failRead = true;
+    const pending = await resume();
+    assert.equal(pending.mode, 'reconciliation-required');
+    assert.equal(String(pending.effects[0].identity.commentId), '11');
+    f.failRead = false;
+    const second = await anotherPass(f);
+    assert.equal((await second.update(options)).mode, 'reconciliation-required');
+    const recovery = await resume();
+    assert.equal(recovery.effects[0].status, 'verified');
+    assert.equal(recovery.mode, combined ? 'review-required' : 'reconciled');
+    if (combined) assert.equal(recovery.effects[1].status, 'unsent');
+    assert.equal(writes.length, 1);
+    assert.equal((await second.update(options)).mode, 'dry-run');
+    assert.equal((await f.run('report', f.executionId)).delivery.decision, f.verification.decision);
+  });
+
+  test(provider + ' holds other executions after an interrupted retry even with a stale rejection label', async t => {
+    const f = await assessed(t, provider);
+    const {writes} = workflow(f, provider === 'jira');
+    const handle = f.handle, restarted = fixture(t, provider);
+    Object.assign(restarted.issue.fields, f.issue.fields);
+    restarted.executionId = f.executionId;
+    restarted.handle = handle;
+    const options = {comment: true};
+    const preview = await f.update(options);
+    const resume = () => f.update(options, '--execute', '--approval', preview.fingerprint);
+    f.handle = (route, method, body) => method === 'POST' ? new Response(null, {status: 403}) : handle(route, method, body);
+    assert.equal((await resume()).effects[0].status, 'rejected');
+    f.handle = (route, method, body) => {
+      const response = handle(route, method, body);
+      if (method === 'POST') {
+        // Preserve the durable state after acceptance and before acknowledgement.
+        for (const name of ['.harness/state/integrations', '.harness/runs', '.harness/project.json', '.harness/targets.json', 'release.json']) {
+          cpSync(join(f.roots.projectRoot, name), join(restarted.roots.projectRoot, name), {recursive: true});
+        }
+      }
+      return response;
+    };
+    assert.equal((await resume()).mode, 'execute');
+    const folder = join(restarted.roots.projectRoot, '.harness/state/integrations');
+    const path = join(folder, readdirSync(folder).find(n => /^compat-existing-item-[a-f0-9]{64}\.json$/.test(n)));
+    const saved = JSON.parse(readFileSync(path));
+    assert.equal(saved.effects[0].status, 'dispatching');
+    assert.equal(saved.state, 'IN_FLIGHT');
+    const second = await anotherPass(restarted);
+    assert.equal((await second.update(options)).mode, 'reconciliation-required');
+    saved.state = 'REJECTED';
+    writeJson(path, saved);
+    assert.equal((await second.update(options)).mode, 'reconciliation-required');
+    saved.effects[0].status = 'rejected';
+    writeJson(path, saved);
+    assert.equal((await second.update(options)).mode, 'reconciliation-required');
+    assert.equal(writes.length, 1);
+  });
+}
