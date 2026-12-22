@@ -163,8 +163,8 @@ function recordWrites(view, writes) {
   });
 }
 
-// Approval and refinement reuse bind the exact capture. Recurrences and exposure
-// limits follow the same defect, deployment and original behavior across captures.
+// Passes and exposure limits follow the original behavior. Confirmed recurrences
+// affect closure across all variants of the same defect and verified deployment.
 function priorBugEvidence(roots, loaded) {
   const {execution, source: {scope}} = loaded;
   const behavior = ({actions, expected, symptom, conditions}) => fingerprint({actions, expected, symptom, conditions});
@@ -172,7 +172,7 @@ function priorBugEvidence(roots, loaded) {
   const checkEffects = loaded.freeze?.scenarios.some(s => s.steps.some(step => step.capability !== 'reads'));
   const writes = new Set();
   if (checkEffects) recordWrites(loaded, writes);
-  const prior = {integrity: false, variants: keys.map(() => ({attempts: []}))};
+  const prior = {integrity: false, otherRecurrences: [], variants: keys.map(() => ({attempts: []}))};
   const records = new Map();
   for (const entry of readdirSync(dirname(loaded.directory), {withFileTypes: true})) {
     if (!entry.isDirectory() || !/^execute-[a-f0-9-]{36}$/.test(entry.name) || entry.name === execution.id) continue;
@@ -207,17 +207,28 @@ function priorBugEvidence(roots, loaded) {
     try {capture = validateCapture(dirname(path), id, record, source);}
     catch {prior.integrity = true; continue;}
     const indices = source.scope.variants.map(v => comparable ? keys.indexOf(behavior(v)) : -1);
-    const matches = indices.some(i => i >= 0);
-    if (!matches && !(checkEffects && record.freezeFingerprint)) continue;
+    const candidateHistory = Boolean(comparable && scope.candidate && (record.freezeFingerprint || record.runs.length));
+    const review = candidateHistory || indices.some(i => i >= 0);
+    if (!review && !(checkEffects && record.freezeFingerprint)) continue;
     const other = assessCapture(roots, capture);
     if (checkEffects) recordWrites(other, writes);
-    if (!matches) continue;
+    if (!review) continue;
     const result = verifyBug(roots, other);
     prior.integrity ||= result.integrity;
     indices.forEach((index, i) => {
-      if (index < 0) return;
-      if (result.sample) prior.variants[index].sampleRequired = true;
-      prior.variants[index].attempts.push(...result.variants[i].history);
+      const variant = result.variants[i];
+      if (index >= 0) {
+        if (result.sample) prior.variants[index].sampleRequired = true;
+        prior.variants[index].attempts.push(...variant.history);
+      } else if (candidateHistory && !result.integrity) {
+        for (const attempt of variant.attempts) {
+          if (attempt.finding !== 'present') continue;
+          const [check] = attempt.reviewedChecks;
+          prior.otherRecurrences.push({executionId: id, source: result.source, variantId: variant.id,
+            conditions: variant.conditions, symptom: variant.symptom, runId: attempt.runId, proof: attempt.proof,
+            check, evidence: attempt.checks.find(c => c.id === check).evidence});
+        }
+      }
     });
   }
   if (writes.size) loaded.freeze.scenarios.forEach((scenario, index) => {

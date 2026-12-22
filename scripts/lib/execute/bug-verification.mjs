@@ -14,11 +14,11 @@ const advice = {
 };
 
 /** Presence is existential. A correction requires positive coverage of the whole original scope. */
-export function classifyBug(scope, variants, integrity) {
-  const present = variants.filter(v => v.occurrences), clean = variants.filter(v => v.clean);
+export function classifyBug(scope, variants, integrity, otherRecurrences = []) {
+  const clean = variants.filter(v => v.clean);
   const post = scope.mode === 'post-fix', candidate = post && scope.candidate;
   if (integrity) return ['Inconclusive', 'The run history or its supporting evidence failed integrity checks.'];
-  if (present.length) {
+  if (variants.some(v => v.occurrences) || otherRecurrences.length) {
     if (!post) return ['Reproduced', 'The original symptom occurred under comparable conditions.'];
     if (!candidate) return ['Inconclusive', 'Symptom observed without proof of the candidate deployment.'];
     if (clean.length) return ['Partially Fixed', 'Distinct variants show both correction and persistence on the candidate.'];
@@ -164,16 +164,18 @@ export function verifyBug(roots, view, input) {
     return {...variant, attempts, history, occurrences, sampleRequired, exposures: exposures.length, comparable: positives + occurrences,
       excluded: history.length - positives - occurrences, clean, blockers, native: scenario.status ?? scenario.state};
   });
-  const [outcome, rationale] = classifyBug(scope, variants, integrity);
+  const otherRecurrences = view.prior?.otherRecurrences ?? [];
+  const [outcome, rationale] = classifyBug(scope, variants, integrity, otherRecurrences);
   const {item, candidate, environment, mode, deviations, gaps, sample} = scope;
   const result = data({executionId: execution.id, source: execution.sourceFingerprint, freeze: execution.freezeFingerprint ?? null, target: item.target,
     revision: item.revision, url: item.url, title: item.values.title, mode, environment, candidate, variants, gaps, deviations, sample,
-    outcome, rationale, recommendation: advice[outcome], integrity}, 1024 * 1024);
+    ...(otherRecurrences.length ? {otherRecurrences} : {}), outcome, rationale, recommendation: advice[outcome], integrity}, 1024 * 1024);
   const decision = fingerprint(result);
   if (input) writeJson(file(decision), result);
   return {...result, decision};
 }
 export function verificationText(result) {
+  const conditions = v => Object.entries(v.conditions).map(([key, value]) => key + ' ' + (value ?? 'unknown')).join(', ');
   const {target, title, mode, environment, candidate, outcome, rationale, recommendation, variants, gaps, deviations} = result;
   return [`${target.key} · ${title ?? 'Defect verification'} · ${mode} on ${environment} · build ${candidate?.build ?? 'unattributed'}`,
     `${outcome}. ${rationale}`, ...(candidate ? [`${candidate.fix} · ${candidate.deployment}`] : []),
@@ -181,12 +183,13 @@ export function verificationText(result) {
     ...variants.flatMap(v => [
       ...(v.reuse ? [`Case ${v.reuse.caseId} · revision ${v.reuse.revision} · matched ${v.reuse.matched.length} steps · excluded ${v.reuse.excluded.length}`] : []),
       `${v.id} · ${v.native} · ${v.occurrences}/${v.comparable} occurrences · ${v.excluded} excluded${v.clean ? ' · verified absence' : !v.occurrences ? ' · unverified' : ''}`,
-      `Conditions — ${Object.entries(v.conditions).map(([key, value]) => key + ' ' + (value ?? 'unknown')).join(', ')}`,
+      `Conditions — ${conditions(v)}`,
       `Trigger — ${v.actions.join(' → ')}`,
       ...v.checks.map(c => `Step ${c.position} — ${c.expected} (${c.source})`),
       `Expected — ${v.expected ?? 'unknown'} (${v.source}). Reported — ${v.symptom ?? 'unknown'}`,
       ...v.attempts.map((a, i) => `Attempt ${i + 1} · ${a.native} · ${a.build ?? 'build unknown'} · ${a.observed ?? 'unreviewed'}${a.deviation ? ' · ' + a.deviation : ''}`),
       ...v.blockers.map(b => 'Blocked — ' + b)]),
+    ...(result.otherRecurrences ?? []).map(v => `Confirmed in another variant — ${v.variantId} · ${conditions(v)} · ${v.symptom}`),
     ...[...gaps, ...deviations].map(text => 'Remaining — ' + text), recommendation].join('\n');
 }
 

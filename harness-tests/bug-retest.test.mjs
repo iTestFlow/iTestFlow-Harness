@@ -780,15 +780,19 @@ test('Azure previews include previous custom values and withhold unsafe updates'
   assert.deepEqual(writes, []);
 });
 
-async function anotherPass(f, scope = {}) {
+async function anotherAttempt(f, scope = {}, status = 200) {
+  f.setStatus?.(status);
+  const release = scope.candidate ?? candidate;
   const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], candidate, ...scope}));
   writeJson(p.refinement, readFrozen(f.roots, f.executionId).refinement);
   await f.run('freeze', p.executionId);
   const {runId} = await executeApi({roots: f.roots, executionId: p.executionId});
-  const [attempt] = (await f.run('verify-bug', p.executionId)).variants[0].attempts;
+  const [selected] = (await f.run('verify-bug', p.executionId)).variants;
+  const [attempt] = selected.attempts;
   const verification = await f.run('verify-bug', p.executionId, '--input', f.input({observations: [{
-    runId, proof: attempt.proof, environment: 'qa', conditions: variant.conditions, build: candidate.build,
-    deployment: candidate.deployment, reached: true, comparable: true, observed: 'Status is 200', symptom: 'absent'
+    runId, proof: attempt.proof, environment: 'qa', conditions: selected.conditions, build: release.build,
+    deployment: release.deployment, reached: true, comparable: true, observed: 'Status is ' + status,
+    symptom: status === 200 ? 'absent' : 'same', check: attempt.checks[0].id
   }]}));
   return {verification, update: (options, ...args) => f.run('update-bug', p.executionId, '--input', f.input(options), ...args)};
 }
@@ -796,9 +800,84 @@ async function anotherPass(f, scope = {}) {
 const sample = {samples: 2, budget: 3, controls: 'Two runs after a cold restart', reset: 'Recreate session before each run',
   stop: 'Stop at first recurrence', justification: 'Two controlled attempts required on this release'};
 
+const otherData = {variants: [{...variant, conditions: {...variant.conditions, data: 'B'}}]};
+
+test('an omitted recurrence blocks closure without counting toward the selected variant sample', async t => {
+  const f = await assessed(t, 'jira', {status: 409, scope: {candidate, sample}});
+  const {verification, update} = await anotherAttempt(f, otherData);
+  const [selected] = verification.variants, [original] = f.verification.variants[0].attempts;
+  assert.equal(verification.outcome, 'Partially Fixed');
+  assert.equal(selected.clean, true);
+  assert.equal(selected.sampleRequired, false);
+  assert.deepEqual([selected.occurrences, selected.comparable, selected.exposures], [0, 1, 1]);
+  assert.deepEqual(verification.otherRecurrences, [{
+    executionId: f.executionId, source: f.verification.source, variantId: variant.id, conditions: variant.conditions,
+    symptom: variant.symptom, runId: original.runId, proof: original.proof, check: original.checks[0].id, evidence: original.checks[0].evidence
+  }]);
+  const report = await f.run('report', verification.executionId);
+  assert.match(report.verificationSummary, /Confirmed in another variant .*data A.*Status is 409/);
+  assert.equal((await update({transition: {intent: 'resolve'}})).mode, 'no-op');
+  const pending = await anotherAttempt(f, {...otherData, sample});
+  assert.equal(pending.verification.outcome, 'Still Reproducible');
+  assert.equal((await pending.update({transition: {intent: 'reopen'}})).mode, 'no-op');
+});
+
+for (const provider of ['jira', 'ado']) test(provider + ' invalidates a close approval when another variant reproduces the defect', async t => {
+  const f = await assessed(t, provider);
+  const {transition, writes} = workflow(f, provider === 'jira');
+  const preview = await f.update({transition});
+  assert.ok(preview.fingerprint);
+  const {verification} = await anotherAttempt(f, otherData, 409);
+  assert.equal(verification.outcome, 'Still Reproducible');
+  const refreshed = await f.run('verify-bug', f.executionId);
+  assert.equal(refreshed.outcome, 'Partially Fixed');
+  assert.notEqual(refreshed.decision, f.verification.decision);
+  assert.equal(refreshed.otherRecurrences[0].executionId, verification.executionId);
+  assert.equal((await f.update({transition})).mode, 'no-op');
+  assert.equal((await f.update({transition}, '--execute', '--approval', preview.fingerprint)).mode, 'no-op');
+  assert.deepEqual(writes, []);
+});
+
+test('a recurrence confirmed during tracker preflight stops the approved transition before dispatch', async t => {
+  const f = await assessed(t, 'jira');
+  const {transition, writes} = workflow(f, true), handle = f.handle;
+  const preview = await f.update({transition});
+  let recurrence;
+  f.handle = async (route, ...args) => {
+    if (route.endsWith('transitions?expand=transitions.fields')) {
+      f.handle = handle;
+      recurrence = (await anotherAttempt(f, otherData, 409)).verification;
+    }
+    return handle(route, ...args);
+  };
+  const result = await f.update({transition}, '--execute', '--approval', preview.fingerprint);
+  assert.equal(recurrence.outcome, 'Still Reproducible');
+  assert.equal(result.mode, 'incomplete');
+  assert.equal(result.effects[0].status, 'unsent');
+  assert.deepEqual(writes, []);
+});
+
+test('a different failure in another variant is not a confirmed recurrence', async t => {
+  const f = await assessed(t, 'jira');
+  const {verification} = await anotherAttempt(f, otherData, 500);
+  assert.equal(verification.outcome, 'Inconclusive');
+  assert.equal((await f.run('verify-bug', f.executionId)).decision, f.verification.decision);
+});
+
+test('a recurrence on a different deployment does not prevent closure', async t => {
+  const f = await assessed(t, 'jira', {status: 409});
+  const next = {...candidate, build: 'v8', deployment: 'release 33', evidence: 'next.json'};
+  const {evidence, ...release} = next;
+  writeJson(join(f.roots.projectRoot, evidence), {...release, environment: 'qa', key: f.key, deployed: true});
+  const {verification, update} = await anotherAttempt(f, {...otherData, candidate: next});
+  assert.equal(verification.outcome, 'Fixed');
+  const {transition} = workflow(f, true);
+  assert.ok((await update({transition})).fingerprint);
+});
+
 test('out-of-plan passes consume budget but cannot authorize closure', async t => {
   const f = await assessed(t, 'jira');
-  const {verification, update} = await anotherPass(f, {sample});
+  const {verification, update} = await anotherAttempt(f, {sample});
   const {transition} = workflow(f, true);
   const [result] = verification.variants;
   assert.equal(verification.outcome, 'Inconclusive');
@@ -806,7 +885,7 @@ test('out-of-plan passes consume budget but cannot authorize closure', async t =
   assert.equal(result.excluded, 1);
   assert.equal(result.exposures, 2);
   assert.equal((await update({transition})).mode, 'no-op');
-  const last = await anotherPass(f, {sample});
+  const last = await anotherAttempt(f, {sample});
   assert.equal(last.verification.outcome, 'Fixed');
   assert.equal(last.verification.variants[0].comparable, 2);
   const view = collectExecution(f.roots, last.verification.executionId);
@@ -816,7 +895,7 @@ test('out-of-plan passes consume budget but cannot authorize closure', async t =
 test('omitting an intermittent plan cannot restore budget or authorize closure', async t => {
   const cold = {...sample, budget: 2};
   const f = await assessed(t, 'jira', {scope: {candidate, sample: cold}});
-  const second = await anotherPass(f, {sample: {...cold, controls: 'Warm restart'}});
+  const second = await anotherAttempt(f, {sample: {...cold, controls: 'Warm restart'}});
   assert.equal(second.verification.variants[0].comparable, 1);
   assert.equal(second.verification.variants[0].exposures, 2);
   const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], candidate}));
@@ -826,7 +905,7 @@ test('omitting an intermittent plan cannot restore budget or authorize closure',
   assert.throws(() => guardRepetition(f.roots, view, view.freeze.scenarios[0]), /sample plan/);
 
   // Import an extra pass through the fixture to check the verdict independently of launch.
-  const third = await anotherPass(f);
+  const third = await anotherAttempt(f);
   const {transition} = workflow(f, true);
   assert.equal(third.verification.outcome, 'Inconclusive');
   assert.equal(third.verification.variants[0].exposures, 3);
@@ -836,8 +915,7 @@ test('omitting an intermittent plan cannot restore budget or authorize closure',
 test('changed sampling controls exclude prior passes but preserve recurrences', async t => {
   for (const status of [200, 409]) {
     const f = await assessed(t, 'jira', {status, scope: {candidate, sample}});
-    f.setStatus(200);
-    const {verification} = await anotherPass(f, {sample: {...sample, reset: 'Restore database between attempts'}});
+    const {verification} = await anotherAttempt(f, {sample: {...sample, reset: 'Restore database between attempts'}});
     assert.equal(verification.outcome, status === 409 ? 'Still Reproducible' : 'Inconclusive');
     assert.equal(verification.variants[0].exposures, 2);
   }
@@ -932,7 +1010,7 @@ for (const provider of ['jira', 'ado']) {
     assert.equal(pending.mode, 'reconciliation-required');
     assert.equal(String(pending.effects[0].identity.commentId), '11');
     f.failRead = false;
-    const second = await anotherPass(f);
+    const second = await anotherAttempt(f);
     assert.equal((await second.update(options)).mode, 'reconciliation-required');
     const recovery = await resume();
     assert.equal(recovery.effects[0].status, 'verified');
@@ -971,7 +1049,7 @@ for (const provider of ['jira', 'ado']) {
     const saved = JSON.parse(readFileSync(path));
     assert.equal(saved.effects[0].status, 'dispatching');
     assert.equal(saved.state, 'IN_FLIGHT');
-    const second = await anotherPass(restarted);
+    const second = await anotherAttempt(restarted);
     assert.equal((await second.update(options)).mode, 'reconciliation-required');
     saved.state = 'REJECTED';
     writeJson(path, saved);
