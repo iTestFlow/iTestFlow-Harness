@@ -2,6 +2,7 @@ import {existsSync, writeFileSync, openSync, fstatSync, readSync, closeSync, con
 import {dirname, join} from 'node:path';
 import {reviewedText} from '../integrations/existing-item.mjs';
 import {assessRun} from '../execution-core/index.mjs';
+import {effectiveEnvironment} from '../execution-core/inputs.mjs';
 import {buildRequest} from '../api/definition.mjs';
 import {fingerprint, digest, requireThat} from '../execution-core/data.mjs';
 import {timestampedReportDirectory} from '../reporting/directories.mjs';
@@ -163,6 +164,17 @@ function recordWrites(view, writes) {
   });
 }
 
+function withFreeze(capture) {
+  if (capture.execution.freezeFingerprint) {
+    const loaded = loadFreeze(capture);
+    if (capture.source.scope.kind === 'bug') requireThat(loaded.freeze.environmentFingerprint === capture.source.scope.environmentFingerprint,
+      'Frozen environment differs from the captured defect.');
+    return loaded;
+  }
+  requireThat(!capture.execution.runs.length, 'Unfrozen execution cannot contain run history.');
+  return {...capture, freeze: null};
+}
+
 // Passes and exposure limits follow the original behavior. Confirmed recurrences
 // affect closure across all variants of the same defect and verified deployment.
 function priorBugEvidence(roots, loaded) {
@@ -195,21 +207,31 @@ function priorBugEvidence(roots, loaded) {
     parent = saved.parentExecutionId;
   }
   const ordered = [...records].sort(([a, left], [b, right]) => left?.createdAt - right?.createdAt || a.localeCompare(b));
+  let currentEnvironment;
   for (const [id, record] of ordered) {
     const path = ownedFile(roots, id, 'source.json'), source = readOptional(path, EXECUTION_DOCUMENT.maximum);
     if (source?.scope?.kind !== 'bug' || bugTargetKey(source.scope) !== target) {
       if (record?.bugTargetKey === target || record?.bugHistoryKey === candidate || ancestors.has(id)) prior.integrity = true;
       continue;
     }
-    const comparable = bugHistoryKey(source.scope) === candidate;
-    if (!comparable && !checkEffects) continue;
-    let capture;
-    try {capture = validateCapture(dirname(path), id, record, source);}
-    catch {prior.integrity = true; continue;}
+    let capture, comparable;
+    try {
+      const validated = validateCapture(dirname(path), id, record, source);
+      const sameDeployment = source.scope.deploymentProof === scope.deploymentProof && source.scope.environment === scope.environment;
+      if (!sameDeployment && !checkEffects) continue;
+      capture = withFreeze(validated);
+      comparable = sameDeployment && source.scope.environmentFingerprint === scope.environmentFingerprint;
+      // Exact capture hashes protect the freeze. For history, compare the settings
+      // the runtime actually used, including defaults in older frozen executions.
+      if (sameDeployment && !comparable && loaded.freeze && capture.freeze) {
+        currentEnvironment ??= fingerprint(effectiveEnvironment(loaded.freeze.environment));
+        comparable = currentEnvironment === fingerprint(effectiveEnvironment(capture.freeze.environment));
+      }
+    } catch {prior.integrity = true; continue;}
     const indices = source.scope.variants.map(v => comparable ? keys.indexOf(behavior(v)) : -1);
-    const candidateHistory = Boolean(comparable && scope.candidate && (record.freezeFingerprint || record.runs.length));
+    const candidateHistory = Boolean(comparable && scope.candidate && capture.freeze);
     const review = candidateHistory || indices.some(i => i >= 0);
-    if (!review && !(checkEffects && record.freezeFingerprint)) continue;
+    if (!review && !(checkEffects && capture.freeze)) continue;
     const other = assessCapture(roots, capture);
     if (checkEffects) recordWrites(other, writes);
     if (!review) continue;
@@ -243,15 +265,13 @@ function priorBugEvidence(roots, loaded) {
 
 /** Always re-create and reassess. result.json is deliberately never consulted. */
 export function collectExecution(roots, executionId, {notes} = {}) {
-  const view = assessCapture(roots, readExecution(roots, executionId), notes);
+  const view = assessCapture(roots, withFreeze(readExecution(roots, executionId)), notes);
   if (view.source.scope.kind === 'bug') view.prior = priorBugEvidence(roots, view);
   return view;
 }
 
-function assessCapture(roots, captured, notes) {
-  const executionId = captured.execution.id, runs = [];
-  const loaded = captured.execution.freezeFingerprint ? loadFreeze(captured) : {...captured, freeze: null};
-  requireThat(loaded.freeze || !loaded.execution.runs.length, 'Unfrozen execution cannot contain run history.');
+function assessCapture(roots, loaded, notes) {
+  const executionId = loaded.execution.id, runs = [];
   for (const snapshot of loaded.freeze ? listRunRecords(roots, executionId) : []) {
     const runRoots = {...roots, runRoot: ownedFile(roots, executionId, snapshot.runId)}, observationsFile = join(runRoots.runRoot, 'observations.json');
     let row = {runId: snapshot.runId, scenarioId: snapshot.scenarioId, startedAt: snapshot.input.startedAt, explicitRerun: snapshot.explicitRerun, state: existsSync(runRoots.runRoot) ? 'INTERRUPTED' : 'NOT_RUN'};

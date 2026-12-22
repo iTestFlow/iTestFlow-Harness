@@ -802,6 +802,100 @@ const sample = {samples: 2, budget: 3, controls: 'Two runs after a cold restart'
 
 const otherData = {variants: [{...variant, conditions: {...variant.conditions, data: 'B'}}]};
 
+function explicitDefaults(f, capabilities = {apiReads: true}) {
+  const path = join(f.roots.projectRoot, '.harness/project.json');
+  const project = JSON.parse(readFileSync(path));
+  project.environments.qa.capabilities = capabilities;
+  writeJson(path, project);
+}
+
+test('equivalent capability defaults preserve a legacy recurrence across distinct captures', async t => {
+  const f = await assessed(t, 'jira', {status: 409});
+  const before = readFrozen(f.roots, f.executionId);
+  delete before.execution.bugTargetKey;
+  delete before.execution.bugHistoryKey;
+  writeJson(join(before.directory, 'execution.json'), before.execution);
+  explicitDefaults(f, {apiReads: true, dbSelect: true, admin: false});
+  const {verification, update} = await anotherAttempt(f);
+  const after = readFrozen(f.roots, verification.executionId);
+  const input = view => JSON.parse(readFileSync(join(view.directory, 'snapshots', view.execution.runs[0].runId + '.json'))).inputFingerprint;
+  assert.notEqual(before.freeze.environmentFingerprint, after.freeze.environmentFingerprint);
+  assert.equal(before.source.scope.deploymentProof, after.source.scope.deploymentProof);
+  assert.equal(input(before), input(after));
+  assert.equal(verification.outcome, 'Still Reproducible');
+  assert.equal(verification.variants[0].occurrences, 1);
+  assert.equal(verification.variants[0].exposures, 2);
+  assert.equal((await update({transition: {intent: 'close'}})).mode, 'no-op');
+  assert.equal((await update({transition: {intent: 'reopen'}})).mode, 'no-op');
+});
+
+for (const provider of ['jira', 'ado']) for (const setting of ['implicit', 'explicit']) {
+  test(provider + ' rejects a stale close approval after recurrence with ' + setting + ' defaults', async t => {
+    const f = await assessed(t, provider);
+    const {transition, writes} = workflow(f, provider === 'jira');
+    const preview = await f.update({transition});
+    assert.ok(preview.fingerprint);
+    if (setting === 'explicit') explicitDefaults(f);
+    const {verification} = await anotherAttempt(f, {}, 409);
+    assert.equal(verification.outcome, 'Still Reproducible');
+    const refreshed = await f.run('verify-bug', f.executionId);
+    assert.equal(refreshed.outcome, 'Still Reproducible');
+    assert.notEqual(refreshed.decision, f.verification.decision);
+    assert.equal((await f.update({transition})).mode, 'no-op');
+    assert.equal((await f.update({transition}, '--execute', '--approval', preview.fingerprint)).mode, 'no-op');
+    assert.deepEqual(writes, []);
+  });
+}
+
+test('equivalent defaults retain controlled passes and prevent dropping an active sampling plan', async t => {
+  const f = await assessed(t, 'jira', {scope: {candidate, sample}});
+  explicitDefaults(f);
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], candidate}));
+  writeJson(p.refinement, readFrozen(f.roots, f.executionId).refinement);
+  await f.run('freeze', p.executionId);
+  const view = collectExecution(f.roots, p.executionId);
+  assert.throws(() => guardRepetition(f.roots, view, view.freeze.scenarios[0]), /sample plan/);
+  const {verification} = await anotherAttempt(f, {sample});
+  assert.equal(verification.outcome, 'Fixed');
+  assert.equal(verification.variants[0].comparable, 2);
+  assert.equal(verification.variants[0].exposures, 2);
+});
+
+test('changing only a default still invalidates an exact capture before freeze', async t => {
+  const f = await assessed(t, 'jira');
+  const {capture} = await f.run('inspect-bug', f.key, '--environment', 'qa');
+  const p = await f.run('prepare', 'bug', f.key, '--capture', capture);
+  explicitDefaults(f);
+  await assert.rejects(f.run('freeze', p.executionId), /configuration changed/);
+  await assert.rejects(f.run('prepare', 'bug', f.key, '--capture', capture), /environment differs/);
+});
+
+test('different API destinations with the same profile and deployment retain independent history', async t => {
+  const f = await assessed(t, 'jira', {status: 409, scope: {candidate, sample}});
+  const path = join(f.roots.projectRoot, '.harness/targets.json');
+  const targets = JSON.parse(readFileSync(path));
+  targets.api.api.baseUrl = (await executionFixture(t)).origin;
+  writeJson(path, targets);
+  const {verification} = await anotherAttempt(f);
+  assert.equal(verification.outcome, 'Fixed');
+  assert.equal(verification.variants[0].exposures, 1);
+  assert.equal(verification.variants[0].sampleRequired, false);
+  assert.equal((await f.run('verify-bug', f.executionId)).decision, f.verification.decision);
+});
+
+test('a damaged freeze cannot hide a recurrence behind a configuration change', async t => {
+  const f = await assessed(t, 'jira', {status: 409});
+  explicitDefaults(f);
+  const {verification, update} = await anotherAttempt(f);
+  const {directory, freeze} = readFrozen(f.roots, f.executionId);
+  freeze.environment.capabilities = {apiReads: true};
+  writeJson(join(directory, 'freeze.json'), freeze);
+  const refreshed = await f.run('verify-bug', verification.executionId);
+  assert.equal(refreshed.integrity, true);
+  assert.equal(refreshed.outcome, 'Inconclusive');
+  await assert.rejects(update({transition: {intent: 'close'}}), /integrity/i);
+});
+
 test('an omitted recurrence blocks closure without counting toward the selected variant sample', async t => {
   const f = await assessed(t, 'jira', {status: 409, scope: {candidate, sample}});
   const {verification, update} = await anotherAttempt(f, otherData);

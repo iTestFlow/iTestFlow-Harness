@@ -66,10 +66,13 @@ The agent compares conditions, actual symptom and deployment evidence. No status
 label, passed execution or unrelated failure can establish the decision alone.
 Map each independent expected result to a separate assertion. Unmapped lines
 prevent closure. Comparable attempts on the same deployment still count across
-tracker revisions and snapshot branches. A confirmed recurrence in any original
-variant on that deployment blocks closure and invalidates earlier close approvals,
-even if the current selection omits that variant. Passes and exposure counts
-stay with the tested behavior. Reconcile missing evidence before replay.
+tracker revisions and snapshot branches. History uses the frozen environment
+with runtime defaults applied. Making a default explicit preserves prior attempts
+and sampling requirements. Changing the destination keeps the histories separate.
+A confirmed recurrence in any original variant on that deployment blocks closure
+and invalidates earlier close approvals, even if the current selection omits
+that variant. Passes and exposure counts stay with the tested behavior.
+Reconcile missing evidence before replay.
 For intermittent defects, count only passes under the same sampling plan and
 checks toward the required minimum. Other exposures still consume budget.
 Omitting a known plan blocks further sampling and closure for that behavior
