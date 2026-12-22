@@ -9,7 +9,7 @@ import test from 'node:test';
 import timers from 'node:timers/promises';
 import {fixture} from './fixtures/execution-core.mjs';
 
-const transport = {baseURL: 'https://service.test/', httpCredentials: 'none', cookies: 'omit'};
+const transport = {baseURL: 'https://service.test/', contentType: 'application/json', httpCredentials: 'none', cookies: 'omit'};
 const safe = {safety: 'read-only', maxAttempts: 3, statuses: [503], errors: ['ECONNRESET'], delayMs: 0};
 const reset = () => Object.assign(new Error('synthetic disconnect'), {code: 'ECONNRESET'});
 const response = (status, after) => ({
@@ -269,6 +269,44 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     }
   });
 
+  await t.test('an explicit elapsed limit also bounds one attempt and multipart fallback', async () => {
+    for (const input of [{replay: {...safe, maxAttempts: 1}}, {multipart: {field: 'value'}, replay: safe}]) {
+      const {api, calls} = sequence([response(200)], {bearerTokenProvider: async ({timeout}) => {
+        assert(timeout > 0 && timeout <= 40);
+        await timers.setTimeout(110);
+        return 'late';
+      }});
+      await assert.rejects(api.post('/', {...input, timeout: 90000,
+        replay: {...input.replay, maxElapsedMs: 40}}), {name: 'TimeoutError'});
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  await t.test('failed refresh remains shared after an independent acquisition succeeds', async () => {
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const failure = new Error('second acquisition failed'), tokens = [];
+    let acquisitions = 0;
+    const api = new ApiActions({async fetch(url, {headers}) {
+      tokens.push(headers.authorization);
+      if (url.endsWith('/late')) {
+        entered.resolve();
+        await release.promise;
+      }
+      return response(headers.authorization === 'Bearer 3' ? 200 : 401);
+    }}, {transport, bearerTokenProvider: async () => {
+      if (++acquisitions === 2) throw failure;
+      return String(acquisitions);
+    }});
+    const late = api.get('/late', {replay: safe});
+    await entered.promise;
+    await assert.rejects(api.get('/fast', {replay: safe}), error => error === failure);
+    assert.equal((await api.get('/fresh')).status(), 200);
+    release.resolve();
+    await assert.rejects(late, error => error === failure);
+    assert.deepEqual(tokens, ['Bearer 1', 'Bearer 1', 'Bearer 3']);
+    assert.equal(acquisitions, 3);
+  });
+
   await t.test('late original 401 skips the rejected second generation', async () => {
     const entered = Promise.withResolvers(), release = Promise.withResolvers(), tokens = [];
     let acquisitions = 0;
@@ -496,8 +534,29 @@ async function nativeChecks(t, ApiActions, request, runner, root) {
       }
     });
 
+    await t.test('native PATCH media defaults survive single sends and recovery with caller overrides', async () => {
+      const contentType = 'application/merge-patch+json';
+      const patch = await context({extraHTTPHeaders: {'Content-Type': contentType}});
+      for (const declared of [undefined, contentType]) {
+        const client = new ApiActions(patch, {transport: {...plain, contentType: declared}});
+        for (const headers of [{}, {'Content-Type': 'application/vnd.test+json'}]) {
+          const input = {data: {answer: 42}, headers};
+          await patch.fetch('/busy', {...input, method: 'PATCH'});
+          await client.patch('/busy', input);
+          await client.patch('/busy', {...input, replay: {...safe, safety: 'repeatable', maxAttempts: 2}});
+          const actual = seen.slice(-4).map(r => [r.body, r.media]);
+          assert.deepEqual(actual, Array(4).fill(['{"answer":42}', headers['Content-Type'] ?? contentType]));
+        }
+      }
+    });
+
     await t.test('large JSON is prepared before dispatch and a nearly exhausted budget prevents wire replay', async () => {
       const data = {label: 'a'.repeat(6_720_000)};
+      for (const replay of [undefined, false]) {
+        await assert.rejects(api.post('/too-late', {data, replay, timeout: 10}), /deadline/);
+      }
+      await timers.setTimeout(60);
+      assert(!transmissions.includes('/too-late'));
       const result = await api.post('/large', {data, failOnStatusCode: false,
         replay: {...safe, safety: 'repeatable', delayMs: 985, maxElapsedMs: 1000}});
       assert.equal(result.status(), 503);
@@ -540,11 +599,19 @@ async function nativeChecks(t, ApiActions, request, runner, root) {
           }, {auto: true}],
         });
         for (const mode of ['plain', 'always', 'unauthorized'] as const) test.describe(mode, () => {
-          test.use({httpCredentials: mode === 'plain' ? undefined :
+          test.use({extraHTTPHeaders: {'cOntent-TYPe': 'application/merge-patch+json'},
+            httpCredentials: mode === 'plain' ? undefined :
             {username:'synthetic', password:'<loopback-only>', origin, send:mode}});
           test('service', async ({apiActions}) => {
             const response = await new ApisUserManagement(apiActions).createUser('test','test','test');
             expect(response.status()).toBe(mode === 'plain' ? 401 : 200);
+          });
+        });
+        test.describe('virtual host', () => {
+          test.use({extraHTTPHeaders: {hOsT: 'other.test'},
+            httpCredentials: {username: 'synthetic', password: '<loopback-only>', origin, send: 'always'}});
+          test('refuse', async ({apiActions}) => {
+            await new ApisUserManagement(apiActions).createUser('test', 'test', 'test');
           });
         });
         test('legacy caller', async ({request}) => {
@@ -571,11 +638,14 @@ async function nativeChecks(t, ApiActions, request, runner, root) {
       const before = transmissions.length;
       const refused = await run('unauthorized');
       assert.match(refused.stdout, /Require explicitly preemptive httpCredentials/);
+      const redirected = await run('virtual host');
+      assert.match(redirected.stdout, /Host overrides are not allowed/);
       assert.equal(transmissions.length, before);
       const result = await run('plain|always|timed|legacy caller');
       assert.match(result.stdout, /4 passed/, result.stdout + result.stderr);
       assert.deepEqual(transmissions.slice(before), ['/api/users', '/api/users', '/timed', '/cleanup']);
       assert.deepEqual(seen.slice(-4,-2).map(r => !!r.auth), [false,true]);
+      assert(seen.slice(-4,-2).every(r => r.media === 'application/merge-patch+json'));
     });
 
     const implicit = new ApiActions(ctx, {transport: {baseURL, httpCredentials: 'none'}});

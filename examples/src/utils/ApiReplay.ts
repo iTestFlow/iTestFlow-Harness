@@ -29,6 +29,8 @@ export interface ApiTransport {
   httpCredentials: 'none' | { send: 'always'; origin: string };
   /** Ignore the mutable context cookie jar. Explicit per-call cookies stay fixed. */
   cookies?: 'omit';
+  /** Effective media type for object data. Omit when context defaults are unknown. */
+  contentType?: string;
 }
 
 /** Stay within the Node timer range and limit per-operation evidence. */
@@ -102,13 +104,20 @@ export function prepare(transport: ApiTransport | undefined, url: string, input:
   const { data, form, params } = input;
   const native: NativeOptions = { maxRetries, maxRedirects, failOnStatusCode, ignoreHTTPSErrors, data, form, params, multipart };
   let eligible = !!policy && multipart === undefined;
-  if (eligible) {
+  if (eligible || data !== undefined) {
     try {
       const json = data !== undefined && !Buffer.isBuffer(data) && typeof data !== 'string';
       // Match Playwright's exact JSON string handling before the last budget check.
       let body = data;
-      if (json) body = Buffer.from(JSON.stringify(copyJson(data)));
-      else if (Buffer.isBuffer(data)) body = Buffer.from(data);
+      if (json) {
+        const snapshot = copyJson(data);
+        const serialized = JSON.stringify(snapshot);
+        const media = headers['content-type'] ?? transport.contentType;
+        // Without a verified default, only native object dispatch preserves inherited headers.
+        // Include the serialization pass in the dispatch reserve even on this fallback.
+        body = media === undefined ? snapshot : Buffer.from(serialized);
+        if (media !== undefined) headers['content-type'] = media;
+      } else if (Buffer.isBuffer(data)) body = Buffer.from(data);
       else if (typeof data === 'string') {
         let text = data;
         if (headers['content-type'] === 'application/json') {
@@ -121,7 +130,6 @@ export function prepare(transport: ApiTransport | undefined, url: string, input:
         form: form === undefined ? undefined : copyJson(form),
         params: params === undefined ? undefined : params instanceof URLSearchParams ? params.toString() : copyJson(params),
       });
-      if (json) headers['content-type'] ??= 'application/json';
     } catch {
       eligible = false;
     }
@@ -136,7 +144,8 @@ export function prepare(transport: ApiTransport | undefined, url: string, input:
     url: target.href, native, headers, signal, overrideTimeout: input.timeout !== undefined,
     useProvider: provider && !('authorization' in headers),
     safety: policy?.safety ?? 'unknown', eligible, maxAttempts: eligible ? maxAttempts : 1,
-    elapsedLimit: timeout && (!eligible || maxAttempts === 1) ? timeout : Math.min(maxElapsedMs, timeout || maxElapsedMs),
+    elapsedLimit: timeout && policy?.maxElapsedMs === undefined && (!eligible || maxAttempts === 1)
+      ? timeout : Math.min(maxElapsedMs, timeout || maxElapsedMs),
     refreshOn401: replay !== false && refreshOn401,
     statuses: new Set<number>(statuses), errors: new Set<string>(errors),
     delayMs, maxDelayMs, jitterMs, backoff,

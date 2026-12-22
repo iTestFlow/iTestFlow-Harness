@@ -46,7 +46,7 @@ interface Phase { start: number; cleanup: boolean }
 const phases = new WeakMap<TestInfo, Phase>();
 
 /** Extend this base before adding any chargeable automatic fixtures. */
-export function apiTest(baseURL: string, cookies?: 'omit') {
+export function apiTest(baseURL: string, cookies?: 'omit', bearerTokenProvider?: ApiActionsOptions['bearerTokenProvider']) {
   return test.extend<{ apiClock: void; apiCleanup: void; apiActions: ApiActions }>({
     apiClock: [async ({}, use, info) => {
       phases.set(info, { start: performance.now(), cleanup: false });
@@ -59,15 +59,21 @@ export function apiTest(baseURL: string, cookies?: 'omit') {
     },
     apiActions: async ({ playwright, httpCredentials, contextOptions, extraHTTPHeaders }, use) => {
       const credentials = httpCredentials ?? contextOptions.httpCredentials;
+      const defaults = extraHTTPHeaders ?? contextOptions.extraHTTPHeaders ?? {};
+      const names = Object.keys(defaults).map(name => name.toLowerCase());
+      if (names.includes('host')) throw new Error('Host overrides are not allowed in the API context');
+      if (new Set(names).size !== names.length) throw new Error('Duplicate API context header');
+      const contentType = Object.entries(defaults).find(([name]) => name.toLowerCase() === 'content-type')?.[1];
+      if (bearerTokenProvider && names.includes('authorization')) throw new Error('Conflicting API authorization');
       const origin = new URL(baseURL).origin;
       if (credentials && (Array.isArray(credentials) || credentials.send !== 'always' ||
-          credentials.origin !== origin || Object.keys(extraHTTPHeaders ?? {}).some(k => k.toLowerCase() === 'authorization'))) {
+          credentials.origin !== origin || names.includes('authorization') || bearerTokenProvider)) {
         throw new Error('Require explicitly preemptive httpCredentials for this origin only');
       }
-      const request = await playwright.request.newContext({ baseURL, httpCredentials: credentials });
+      const request = await playwright.request.newContext({ baseURL, httpCredentials: credentials, extraHTTPHeaders: defaults });
       try {
-        await use(new ApiActions(request, { transport: {
-          baseURL, cookies, httpCredentials: credentials ? { send: 'always', origin } : 'none',
+        await use(new ApiActions(request, { bearerTokenProvider, transport: {
+          baseURL, cookies, contentType: contentType ?? 'application/json', httpCredentials: credentials ? { send: 'always', origin } : 'none',
         } }));
       } finally { await request.dispose(); }
     },
@@ -94,6 +100,7 @@ export class ApiActions {
     this.options = { ...options, transport: transport && {
       baseURL: transport.baseURL,
       cookies: transport.cookies,
+      contentType: transport.contentType,
       httpCredentials: transport.httpCredentials === 'none' ? 'none' : { ...transport.httpCredentials },
     } };
   }
@@ -136,9 +143,10 @@ export class ApiActions {
   /** A generation retains even its rejected replacement for late 401s. Fresh calls can acquire again. */
   private generation(timeout: number, signal: AbortSignal, expired?: Generation): Generation {
     if (!expired && this.current?.rejected) expired = this.current;
-    if (this.current && this.current !== expired && !this.current.rejected) return this.current;
+    // A failed acquisition still owns its waiters. Only a server-rejected token is superseded.
     while (expired?.replacement?.rejected) expired = expired.replacement;
     if (expired?.replacement) return expired.replacement;
+    if (this.current && this.current !== expired && !this.current.rejected) return this.current;
     const stack = new Set(providers.getStore()).add(this);
     const work = Promise.resolve().then(() => {
       signal.throwIfAborted();
@@ -200,7 +208,7 @@ export class ApiActions {
         for (;;) {
           const headers = { ...plan.headers };
           if (generation) headers.authorization = `Bearer ${token}`;
-          const ms = check(attempts.length ? reserve : 1);
+          const ms = check(attempts.length || plan.native.data !== undefined ? reserve : 1);
           const attempt: Attempt = {
             send: attempts.length + 1, type, decision: 'stop', reason: 'terminal', waitMs: 0, elapsedMs: 0,
           };

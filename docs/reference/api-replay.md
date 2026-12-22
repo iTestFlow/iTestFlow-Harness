@@ -45,13 +45,28 @@ test.beforeEach(({ apiActions }) => { users = new ApisUserManagement(apiActions)
 test.afterEach(async ({ apiCleanup }) => { await users?.cleanupUserIfOwned(userToClean); });
 ```
 
+For bearer authentication, supply a provider backed by a separate token client.
+Keep the provider scoped to this identity and pass its budget through.
+
+```ts
+const test = apiTest(applications.app.url, 'omit', ({ signal, timeout }) =>
+  tokenClient.acquire({ signal, timeout }));
+```
+
+The fixture rejects Host overrides in context headers. It records the default
+Content-Type for JSON objects and preserves per-call overrides. When creating a
+standalone facade, set `transport.contentType` to the effective JSON media type
+(for example, `application/merge-patch+json`). If unknown, the helper measures
+serialization before dispatch and passes the snapshot to Playwright so native
+context defaults apply.
+
 The first automatic fixture starts a conservative clock with a 250 ms runner
 reserve. Playwright exposes no exact remaining time. Body duration is used only
 to detect phase completion. A timed call without a registered phase fails closed.
 A pending operation cannot borrow the cleanup phase. If earlier chargeable work
 cannot be accounted for, do not enable managed recovery. The helper prepares
-replayable JSON before dispatch and reserves at least 50 ms or the preparation
-time, whichever is longer, before another send. This is dispatch headroom,
+supported JSON before dispatch, including single sends, and reserves at least 50 ms or the preparation
+time, whichever is longer, before sending a data body or retrying. This is dispatch headroom,
 not a guarantee of server arrival time.
 
 The facade resolves relative URLs once, rejects foreign origins, URL credentials,
@@ -101,7 +116,9 @@ and [wrong-password test](../../harness-tests/fixtures/disposable-consumer/tests
 The provider is lazy and shared per instance. A per-call Authorization header of
 any casing bypasses it. Use a separate token client. Honor the provider's
 `{signal, timeout}` and avoid recursion. Calls using an expired generation share
-one refresh, including its failure. The initiating operation bounds that work.
+one refresh, including its failure, even if a new operation later acquires a token.
+A successfully acquired token rejected by the server can be superseded.
+The initiating operation bounds that work.
 Cancelling a waiter leaves other callers' acquisition alone. One auth replay is
 allowed only with an explicit guarantee. Set `refreshOn401: false` to disable it.
 A second 401 ends the operation. A terminal 401 with provider authentication
@@ -114,7 +131,7 @@ marks only the matching generation stale for the next independent call.
 | `statuses`, `errors` | Both empty by default. Select only needed statuses from 408, 425, 429, 500, 502, 503, 504 and transport categories from ECONNRESET, ECONNREFUSED, ETIMEDOUT, EAI_AGAIN. Socket hang up maps to ECONNRESET. |
 | `delayMs`, `backoff`, `jitterMs` | Fixed 100 ms, or exponential doubling per transient wait. Add uniform whole milliseconds from zero through jitterMs (default zero). |
 | `maxDelayMs` | 5,000 ms. Caps the client delay. Retry-After seconds or HTTP date (RFC 9110 §10.2.3) set a minimum even on auth recovery. Ignore invalid and past dates. Stop if the minimum exceeds the cap or leaves no time to send. |
-| `maxElapsedMs` | 30,000 ms for recovery. Single sends honor an explicit positive timeout even above 30 seconds. For recovery the smaller positive per-call timeout and remaining test budget also apply. Omitting `timeout` preserves the native context limit for each send. The deadline signal enforces the total even with a zero native timeout. Time values are whole milliseconds through 2,147,483,647. |
+| `maxElapsedMs` | 30,000 ms for recovery. Single sends honor an explicit positive timeout even above 30 seconds. An explicit elapsed limit still applies to one attempt and multipart fallback. For recovery the smaller positive per-call timeout and remaining test budget also apply. Omitting `timeout` preserves the native context limit for each send. The deadline signal enforces the total even with a zero native timeout. Time values are whole milliseconds through 2,147,483,647. |
 
 Acquisition, sends, disposal, waits, refresh and reporting share one deadline.
 Cancellation during recovery after a lost reply preserves the original transport error and records the interrupted recovery separately. Provider calls are separate from sends. Timers and abort signals cannot interrupt
