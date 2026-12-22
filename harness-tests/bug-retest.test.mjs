@@ -78,6 +78,14 @@ for (const provider of ['jira', 'ado']) test(provider + ' direct capture, local 
 
 const candidate = {build: 'v7', deployment: 'release 32', fix: 'change 44', evidence: 'release.json'};
 const variant = {id: 'guest', actions: ['Read status'], expected: 'Status is 200', symptom: 'Status is 409', source: 'AC 4', conditions: {role: 'guest', data: 'A', configuration: 'US', prerequisites: 'one order'}};
+function asPost(step) {
+  delete step.readOnlyContract;
+  step.capability = 'mutations';
+  step.operation.request.method = 'POST';
+  step.operation.effects = {confirmedStatuses: [200], contractRef: 'fixture-create'};
+  return step.operation.request;
+}
+
 async function assessed(t, provider, {status = 200, scope = {candidate}, review = {}, reopening = false, mutate = false, extraExpected = '', symptom = variant.symptom} = {}) {
   const runtime = await executionFixture(t, {handler(req, res) {res.writeHead(status, {'content-type': 'application/json'}); res.end('{}');}});
   const f = fixture(t, provider, runtime), {run, key, input, roots} = f;
@@ -90,12 +98,7 @@ async function assessed(t, provider, {status = 200, scope = {candidate}, review 
   const {executionId, refinement} = await run('prepare', 'bug', key, '--input', input(extraExpected ? scope : {variants: [{...variant, symptom}], ...scope}));
   runtime.refinement.scenarios = JSON.parse(readFileSync(refinement)).scenarios;
   const step = runtime.apiStep();
-  if (mutate) {
-    delete step.readOnlyContract;
-    step.capability = 'mutations';
-    step.operation.request.method = 'POST';
-    step.operation.effects = {confirmedStatuses: [200], contractRef: 'fixture-create'};
-  }
+  if (mutate) asPost(step);
   writeJson(refinement, runtime.refinement);
   await run('freeze', executionId);
   const {runId} = await executeApi({roots, executionId});
@@ -809,6 +812,26 @@ test('out-of-plan passes consume budget but cannot authorize closure', async t =
   assert.throws(() => guardRepetition(f.roots, view, view.freeze.scenarios[0]), /budget/);
 });
 
+test('omitting an intermittent plan cannot restore budget or authorize closure', async t => {
+  const cold = {...sample, budget: 2};
+  const f = await assessed(t, 'jira', {scope: {candidate, sample: cold}});
+  const second = await anotherPass(f, {sample: {...cold, controls: 'Warm restart'}});
+  assert.equal(second.verification.variants[0].comparable, 1);
+  assert.equal(second.verification.variants[0].exposures, 2);
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], candidate}));
+  writeJson(p.refinement, readFrozen(f.roots, f.executionId).refinement);
+  await f.run('freeze', p.executionId);
+  const view = collectExecution(f.roots, p.executionId);
+  assert.throws(() => guardRepetition(f.roots, view, view.freeze.scenarios[0]), /sample plan/);
+
+  // Import an extra pass through the fixture to check the verdict independently of launch.
+  const third = await anotherPass(f);
+  const {transition} = workflow(f, true);
+  assert.equal(third.verification.outcome, 'Inconclusive');
+  assert.equal(third.verification.variants[0].exposures, 3);
+  assert.equal((await third.update({transition})).mode, 'no-op');
+});
+
 test('changed sampling controls exclude prior passes but preserve recurrences', async t => {
   for (const status of [200, 409]) {
     const f = await assessed(t, 'jira', {status, scope: {candidate, sample}});
@@ -843,6 +866,36 @@ test('recovered startup failure permits another launch without consuming exposur
   writeJson(join(directory, 'execution.json'), execution);
   await assert.rejects(start(), /reconcile/);
   assert.equal(launches, 2);
+});
+
+test('sibling variants cannot repeat a confirmed POST but a distinct bound request can run', async t => {
+  const runtime = await executionFixture(t), f = fixture(t, 'jira', runtime);
+  Object.assign(f.issue.fields, {description: jiraTextDocument('Read status'), customfield_123: variant.expected, customfield_124: variant.symptom});
+  const variants = ['A', 'B', 'C'].map(id => ({...variant, id, conditions: {...variant.conditions, data: id}}));
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants}));
+  runtime.refinement.scenarios = JSON.parse(readFileSync(p.refinement)).scenarios;
+  for (const [i, order] of [1, 1, 2].entries()) asPost(runtime.apiStep(0, i)).json = {order};
+  writeJson(p.refinement, runtime.refinement);
+  await f.run('freeze', p.executionId);
+  await executeApi({roots: f.roots, executionId: p.executionId});
+  const view = collectExecution(f.roots, p.executionId);
+  assert.doesNotThrow(() => guardRepetition(f.roots, view, view.freeze.scenarios[2]));
+  let launched = false;
+  await assert.rejects(startScenario(f.roots, p.executionId, {inventory, readyTimeoutMs: 1,
+    spawnHost() {launched = true; throw Error('stop before second POST');}}), /replay/);
+  assert.equal(launched, false);
+  assert.equal(runtime.requests.length, 1);
+});
+
+test('response headers cannot isolate a previous POST after dropping build attribution', async t => {
+  const f = await assessed(t, 'jira', {mutate: true});
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], mode: 'initial'}));
+  const {refinement} = readFrozen(f.roots, f.executionId);
+  refinement.scenarios[0].steps[0].operation.request.headers = {accept: 'application/json'};
+  writeJson(p.refinement, refinement);
+  await f.run('freeze', p.executionId);
+  const view = collectExecution(f.roots, p.executionId);
+  assert.throws(() => guardRepetition(f.roots, view, view.freeze.scenarios[0]), /replay/);
 });
 
 test('removing candidate attribution cannot reset a confirmed business mutation', async t => {

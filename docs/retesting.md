@@ -69,8 +69,10 @@ prevent closure. Comparable attempts on the same deployment still count across
 tracker revisions and snapshot branches. Reconcile missing evidence before replay.
 For intermittent defects, count only passes under the same sampling plan and
 checks toward the required minimum. Other exposures still consume budget.
-A failed startup can be retried when the host has recorded recovery before
-dispatch. Changing deployment attribution cannot authorize another business write.
+Omitting a known plan blocks further sampling and closure for that behavior
+and deployment. A failed startup can be retried when the host has recorded
+recovery before dispatch. The replay check covers sibling variants and earlier
+executions, even if response headers or deployment attribution change.
 [Optional work](../.agents/skills/retest-bug/references/optional.md)
 keeps regression results, design, publication and automation independent.
 

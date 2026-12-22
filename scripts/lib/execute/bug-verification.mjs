@@ -92,6 +92,11 @@ function validateReview(row, runs) {
   if (row.symptom === 'same') requireThat(run.conditions.some(c => c.id === row.check && c.status === 'FAIL'), 'Identify the failed check showing the exact discrepancy.');
 }
 
+function samplingProblem(sample, required, exposures) {
+  if (!sample && required) return 'An intermittent defect requires an explicit sample plan for this deployment.';
+  if (sample && exposures > sample.budget) return 'Exposure budget exhausted. Review the sample plan before proceeding.';
+}
+
 export function verifyBug(roots, view, input) {
   const {execution, source, runs} = view;
   requireThat(source.scope.kind === 'bug' && source.provider === 'bug', 'Verification requires a captured defect.');
@@ -151,9 +156,12 @@ export function verifyBug(roots, view, input) {
     const positives = exposures.filter(a => a.finding === 'absent' && a.plan === plan).length;
     const blockers = attempts.flatMap(a => a.blocker ? [a.blocker] : []);
     if (scenario.status === 'BLOCKED' && scenario.reason) blockers.push(scenario.reason);
-    const clean = attempts.some(a => a.finding === 'absent') && positives >= (scope.sample?.samples ?? 1) &&
-      exposures.every(a => a.finding === 'absent') && !blockers.length && (!scope.sample || exposures.length <= scope.sample.budget);
-    return {...variant, attempts, history, occurrences, exposures: exposures.length, comparable: positives + occurrences,
+    const sampleRequired = Boolean(scope.sample || view.prior?.variants[index].sampleRequired);
+    const problem = samplingProblem(scope.sample, sampleRequired, exposures.length);
+    if (problem) scope.gaps.push(variant.id + ' — ' + problem);
+    const clean = !problem && attempts.some(a => a.finding === 'absent') && positives >= (scope.sample?.samples ?? 1) &&
+      exposures.every(a => a.finding === 'absent') && !blockers.length;
+    return {...variant, attempts, history, occurrences, sampleRequired, exposures: exposures.length, comparable: positives + occurrences,
       excluded: history.length - positives - occurrences, clean, blockers, native: scenario.status ?? scenario.state};
   });
   const [outcome, rationale] = classifyBug(scope, variants, integrity);
@@ -188,10 +196,9 @@ export function guardRepetition(roots, view, scenario) {
   const index = view.scenarios.findIndex(row => row.id === scenario.id), variant = result.variants[index];
   requireThat(!result.integrity, 'Stop and reconcile incomplete execution evidence before replay.');
   requireThat(result.variants.every(v => v.history.every(row => row.replaySafe)), 'Resolve prior effects and cleanup before repetition.');
-  const mutation = scenario.steps.some(step => step.capability !== 'reads');
-  requireThat(!mutation || !variant.exposures && !view.prior?.variants[index].priorMutation,
+  requireThat(fingerprint(scenario) === fingerprint(view.freeze.scenarios[index]) && !view.prior.variants[index].priorMutation,
     'Consequential replay requires a newly isolated scope and verified reset.');
-  if (!variant.exposures) return;
+  const problem = samplingProblem(result.sample, variant.sampleRequired, variant.exposures + 1);
+  requireThat(!problem, problem);
   requireThat(!result.sample || !variant.occurrences, 'Stop and reconcile the confirmed recurrence.');
-  requireThat(!result.sample || variant.exposures < result.sample.budget, 'Exposure budget exhausted.');
 }

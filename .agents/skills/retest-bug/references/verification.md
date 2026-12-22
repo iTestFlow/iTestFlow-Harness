@@ -53,9 +53,11 @@ Before repetition record `sample` with integer `samples` and `budget`, justified
 `controls`, `reset`, `stop` and `justification`. Count comparable attempts, exclusions
 and uncertainty. Only passes with matching controls, reset and frozen checks
 count toward the sample minimum. Other exposures still consume budget and a
-confirmed recurrence still counts. A recovered startup failure before dispatch
-consumes no exposure. Honor the stop rule. Changing verification mode, build or
-a data label cannot establish that a previous business write is safe to repeat.
+confirmed recurrence still counts. Omitting a known plan blocks sampling and
+closure for that behavior and deployment. Record a justified plan change before
+continuing. A recovered startup failure before dispatch consumes no exposure.
+Check earlier writes across variants and executions. Changing a response header,
+verification mode, build or data label cannot establish safe isolation.
 
 After the shared runtime, run `verify-bug <exec>`. Inspect recorded checks and
 observations. Use `verify-bug <exec> --input review.json` for a reviewed attempt.

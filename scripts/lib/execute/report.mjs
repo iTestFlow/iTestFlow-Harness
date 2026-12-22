@@ -2,6 +2,7 @@ import {existsSync, writeFileSync, openSync, fstatSync, readSync, closeSync, con
 import {dirname, join} from 'node:path';
 import {reviewedText} from '../integrations/existing-item.mjs';
 import {assessRun} from '../execution-core/index.mjs';
+import {buildRequest} from '../api/definition.mjs';
 import {fingerprint, digest, requireThat} from '../execution-core/data.mjs';
 import {timestampedReportDirectory} from '../reporting/directories.mjs';
 import {renderExecutionHtml, executionCaseExplanation} from './report-html.mjs';
@@ -124,25 +125,41 @@ function conditionRecords(result, roots, scenario, verification) {
   }
   return {conditions, diagnostics};
 }
-// Candidate attribution and assertion text do not isolate a business write.
-// Compare the actual destination and operation, independently of verdict history.
-function mutationKeys({freeze, source}, index) {
-  if (!freeze) return [];
-  const {referenceValues} = freeze;
-  const destinations = freeze.environment.targets;
-  return freeze.scenarios[index].steps.filter(step => step.capability !== 'reads').map(step => {
-    const {family, target, operation} = step, {request, sql, intent} = operation.definition;
-    // Only concrete input values can distinguish two writes. A new data label,
-    // generated value declaration or secret reference cannot prove isolation.
-    const inputs = {};
-    for (const binding of step.inputs ?? []) {
-      const [kind, name] = binding.source.split(':');
-      if (kind === 'parameter') inputs[binding.name] = source.scenarios[index].bindings[name];
-      if (kind === 'reference') inputs[binding.name] = referenceValues[name].value;
+// Only concrete business inputs distinguish writes. Header values, unused
+// bindings, variant labels and deployment attribution cannot establish isolation.
+function mutationKey({freeze, source}, index, step) {
+  const {family, target, operation} = step, {request, sql, intent} = operation.definition;
+  const destinations = freeze.environment.targets, inputs = new Map();
+  for (const binding of step.inputs ?? []) {
+    const [kind, name] = binding.source.split(':');
+    if (kind === 'parameter') inputs.set(binding.name, source.scenarios[index].bindings[name]);
+    if (kind === 'reference') inputs.set(binding.name, freeze.referenceValues[name].value);
+  }
+  if (family === 'api') {
+    try {
+      const {method, url, body} = buildRequest(destinations.api[target], {...request, headers: {}}, inputs);
+      url.searchParams.sort();
+      const payload = !body ? null : request.form ? Object.fromEntries(new URLSearchParams(body.toString())) : JSON.parse(body);
+      return fingerprint({method, url: url.href, payload});
+    } catch {return null;} // A protected or runtime-only value cannot prove separation.
+  }
+  if (family === 'database') return fingerprint({family, destination: destinations.databases[target], sql, inputs: Object.fromEntries(inputs)});
+  return fingerprint({family, destination: destinations.browser[target].origins, intent, inputs: Object.fromEntries(inputs)});
+}
+
+// Apply the same rule to this execution (including sibling variants) and older
+// captures. Missing assessments cannot establish that a write was never sent.
+function recordWrites(view, writes) {
+  view.freeze?.scenarios.forEach((scenario, index) => {
+    const runs = view.runs.filter(run => run.scenarioId === scenario.id);
+    const missing = view.execution.runs.some(r => r.scenarioId === scenario.id && !runs.some(run => run.runId === r.runId));
+    for (const step of scenario.steps) {
+      if (step.capability === 'reads') continue;
+      const possible = runs.some(run => run.state !== 'START_FAILED' && (!run.result ||
+        run.result.scenarios[0].attempts.some(a => a.identity.invocationId === step.id &&
+          (a.effect.certainty === 'confirmed' || a.effect.certainty === 'uncertain' && a.reconciliation?.kind !== 'confirmed-no-effect'))));
+      if (missing || possible) writes.add(mutationKey(view, index, step));
     }
-    if (family === 'api') return fingerprint({family, destination: destinations.api[target].baseUrl, request, inputs});
-    if (family === 'database') return fingerprint({family, destination: destinations.databases[target], sql, inputs});
-    return fingerprint({family, destination: destinations.browser[target].origins, intent, inputs});
   });
 }
 
@@ -152,8 +169,9 @@ function priorBugEvidence(roots, loaded) {
   const {execution, source: {scope}} = loaded;
   const behavior = ({actions, expected, symptom, conditions}) => fingerprint({actions, expected, symptom, conditions});
   const target = bugTargetKey(scope), candidate = bugHistoryKey(scope), keys = scope.variants.map(behavior);
-  const mutations = keys.map((_, i) => mutationKeys(loaded, i));
-  const checkEffects = mutations.some(list => list.length);
+  const checkEffects = loaded.freeze?.scenarios.some(s => s.steps.some(step => step.capability !== 'reads'));
+  const writes = new Set();
+  if (checkEffects) recordWrites(loaded, writes);
   const prior = {integrity: false, variants: keys.map(() => ({attempts: [], history: []}))};
   const ancestors = new Set([execution.id]);
   let parent = execution.parentExecutionId;
@@ -188,26 +206,24 @@ function priorBugEvidence(roots, loaded) {
   related.sort((a, b) => a.record.createdAt - b.record.createdAt || a.record.id.localeCompare(b.record.id));
   for (const {record, indices} of related) {
     const other = collectExecution(roots, record.id, {includeHistory: false});
-    if (checkEffects) other.scenarios.forEach((scenario, i) => {
-      const previous = mutationKeys(other, i);
-      if (!previous.length) return;
-      const runs = other.execution.runs.filter(r => r.scenarioId === scenario.id);
-      if (!runs.length && !scenario.history.length) return;
-      if (runs.length === scenario.history.length && runs.every(r =>
-        scenario.history.some(h => h.runId === r.runId && h.state === 'START_FAILED'))) return;
-      mutations.forEach((operations, index) => {
-        if (operations.some(key => previous.includes(key))) prior.variants[index].priorMutation = true;
-      });
-    });
+    if (checkEffects) recordWrites(other, writes);
     if (!indices.some(i => i >= 0)) continue;
     const result = verifyBug(roots, other);
     prior.integrity ||= result.integrity;
     indices.forEach((index, i) => {
       if (index < 0) return;
+      if (result.sample) prior.variants[index].sampleRequired = true;
       prior.variants[index].attempts.push(...result.variants[i].attempts);
       prior.variants[index].history.push(...result.variants[i].history);
     });
   }
+  if (writes.size) loaded.freeze.scenarios.forEach((scenario, index) => {
+    prior.variants[index].priorMutation = scenario.steps.some(step => {
+      if (step.capability === 'reads') return false;
+      const key = mutationKey(loaded, index, step);
+      return key === null || writes.has(null) || writes.has(key);
+    });
+  });
   return prior;
 }
 
@@ -259,7 +275,7 @@ export function collectExecution(roots, executionId, {notes, includeHistory = tr
   });
   const revisionFile = ownedFile(roots, executionId, 'delivery/revisions.json'), revisionCheck = existsSync(revisionFile) ? readBounded(revisionFile) : null;
   if (revisionCheck) requireThat(revisionCheck.version === 1 && revisionCheck.sourceFingerprint === loaded.execution.sourceFingerprint && typeof revisionCheck.checkedAt === 'string' && Number.isFinite(Date.parse(revisionCheck.checkedAt)) && Array.isArray(revisionCheck.revisions), 'Revision receipt differs from captured execution.');
-  const prior = bug && includeHistory ? priorBugEvidence(roots, loaded) : null;
+  const prior = bug && includeHistory ? priorBugEvidence(roots, {...loaded, runs}) : null;
   return {...loaded, runs, scenarios, revisionCheck, ...(prior ? {prior} : {}), integrityFailures: scenarios.filter(scenario => scenario.state === 'INTEGRITY_FAILURE').map(scenario => scenario.id)};
 }
 export function executionDefects(view) {
