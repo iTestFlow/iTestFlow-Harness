@@ -8,7 +8,7 @@ import {createProtectedInputs, protectedInputReference} from '../protected-input
 import {runSequentialScenario} from '../sequential/index.mjs';
 import {consumerEnvironment} from '../consumer-env.mjs';
 import {protect} from '../generation/storage.mjs';
-import {readFrozen, readBounded, readOptional, ownedFile, writeJson, saveExecution} from './storage.mjs';
+import {readExecution, readFrozen, readBounded, readOptional, ownedFile, writeJson, saveExecution} from './storage.mjs';
 import {scopedReadiness} from './refinement.mjs';
 import {acquireLauncher, recordSpawned, processIdentity, claimHost, releaseHost, lockStatus, withTransition} from './lock.mjs';
 import {HostMailbox, controlDirectory, delay} from './mailbox.mjs';
@@ -273,7 +273,10 @@ export async function startScenario(roots, executionId, {rerun, foreground = fal
         const fresh = await inventory(); requireThat(![current.spawned, current.host].filter(Boolean).some(owner => fresh.some(item => item.pid === owner.pid && item.identity === owner.identity)), 'BUSY: startup host is still alive.');
         const recovery = await recoverOwnedRun(roots.packageRoot, roots.projectRoot, ownedFile(roots, executionId, current.runId));
         requireThat(recovery.complete, 'START_FAILED: owned startup recovery requires remediation.');
-        updateRun(roots, executionId, current.runId, {state: outcome, endedAt: Date.now()}); unlinkSync(paths.lock);
+        const snapshot = readBounded(ownedFile(roots, executionId, `snapshots/${current.runId}.json`));
+        updateRun(roots, executionId, current.runId, {state: outcome, endedAt: Date.now(),
+          ...(outcome === 'START_FAILED' ? {startupRecovered: snapshot.inputFingerprint} : {})});
+        unlinkSync(paths.lock);
       }, {inventory});
       if (!rerun) return {status: outcome, executionId, runId: currentOwner.runId};
     } else if (recorded && ['STARTING', 'RUNNING'].includes(recorded.state)) {
@@ -282,6 +285,11 @@ export async function startScenario(roots, executionId, {rerun, foreground = fal
   }
   const scenario = rerun ? loaded.freeze.scenarios.find(item => item.id === rerun) : loaded.freeze.scenarios.find(item => !loaded.execution.runs.some(run => run.scenarioId === item.id && run.state !== 'START_FAILED'));
   requireThat(scenario || !rerun, 'Unknown rerun scenario.'); if (!scenario) return {status: 'EXECUTION_COMPLETE', executionId};
+  if (loaded.source.scope.kind === 'bug') {
+    const {collectExecution} = await import('./report.mjs');
+    const {guardRepetition} = await import('./bug-verification.mjs');
+    guardRepetition(roots, collectExecution(roots, executionId), scenario);
+  }
   const readiness = scopedReadiness(roots, loaded.freeze, scenario.id); requireThat(readiness.ready, `Selected scenario is missing environment references: ${readiness.missing.join(', ')}`);
   const runId = `run-${randomUUID()}`, lock = await acquireLauncher(roots, {executionId, runId}, {inventory}), input = runInput(loaded.freeze, loaded.source.scenarios.find(item => item.id === scenario.id), scenario, runId), run = createRun(input);
   const snapshot = {version: 1, executionId, scenarioId: scenario.id, runId, freezeFingerprint: loaded.execution.freezeFingerprint, inputFingerprint: run.inputFingerprint, input, explicitRerun: Boolean(rerun)};
@@ -309,8 +317,15 @@ export async function startScenario(roots, executionId, {rerun, foreground = fal
     if (owners.length || spawnError || !child?.pid || child.exitCode !== null) {
       const recovery = await recoverOwnedRun(roots.packageRoot, roots.projectRoot, ownedFile(roots, executionId, runId));
       requireThat(recovery.complete, 'START_FAILED: owned startup recovery requires remediation.');
-      updateRun(roots, executionId, runId, {state: 'START_FAILED', endedAt: Date.now()}); await releaseHost(roots, lock.nonce, {inventory});
-      return {status: 'START_FAILED', executionId, runId, scenarioId: scenario.id};
+      const recorded = readExecution(roots, executionId).execution.runs.find(row => row.runId === runId);
+      const host = readOptional(hostFile);
+      const failedStart = recorded?.state === 'STARTING' && (!host || host.state === 'STARTING') &&
+        !existsSync(ownedFile(roots, executionId, `${runId}/observations.json`));
+      const status = failedStart ? 'START_FAILED' : 'INTERRUPTED';
+      updateRun(roots, executionId, runId, {state: status, endedAt: Date.now(),
+        ...(failedStart ? {startupRecovered: snapshot.inputFingerprint} : {})});
+      await releaseHost(roots, lock.nonce, {inventory});
+      return {status, executionId, runId, scenarioId: scenario.id};
     }
   }
   return {status: 'STARTING', executionId, runId, reason: 'Inspect status before retrying; the launcher has not proven process absence.'};

@@ -189,6 +189,10 @@ Required cleanup follows scenario intent and ownership. The
 [automation workflow](docs/PIPELINE.md) covers the commands and gates behind
 the phases above.
 
+For an existing defect, [retest the original bug](docs/retesting.md) with
+`/retest-bug PROJ-123 on staging` or “Reproduce bug 12345 on QA”.
+Results stay local unless you request and approve a specific tracker update.
+
 For live manual execution, select a [Markdown file or directory](docs/configuration.md#markdown-test-cases),
 a local JSON source, an ADO suite or story, or native Xray or Zephyr Scale cases. Copy the
 [Markdown template](docs/templates/test-cases.md) to write your own cases.

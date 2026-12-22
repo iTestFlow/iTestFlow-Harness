@@ -27,9 +27,25 @@ function options(args, values = [], flags = []) {
 export async function executeMain(roots, args, dependencies = {}) {
   const [command, ...rest] = args;
   if (command === '_host') {await runHostedScenario(roots, ...rest); return undefined;}
+  if (command === 'inspect-bug') {
+    const {positional, opt} = options(rest, ['provider', 'environment', 'input']);
+    requireThat(positional.length === 1, 'inspect-bug <key> [--environment <name>] [--input <details.json>]');
+    const {inspectBug} = await import('./lib/execute/bug-source.mjs');
+    return inspectBug(roots, positional[0], opt, opt.input ? readBounded(consumerPath(roots, opt.input)) : {}, dependencies);
+  }
   if (command === 'prepare') {
-    const {positional, opt} = options(rest, ['provider', 'plan', 'environment', 'diagnostics', 'from-snapshot', 'selected'], ['checkpoint']);
+    const {positional, opt} = options(rest, ['provider', 'plan', 'environment', 'diagnostics', 'from-snapshot', 'selected', 'capture', 'input'], ['checkpoint']);
     const [kind, selected] = positional;
+    if (kind === 'bug') {
+      requireThat(positional.length === 2 && !opt.plan && !opt.selected && ['end', 'per-step', 'off'].includes(opt.diagnostics ?? 'end'), 'prepare bug <key> [--capture <digest>] [--input <scope.json>] [--environment <name>]');
+      if (opt['from-snapshot']) {
+        requireThat(!opt.capture && !opt.input, 'A frozen defect rerun cannot change scope.');
+        return prepareFrozenRerun(roots, kind, selected, opt);
+      }
+      const {prepareBug} = await import('./lib/execute/bug-source.mjs');
+      return prepareBug(roots, selected, opt, opt.input ? readBounded(consumerPath(roots, opt.input)) : {}, dependencies);
+    }
+    requireThat(!opt.capture && !opt.input, 'Intake options require bug scope.');
     requireThat(positional.length === 2 && ['suite', 'story', 'case', 'plan', 'execution', 'folder', 'local'].includes(kind) && ['end', 'per-step', 'off'].includes(opt.diagnostics ?? 'end'), 'prepare suite|story|case|plan|execution|folder <id> [--provider ado|jira] [--plan <id>] or prepare local <path> [--selected <ids>] [--environment <name>] [--checkpoint] [--diagnostics end|per-step|off] [--from-snapshot <exec>]');
     if (kind === 'local') {
       requireThat(!opt.plan && !opt.provider, 'Local sources do not select a remote provider or plan.');
@@ -40,6 +56,18 @@ export async function executeMain(roots, args, dependencies = {}) {
     return prepareExecution(roots, kind, selected, opt, dependencies);
   }
   const executionId = rest[0]; requireThat(executionId, 'An execution ID is required.');
+  if (command === 'verify-bug' || command === 'update-bug') {
+    const update = command === 'update-bug';
+    const {opt, positional} = options(rest.slice(1), update ? ['input', 'approval'] : ['input'], update ? ['execute'] : []);
+    requireThat(!positional.length && (!update || opt.input), 'Select an execution and one explicit update input.');
+    const input = opt.input ? readBounded(consumerPath(roots, opt.input), 256 * 1024) : undefined;
+    if (update) {
+      const {updateBug} = await import('./lib/execute/bug-update.mjs');
+      return updateBug(roots, executionId, input, opt, dependencies);
+    }
+    const {verifyBug} = await import('./lib/execute/bug-verification.mjs');
+    return verifyBug(roots, collectExecution(roots, executionId), input);
+  }
   if (command === 'freeze') return freezeExecution(roots, executionId);
   if (command === 'next' || command === 'resume') {
     const {opt, positional} = options(rest.slice(1), ['rerun'], ['foreground']); requireThat(!positional.length, 'Unexpected next argument.');
@@ -95,7 +123,7 @@ export async function executeMain(roots, args, dependencies = {}) {
     if (opt.confirmation) opt.confirmation = readBounded(consumerPath(roots, opt.confirmation));
     const {deliverExecution} = await import('./lib/execute/delivery.mjs'); return deliverExecution(roots, executionId, command, opt, dependencies);
   }
-  throw new Error('Use execute prepare, freeze, next, do, status, resume, stop, report, login-state, file-bugs or publish-results.');
+  throw new Error('Use execute inspect-bug, prepare, verify-bug, update-bug, freeze, next, do, status, resume, stop, report, login-state, file-bugs or publish-results.');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {const {roots, args} = projectArgument(); const result = await executeMain(roots, args); if (result) console.log(JSON.stringify(result, null, 2)); if (['reconciliation-required', 'incomplete'].includes(result?.mode) || args[0] === 'report' && result?.status === 'FAILED' || args[0] === 'file-bugs' && result?.bugs?.some(row => ['UNCERTAIN', 'ATTACHMENTS_PENDING', 'DISPATCHING'].includes(row.state))) process.exitCode = 1;}

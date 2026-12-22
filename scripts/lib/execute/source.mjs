@@ -44,7 +44,7 @@ function captureScenario({id, caseId, iteration, title, bindings = {}, needsBind
 /** Local and provider-decoded cases enter the same refinement/execution workflow. */
 export function prepareNeutralSource(input, scope) {
   const source = validateLocalSource({version: input.version, id: input.id, title: input.title, scenarios: input.scenarios});
-  requireThat(scope && ['local', 'jira'].includes(scope.kind), 'Neutral execution needs an explicit local or Jira scope.');
+  requireThat(scope && ['local', 'jira', 'bug'].includes(scope.kind), 'Neutral execution needs an explicit local, Jira or bug scope.');
   const scenarios = source.scenarios.map(tc => captureScenario({id: tc.id.length <= 77 ? `${tc.id}-r1` : `local-${fingerprint(tc.id)}`, caseId: tc.id, iteration: 1, title: tc.title, template: tc.steps, externalReferences: tc.externalReferences}));
   const cases = source.scenarios.map((tc, i) => ({id: tc.id, contentSha256: scope.selection?.[i]?.contentSha256 ?? fingerprint(tc), sharedIds: []}));
   return data({version: 1, provider: scope.kind, scope, title: source.title, scenarios, cases, sharedSteps: {}, excluded: scope.excluded ?? []}, EXECUTION_DOCUMENT.maximum, EXECUTION_DOCUMENT);
@@ -99,6 +99,7 @@ export function prepareSource(fetched, scope, previous) {
 }
 /** Delivery-only freshness check. Shared-step changes flag every dependent case. */
 export async function checkSourceRevisions(source, adoSource) {
+  requireThat(!source.provider && (!source.scope || ['suite', 'story'].includes(source.scope.kind)), 'Revision lookup needs an Azure test source.');
   const ids = [...new Set([...source.cases.map(tc => tc.id), ...Object.keys(source.sharedSteps).map(Number)])];
   const current = await adoSource.revisions(ids), changes = [];
   for (const tc of source.cases) {
