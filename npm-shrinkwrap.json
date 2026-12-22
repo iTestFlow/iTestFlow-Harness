@@ -1,12 +1,12 @@
 {
   "name": "playwright-pom-harness",
-  "version": "5.0.0",
+  "version": "5.1.0",
   "lockfileVersion": 3,
   "requires": true,
   "packages": {
     "": {
       "name": "playwright-pom-harness",
-      "version": "5.0.0",
+      "version": "5.1.0",
       "license": "MIT",
       "dependencies": {
         "@azure/identity": "4.14.1",
