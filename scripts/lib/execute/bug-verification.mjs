@@ -1,5 +1,5 @@
 import {data, fingerprint, keys, requireThat, unique} from '../execution-core/data.mjs';
-import {deploymentProof} from './bug-source.mjs';
+import {coverageGaps, deploymentProof} from './bug-source.mjs';
 import {reviewedText} from '../integrations/existing-item.mjs';
 import {ownedFile, readOptional, writeJson} from './storage.mjs';
 
@@ -31,6 +31,18 @@ export function classifyBug(scope, variants, integrity) {
     : ['Not Reproducible', 'Comparable triggers completed without the symptom. Fix attribution is unavailable.'];
 }
 
+function agreesWithMeasurement(condition, text) {
+  if (condition.httpStatus) {
+    // Strip durations before matching so a latency cannot become a status.
+    const message = text.replace(/\b\d+(?:\.\d+)?\s*(?:ms|s|seconds?|milliseconds?)\b/gi, '');
+    const status = /\b(?:http(?:\s+status)?|status)(?:\s+code)?(?:\s+is|\s+was|\s+returned)?[\s:=]+([1-5]\d{2})\b/i.exec(message);
+    return Boolean(status && Number(status[1]) === condition.scalar && !/\d/.test(message.replace(status[0], '')));
+  }
+  if (condition.scalar === undefined) return true;
+  const values = text.toLowerCase().match(/-?\d+(?:\.\d+)?|\b(?:true|false)\b/g) ?? [];
+  return values.length === 1 && values[0] === String(condition.scalar);
+}
+
 function inspectAttempt(run, variant, scope, review, trigger) {
   const result = run.result, execution = result?.scenarios[0];
   const proof = fingerprint({run: run.runId, result: result ?? null, state: run.state});
@@ -52,11 +64,12 @@ function inspectAttempt(run, variant, scope, review, trigger) {
       review.environment !== scope.environment || fingerprint(review.conditions) !== fingerprint(variant.conditions) ||
       scope.candidate && (scope.candidate.build !== build || review.deployment !== scope.candidate.deployment) ||
       !conditions.length || !replaySafe || result.stability === 'unstable') return record;
-  // A same-step failure with a different measured value is not the reported discrepancy.
-  const observedValues = observed.toLowerCase().match(/-?\d+(?:\.\d+)?|\b(?:true|false)\b/g) ?? [];
-  if (review.symptom === 'same' && observed === variant.symptom && conditions.some(c => c.key === trigger &&
-      c.id === review.check && reliable(c) && c.status === 'FAIL' && (c.scalar === undefined || observedValues.includes(String(c.scalar))))) record.finding = 'present';
-  if (review.symptom === 'absent' && observed !== variant.symptom && result.status === 'PASS' && conditions.every(c => reliable(c) && c.status === 'PASS')) record.finding = 'absent';
+  const triggerChecks = conditions.filter(c => c.key === trigger);
+  if (review.symptom === 'same' && observed === variant.symptom && triggerChecks.some(c =>
+      c.id === review.check && reliable(c) && c.status === 'FAIL' && agreesWithMeasurement(c, observed))) record.finding = 'present';
+  if (review.symptom === 'absent' && observed !== variant.symptom && result.status === 'PASS' &&
+      triggerChecks.length && triggerChecks.every(c => agreesWithMeasurement(c, observed)) &&
+      conditions.every(c => reliable(c) && c.status === 'PASS')) record.finding = 'absent';
   if (record.finding !== 'unknown') record.reviewedChecks = conditions
     .filter(c => c.key === trigger && (record.finding === 'absent' || c.id === review.check)).map(c => c.id);
   return record;
@@ -80,8 +93,11 @@ function validateReview(row, runs) {
 }
 
 export function verifyBug(roots, view, input) {
-  const {execution, source, runs} = view, scope = source.scope;
-  requireThat(scope.kind === 'bug' && source.provider === 'bug', 'Verification requires a captured defect.');
+  const {execution, source, runs} = view;
+  requireThat(source.scope.kind === 'bug' && source.provider === 'bug', 'Verification requires a captured defect.');
+  // Recheck claim coverage for snapshots captured before independent checks were required.
+  const missing = coverageGaps(source.scope.item.values, source.scope.variants);
+  const scope = {...source.scope, gaps: [...new Set([...source.scope.gaps, ...missing])]};
   const file = name => ownedFile(roots, execution.id, 'verification/' + name + '.json');
   const reviews = new Map(), reviewFile = runId => file('review-' + fingerprint(runId));
   const seal = observation => fingerprint({source: execution.sourceFingerprint, observation});
@@ -161,9 +177,10 @@ export function verificationText(result) {
 export function guardRepetition(roots, view, scenario) {
   const result = verifyBug(roots, view);
   const variant = result.variants[view.scenarios.findIndex(row => row.id === scenario.id)];
+  requireThat(!result.integrity, 'Stop and reconcile incomplete execution evidence before replay.');
+  requireThat(result.variants.every(v => v.history.every(row => row.replaySafe)), 'Resolve prior effects and cleanup before repetition.');
   if (!variant.history.length) return;
-  requireThat(!result.integrity && !variant.history.some(row => row.finding === 'present' && result.sample), 'Stop and reconcile the prior evidence or confirmed recurrence.');
+  requireThat(!result.sample || !variant.occurrences, 'Stop and reconcile the confirmed recurrence.');
   requireThat(!result.sample || variant.history.length < result.sample.budget, 'Exposure budget exhausted.');
   requireThat(!scenario.steps.some(step => step.capability !== 'reads'), 'Consequential replay requires a newly isolated scope and verified reset.');
-  requireThat(variant.history.every(row => row.replaySafe), 'Resolve prior effects and cleanup before repetition.');
 }

@@ -3,7 +3,8 @@ import {executionFixture, executeApi} from './fixtures/execute.mjs';
 import {collectExecution} from '../scripts/lib/execute/report.mjs';
 import {classifyBug, guardRepetition} from '../scripts/lib/execute/bug-verification.mjs';
 import assert from 'node:assert/strict';
-import {mkdtempSync, realpathSync, rmSync, existsSync, readFileSync, copyFileSync, appendFileSync} from 'node:fs';
+import {mkdtempSync, realpathSync, rmSync, existsSync, readFileSync, copyFileSync, appendFileSync, unlinkSync} from 'node:fs';
+import {startScenario} from '../scripts/lib/execute/host.mjs';
 import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {tmpdir} from 'node:os';
 import {join, dirname, relative} from 'node:path';
@@ -77,30 +78,36 @@ for (const provider of ['jira', 'ado']) test(provider + ' direct capture, local 
 
 const candidate = {build: 'v7', deployment: 'release 32', fix: 'change 44', evidence: 'release.json'};
 const variant = {id: 'guest', actions: ['Read status'], expected: 'Status is 200', symptom: 'Status is 409', source: 'AC 4', conditions: {role: 'guest', data: 'A', configuration: 'US', prerequisites: 'one order'}};
-async function assessed(t, provider, {status = 200, scope = {candidate}, review = {}, reopening = false} = {}) {
+async function assessed(t, provider, {status = 200, scope = {candidate}, review = {}, reopening = false, mutate = false, extraExpected = '', symptom = variant.symptom} = {}) {
   const runtime = await executionFixture(t, {handler(req, res) {res.writeHead(status, {'content-type': 'application/json'}); res.end('{}');}});
   const f = fixture(t, provider, runtime), {run, key, input, roots} = f;
   const jira = provider === 'jira';
-  Object.assign(f.issue.fields, jira ? {summary: 'Order status', description: jiraTextDocument('Read status'), customfield_123: 'Status is 200', customfield_124: 'Status is 409'}
+  Object.assign(f.issue.fields, jira ? {summary: 'Order status', description: jiraTextDocument('Read status'), customfield_123: variant.expected + extraExpected, customfield_124: symptom}
     : {'System.Title': 'Order status', 'Microsoft.VSTS.TCM.ReproSteps': 'Read status', 'Custom.Expected': 'Status is 200', 'Custom.Actual': 'Status is 409'});
   if (reopening && jira) f.issue.fields.status = {name: 'Accepted', id: '22', statusCategory: {key: 'done'}};
   const {evidence, ...release} = candidate;
   writeJson(join(roots.projectRoot, evidence), {...release, environment: 'qa', key, deployed: true});
-  const {executionId, refinement} = await run('prepare', 'bug', key, '--input', input({variants: [variant], ...scope}));
+  const {executionId, refinement} = await run('prepare', 'bug', key, '--input', input(extraExpected ? scope : {variants: [{...variant, symptom}], ...scope}));
   runtime.refinement.scenarios = JSON.parse(readFileSync(refinement)).scenarios;
-  runtime.apiStep();
+  const step = runtime.apiStep();
+  if (mutate) {
+    delete step.readOnlyContract;
+    step.capability = 'mutations';
+    step.operation.request.method = 'POST';
+    step.operation.effects = {confirmedStatuses: [200], contractRef: 'fixture-create'};
+  }
   writeJson(refinement, runtime.refinement);
   await run('freeze', executionId);
   const {runId} = await executeApi({roots, executionId});
   const pending = await run('verify-bug', executionId);
   assert.equal(pending.outcome, 'Inconclusive');
   const attempt = pending.variants[0].attempts[0];
-  const observation = {runId, proof: attempt.proof, environment: 'qa', conditions: variant.conditions, build: candidate.build, deployment: candidate.deployment,
+  const observation = {runId, proof: attempt.proof, environment: 'qa', conditions: pending.variants[0].conditions, build: candidate.build, deployment: candidate.deployment,
     reached: true, comparable: true, observed: 'Status is ' + status, symptom: status === 200 ? 'absent' : 'same', check: attempt.checks[0].id, ...review};
   const verification = await run('verify-bug', executionId, '--input', input({observations: [observation]}));
   const record = collectExecution(roots, executionId).runs[0].result.evidence.find(row => row.kind === 'assertion');
   const attachment = {runId, id: record.id, sha256: record.sha256, privacy: true, relevance: true};
-  return Object.assign(f, {executionId, verification, attachment, record, update: (options, ...args) => run('update-bug', executionId, '--input', input(options), ...args)});
+  return Object.assign(f, {setStatus(value) {status = value;}, executionId, verification, attachment, record, update: (options, ...args) => run('update-bug', executionId, '--input', input(options), ...args)});
 }
 test('classification separates check evidence, attribution, partial coverage and integrity', () => {
   const pass = {clean: true, occurrences: 0, blockers: []}, fail = {...pass, occurrences: 1, clean: false}, blocked = {...pass, clean: false, blockers: ['Access']};
@@ -251,6 +258,9 @@ for (const provider of ['ado', 'jira']) {
     assert.deepEqual(results.map(r => r.mode).sort(), ['execute', 'resumed']);
     assert.equal(writes.filter(route => route.includes('comment')).length, 1);
     assert.equal(writes.filter(route => route.includes('attachments')).length, 1);
+    const {delivery} = await f.run('report', f.executionId);
+    assert.equal(delivery.batches.length, 2);
+    assert.equal(delivery.effects.filter(row => row.operation === 'create-comment').length, 1);
   });
 }
 test('a rejected Azure relation resumes without reuploading the file', async t => {
@@ -565,3 +575,203 @@ for (const provider of ['jira', 'ado']) {
     }
   });
 }
+
+test('missing evidence must stop a confirmed mutation before host launch', async t => {
+  const f = await assessed(t, 'jira', {mutate: true});
+  const snapshot = await f.run('prepare', 'bug', f.key, '--from-snapshot', f.executionId);
+  const get = () => collectExecution(f.roots, snapshot.executionId);
+  const before = get();
+  assert.deepEqual(before.prior.variants[0].attempts[0].effects, ['confirmed']);
+  assert.throws(() => guardRepetition(f.roots, before, before.freeze.scenarios[0]), /Consequential/);
+  // Only this disposable fixture's snapshot is removed. Never start a real second host.
+  unlinkSync(join(f.roots.projectRoot, '.harness/runs', f.executionId, 'snapshots', f.attachment.runId + '.json'));
+  assert.equal(get().prior.integrity, true);
+  let launched = false;
+  await startScenario(f.roots, snapshot.executionId, {
+    inventory: async () => [{pid: process.pid, identity: 'fixture'}],
+    spawnHost() {launched = true; throw Error('Review stops before replay');}, readyTimeoutMs: 1
+  }).catch(e => assert.match(e.message, /reconcile|integrity|evidence|replay/i));
+  assert.equal(launched, false);
+});
+
+test('changing only updated must not remove a confirmed recurrence from the same build', async t => {
+  const f = await assessed(t, 'jira', {status: 409});
+  assert.equal(f.verification.outcome, 'Still Reproducible');
+  f.issue.fields.updated = '2026-01-02T00:00:00Z';
+  f.setStatus(200);
+  const next = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], candidate}));
+  writeJson(next.refinement, readFrozen(f.roots, f.executionId).refinement);
+  await f.run('freeze', next.executionId);
+  const {runId} = await executeApi({roots: f.roots, executionId: next.executionId});
+  const pending = await f.run('verify-bug', next.executionId);
+  const proof = pending.variants[0].attempts[0].proof;
+  const v = await f.run('verify-bug', next.executionId, '--input', f.input({observations: [{
+    runId, proof, environment: 'qa', conditions: variant.conditions, build: candidate.build,
+    deployment: candidate.deployment, reached: true, comparable: true, observed: 'Status is 200', symptom: 'absent'
+  }]}));
+  const {transition} = workflow(f, true);
+  const plan = await f.run('update-bug', next.executionId, '--input', f.input({transition}));
+  assert.equal(v.outcome, 'Still Reproducible');
+  assert.equal(v.variants[0].history.length, 2);
+  assert.equal(plan.mode, 'no-op');
+  transition.intent = 'reopen';
+  assert.equal((await f.run('update-bug', next.executionId, '--input', f.input({transition}))).mode, 'no-op');
+});
+
+test('one status check cannot cover a missing order number', async t => {
+  const f = await assessed(t, 'jira', {extraExpected: '\nResponse must contain the order number'});
+  const {transition} = workflow(f, true);
+  const plan = await f.update({transition});
+  assert.equal(f.verification.outcome, 'Inconclusive');
+  assert.ok(f.verification.gaps.some(gap => gap.includes('Uncovered expected')));
+  assert.equal(plan.mode, 'no-op');
+});
+
+test('HTTP 500 does not establish a reported 409 even if latency was 500 ms', async t => {
+  const symptom = 'Status is 409 after 500 ms';
+  const f = await assessed(t, 'jira', {status: 500, reopening: true, symptom, review: {observed: symptom}});
+  assert.equal(f.verification.variants[0].attempts[0].checks[0].actual, 500);
+  const {transition} = workflow(f, true, true);
+  const plan = await f.update({transition});
+  assert.equal(f.verification.outcome, 'Inconclusive');
+  assert.equal(plan.mode, 'no-op');
+});
+
+test('unrun snapshot cannot repeat an uncertain parent comment and reopen', async t => {
+  const f = await assessed(t, 'jira', {status: 409, reopening: true});
+  const {transition, writes} = workflow(f, true, true);
+  const options = {comment: true, transition};
+  const p1 = await f.update(options);
+  f.lose = true;
+  assert.equal((await f.update(options, '--execute', '--approval', p1.fingerprint)).mode, 'reconciliation-required');
+  f.lose = false;
+  const snapshot = await f.run('prepare', 'bug', f.key, '--from-snapshot', f.executionId);
+  assert.equal(readExecution(f.roots, snapshot.executionId).execution.runs.length, 0);
+  const update = (...args) => f.run('update-bug', snapshot.executionId, '--input', f.input(options), ...args);
+  const p2 = await update();
+  assert.equal(p2.mode, 'blocked');
+  const other = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [variant], candidate}));
+  const pending = await f.run('update-bug', other.executionId, '--input', f.input({comment: true}));
+  assert.equal(pending.mode, 'reconciliation-required');
+  assert.equal(pending.executionId, f.executionId);
+  assert.deepEqual(writes, ['issue/PR-123/comment']);
+});
+
+test('an approved transition preview must disclose the current value it overwrites', async t => {
+  const f = await assessed(t, 'jira');
+  f.issue.fields.customfield_900 = 'Release hold';
+  const {transition} = workflow(f, true);
+  const base = f.handle;
+  f.handle = async (route, method, body) => {
+    const response = await base(route, method, body);
+    if (route.endsWith('transitions?expand=transitions.fields')) {
+      const change = await response.json();
+      change.transitions[0].fields.customfield_900 = {required: true, name: 'Disposition', schema: {type: 'string'}, operations: ['set']};
+      return Response.json(change);
+    }
+    if (method === 'POST' && route.endsWith('transitions')) f.issue.fields.customfield_900 = body.fields.customfield_900;
+    return response;
+  };
+  transition.fields.customfield_900 = 'Verified';
+  const preview = await f.update({transition});
+  assert.ok(preview.fingerprint);
+  assert.deepEqual(preview.plans[0].changes.at(-1), {field: 'customfield_900', before: 'Release hold', after: 'Verified'});
+  const result = await f.update({transition}, '--execute', '--approval', preview.fingerprint);
+  assert.equal(result.mode, 'execute');
+});
+
+test('blocker annotations must not expose personal data in reports', async t => {
+  const f = fixture(t);
+  const p = await f.run('prepare', 'bug', f.key);
+  const {execution, source} = readExecution(f.roots, p.executionId);
+  const note = {scenarioId: source.scenarios[0].id, stage: 'PREPARE', reason: 'Missing permissions'};
+  for (const field of ['reason', 'nextAction']) {
+    const notes = {version: 1, sourceFingerprint: execution.sourceFingerprint, cases: [{...note, [field]: 'User test@example.test'}]};
+    const report = await f.run('report', p.executionId, '--input', f.input(notes));
+    assert.equal(report.status, 'FAILED');
+    assert.doesNotMatch(JSON.stringify(report), /test@example/);
+  }
+  const path = join(f.roots.projectRoot, '.harness/runs', p.executionId, 'verification/blockers.json');
+  assert.equal(existsSync(path), false);
+  writeJson(path, {version: 1, sourceFingerprint: execution.sourceFingerprint, cases: [{...note, nextAction: 'Contact test@example.test'}]});
+  assert.equal((await f.run('report', p.executionId)).status, 'FAILED');
+});
+
+test('later attachment-only batch must retain verified comment in report', async t => {
+  const f = await assessed(t, 'jira');
+  const {writes} = workflow(f, true);
+  for (const options of [{comment: true}, {attachments: [f.attachment]}]) {
+    const p = await f.update(options);
+    assert.equal((await f.update(options, '--execute', '--approval', p.fingerprint)).mode, 'execute');
+  }
+  assert.equal(writes.length, 2);
+  assert.deepEqual((await f.run('report', f.executionId)).delivery.effects.map(row => row.operation), ['create-comment', 'upload-attachment']);
+});
+
+test('linked case on a different API destination must not count as an exact match', async t => {
+  const runtime = await executionFixture(t);
+  runtime.apiStep();
+  runtime.freeze();
+  const f = fixture(t, 'jira', runtime);
+  Object.assign(f.issue.fields, {description: jiraTextDocument('Read status'), customfield_123: variant.expected, customfield_124: variant.symptom});
+  const reuse = {executionId: runtime.executionId, scenarioId: runtime.source.scenarios[0].id, revision: 1,
+    conditions: {...variant.conditions, environment: 'qa'}, steps: [{step: 1, position: 1}]};
+  const targets = runtime.read('.harness/targets.json');
+  targets.api.api.baseUrl = 'https://different.example.test';
+  runtime.put('.harness/targets.json', targets);
+  const result = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [{...variant, reuse}]}));
+  assert.deepEqual(result.scope.variants[0].reuse.matched, []);
+});
+
+test('independent final checks require both the HTTP status and the order number', async t => {
+  const runtime = await executionFixture(t, {handler(req, res) {
+    res.writeHead(200, {'content-type': 'application/json'});
+    res.end('{"order":7}');
+  }});
+  const f = fixture(t, 'jira', runtime);
+  const checks = [{position: 1, expected: 'Order number is 7', source: 'AC 4'}];
+  Object.assign(f.issue.fields, {description: jiraTextDocument('Read status'),
+    customfield_123: variant.expected + '\n' + checks[0].expected, customfield_124: variant.symptom});
+  const p = await f.run('prepare', 'bug', f.key, '--input', f.input({variants: [{...variant, checks}]}));
+  assert.deepEqual(p.scope.gaps, []);
+  runtime.refinement.scenarios = JSON.parse(readFileSync(p.refinement)).scenarios;
+  const step = runtime.apiStep();
+  assert.equal(step.expectations.length, 2);
+  step.expectations[0].conditions[0].expected.value = 7;
+  Object.assign(step.operation.checks[0], {select: {from: 'json', path: ['order']}, equals: 7});
+  writeJson(p.refinement, runtime.refinement);
+  await f.run('freeze', p.executionId);
+  const {runId} = await executeApi({roots: f.roots, executionId: p.executionId});
+  const [attempt] = (await f.run('verify-bug', p.executionId)).variants[0].attempts;
+  assert.deepEqual(attempt.checks.map(c => c.actual), [7, 200]);
+  const reviewed = await f.run('verify-bug', p.executionId, '--input', f.input({observations: [{
+    runId, proof: attempt.proof, environment: 'qa', conditions: variant.conditions,
+    reached: true, comparable: true, observed: 'Status is 200', symptom: 'absent'
+  }]}));
+  assert.equal(reviewed.outcome, 'Not Reproducible');
+});
+
+test('a contradictory reviewed status cannot confirm a passing check', async t => {
+  const f = await assessed(t, 'jira', {review: {observed: 'Status is 201 after 200 ms'}});
+  assert.equal(f.verification.outcome, 'Inconclusive');
+});
+
+test('Azure previews include previous custom values and withhold unsafe updates', async t => {
+  const f = await assessed(t, 'ado');
+  const {transition, writes} = workflow(f, false);
+  const base = f.handle;
+  f.handle = (route, ...args) => route.startsWith('wit/workitemtypes/Fault/fields')
+    ? Response.json({value: ['System.State', 'System.Reason', 'Custom.Disposition'].map(referenceName => ({referenceName}))})
+    : base(route, ...args);
+  transition.fields['Custom.Disposition'] = 'Verified';
+  f.issue.fields['Custom.Disposition'] = 'Hold';
+  const preview = await f.update({transition});
+  assert.equal(preview.mode, 'dry-run');
+  assert.deepEqual(preview.plans[0].changes.at(-1), {field: 'Custom.Disposition', before: 'Hold', after: 'Verified'});
+  f.issue.fields['Custom.Disposition'] = 'User test@example.test';
+  const unsafe = await f.update({transition});
+  assert.equal(unsafe.mode, 'blocked');
+  assert.equal(unsafe.fingerprint, null);
+  assert.doesNotMatch(JSON.stringify(unsafe), /test@example/);
+  assert.deepEqual(writes, []);
+});

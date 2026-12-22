@@ -30,7 +30,8 @@ For prose or multiple variants, supply reviewed JSON like this.
 ```
 
 Map each distinct original condition to its own ordered trigger and final
-observable expectation. For earlier observations add `checks` on that variant,
+observable expectation. Give each additional expected result its own check, even
+at the final position. The default mapping leaves extra lines as gaps. Add `checks`,
 for example `[{"position":1,"expected":"Cart is visible","source":"AC 3"}]`.
 Only the final trigger can establish recurrence. Record gaps and deviations. Omit
 candidate without traceable deployment proof. Use a selected, sanitized consumer
@@ -41,7 +42,8 @@ Never manufacture a release record. Unknown or conflicting evidence stays unreso
 For case reuse compare the original capture, bindings, role, version and data.
 Add `reuse` on a variant with `executionId`, `scenarioId`, case `revision`
 (or content hash), `conditions` including environment, and `steps` such as
-`[{"step":2,"position":1}]`. Only exact actions and assertions match.
+`[{"step":2,"position":1}]`. Compare frozen destinations and input bindings
+as well as actions and assertions. A shared environment name is insufficient.
 Report excluded near matches and fill supported gaps temporarily. A link or
 similar title proves nothing. For `--from-snapshot <exec>` omit capture and input.
 No frozen rerun grants delivery authority.
@@ -64,6 +66,8 @@ observations. Use `verify-bug <exec> --input review.json` for a reviewed attempt
 Use actual tested conditions, including nulls for unknowns. Mark noncomparable
 when material inputs are unknown. Use `same` with the failing `check` ID for
 the exact symptom, `different` for unrelated failures, `unknown` for doubt.
+Identify measured values explicitly in both passing and failing observations.
+For HTTP checks write `Status is 409`. Keep latency separate from the status.
 Record `deviation` or `blocker` and the next safe experiment. Diagnose access,
 dependency, automation and environment faults separately. Keep original attempts.
 The report reassesses evidence. Use [report notes](../../../../docs/reporting.md#case-results-and-blocker-notes)

@@ -20,4 +20,6 @@ ordered writes. Obtain explicit approval, then repeat with
 On interruption use the same command for receipt recovery. Report verified,
 rejected, uncertain and unsent effects. Never resend uncertain writes, substitute
 an ID by name or compensate automatically. Reassess changes and renew approval.
-Regenerate the local report for confirmed changes.
+A new execution cannot clear pending effects on the same item. Resume the
+owning execution. Transitions require a reviewed attempt in this execution.
+Regenerate the local report to see confirmed changes across approvals.

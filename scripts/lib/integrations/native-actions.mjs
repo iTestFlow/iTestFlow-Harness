@@ -1,3 +1,4 @@
+import {readdirSync} from 'node:fs';
 import {consumerPath} from '../consumer-paths.mjs';
 import {requireValue} from './config.mjs';
 import {writeJson, readOptional} from '../execute/storage.mjs';
@@ -5,11 +6,36 @@ import {withTransition} from '../execute/lock.mjs';
 import {fingerprint} from '../execution-core/data.mjs';
 import {deliveryProgress, requestFingerprint} from './delivery.mjs';
 
+// A different execution has a different approval, but shares the same remote
+// item. Check its existing journal under the same item lock used for dispatch.
+function pendingItem(roots, target, activePath) {
+  const directory = '.harness/state/integrations';
+  let files;
+  try {files = readdirSync(consumerPath(roots, directory));}
+  catch (error) {if (error.code === 'ENOENT') return; throw error;}
+  for (const name of files) {
+    if (!/^compat-existing-item-[a-f0-9]{64}-active\.json$/.test(name) || directory + '/' + name === activePath) continue;
+    const active = readOptional(consumerPath(roots, directory + '/' + name));
+    requireValue(/^[a-f0-9]{64}$/.test(active?.inputFingerprint) &&
+      active.path === directory + '/compat-existing-item-' + active.inputFingerprint + '.json', 'Invalid active item batch.');
+    const row = readOptional(consumerPath(roots, active.path), 16 * 1024 * 1024);
+    requireValue(row?.inputFingerprint === active.inputFingerprint && fingerprint(row.plan) === row.approval, 'Invalid prior item approval.');
+    const other = row.plan.binding.target;
+    if (target.site === other.site && target.id === other.id && !['COMPLETED', 'REJECTED', 'REVIEW'].includes(row.state)) {
+      return row.plan.binding.executionId;
+    }
+  }
+}
+
 /** One approved batch: recover verified effects, resume only proven undispatched requests. */
 export async function nativeActions(roots, {kind, binding, input, execute, approval, prepare, delivery, write, verify, completion, results, beforeWrite, lockOptions = {}}) {
   const inputFingerprint = fingerprint({binding, input}), path = `.harness/state/integrations/compat-${kind}-${inputFingerprint}.json`;
   const activePath = `.harness/state/integrations/compat-${kind}-${fingerprint(binding)}-active.json`;
   async function run() {
+    if (kind === 'existing-item') {
+      const executionId = pendingItem(roots, binding.target, activePath);
+      if (executionId) return {mode: 'reconciliation-required', fingerprint: null, executionId};
+    }
     const active = readOptional(consumerPath(roots, activePath));
     let previous;
     if (active && active.inputFingerprint !== inputFingerprint) {

@@ -282,7 +282,7 @@ export async function startScenario(roots, executionId, {rerun, foreground = fal
   }
   const scenario = rerun ? loaded.freeze.scenarios.find(item => item.id === rerun) : loaded.freeze.scenarios.find(item => !loaded.execution.runs.some(run => run.scenarioId === item.id && run.state !== 'START_FAILED'));
   requireThat(scenario || !rerun, 'Unknown rerun scenario.'); if (!scenario) return {status: 'EXECUTION_COMPLETE', executionId};
-  if (loaded.source.scope.kind === 'bug' && (rerun || loaded.execution.parentExecutionId)) {
+  if (loaded.source.scope.kind === 'bug') {
     const {collectExecution} = await import('./report.mjs');
     const {guardRepetition} = await import('./bug-verification.mjs');
     guardRepetition(roots, collectExecution(roots, executionId), scenario);

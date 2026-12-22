@@ -64,6 +64,9 @@ must match exactly. Prose alone cannot establish deployment.
 
 The agent compares conditions, actual symptom and deployment evidence. No status
 label, passed execution or unrelated failure can establish the decision alone.
+Map each independent expected result to a separate assertion. Unmapped lines
+prevent closure. Comparable attempts on the same deployment still count across
+tracker revisions and snapshot branches. Reconcile missing evidence before replay.
 Record intermittent exposure and uncertainty. [Optional work](../.agents/skills/retest-bug/references/optional.md)
 keeps regression results, design, publication and automation independent.
 
@@ -82,7 +85,9 @@ with revision tests. Jira uses [available transitions and their fields](https://
 Jira transition validators and concurrent edits cannot be ruled out by preflight.
 The harness confines edits to the reviewed transition, checks freshness and
 verifies the resulting fields. A lost acknowledgement can require manual
-reconciliation. Keep all receipts. A matching name, text or state alone cannot
+reconciliation. Resume the original execution before another update to the same
+item. A new transition requires a reviewed attempt in the current execution.
+Keep all receipts. A matching name, text or state alone cannot
 prove a write. Never retry uncertain sends or undo completed effects automatically.
 
 See the [validation and cost results](reference/retesting-validation.md) for

@@ -120,6 +120,27 @@ function completedEffects(roots, previous, binding) {
   return completed;
 }
 
+function previewValue(value) {
+  if (value == null || value === '') return value ?? null;
+  if (typeof value === 'string') return reviewedText(value);
+  if (typeof value === 'boolean' || Number.isFinite(value)) return value;
+  requireThat(!value.accountId && !value.emailAddress && /^[1-9]\d{0,19}$/.test(value.id), 'Unsupported transition field.');
+  const label = value.value ?? value.name;
+  return {id: String(value.id), ...(label == null ? {} : {label: reviewedText(label)})};
+}
+
+function fieldChanges(item, workflow, selection) {
+  if (!workflow?.request) return [];
+  const {status, affected} = item, jira = item.target.provider === 'jira';
+  const changes = [{field: jira ? 'status' : 'System.State', before: status.state, after: workflow.selected.state},
+    jira ? {field: 'resolution', before: status.resolution, after: workflow.resolution}
+      : {field: 'System.Reason', before: status.reason, after: workflow.reason}];
+  for (const [field, after] of Object.entries(selection.fields ?? {})) {
+    if (!changes.some(row => row.field === field)) changes.push({field, before: affected.values[field], after});
+  }
+  return changes;
+}
+
 /** These operations know the item, the approved payload and its receipts, never the defect verdict. */
 export async function deliverItem(roots, client, {captured, support, executionId, decision, request, execute, approval, reassess, bytesFor, onProgress, inventory}) {
   const {target} = captured, binding = {target, executionId}, jira = target.provider === 'jira';
@@ -130,16 +151,25 @@ export async function deliverItem(roots, client, {captured, support, executionId
       const details = await supportingDetails(client, current, {comments: support.notes.map(r => r.id), attachments: support.files.map(r => r.id), links: Boolean(support.related.length)});
       requireThat(same(details, support), 'Selected supporting evidence changed.');
     }
-    return {...current.item, affected: fingerprint(extra.map(name => current.fields[name] ?? null))};
+    const affected = {digest: fingerprint(extra.map(name => current.fields[name] ?? null)), values: {}, withheld: []};
+    for (const name of extra) {
+      try {affected.values[name] = previewValue(current.fields[name]);}
+      catch {affected.withheld.push(name);}
+    }
+    return {...current.item, affected};
   };
   async function prepare(previous) {
     const completed = completedEffects(roots, previous, binding);
     const item = await fresh();
     requireThat(same(item.target, target) && item.content === captured.content, 'Destination, identity or defect content changed. Reassess the original item.');
     const {workflow, problems} = await preflightItem(client, item, request);
+    if (item.affected.withheld.length || request.transition && item.omitted.some(reason => reason.startsWith('reason '))) {
+      problems.push('An existing transition field cannot be safely shown for approval.');
+    }
+    const changes = problems.length ? [] : fieldChanges(item, workflow, request.transition);
     const effects = effectsFor(item, request, workflow, binding);
     const alreadyVerified = effects.map((e, i) => completed[effectKey(e, effects)] ? i : -1).filter(i => i !== -1);
-    return [data({completed, alreadyVerified, before: item, after: workflow?.selected ?? item.status, workflow, effects, problems, decision, exclusions: request.exclusions,
+    return [data({completed, alreadyVerified, before: item, after: workflow?.selected ?? item.status, changes, workflow, effects, problems, decision, exclusions: request.exclusions,
       guard: jira ? 'Jira has no atomic revision condition. Concurrent changes remain possible between check and dispatch.'
         : 'Azure patches test the latest verified revision. Upload IDs come from verified receipts. Comment and upload requests lack an atomic revision guard.'})];
   }

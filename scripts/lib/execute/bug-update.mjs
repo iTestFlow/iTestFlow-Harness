@@ -6,7 +6,7 @@ import {itemProvider, reviewedText} from '../integrations/existing-item.mjs';
 import {deliverItem} from '../integrations/item-delivery.mjs';
 import {collectExecution, readVerifiedEvidence} from './report.mjs';
 import {assertionAttempt, verifyBug, verificationText} from './bug-verification.mjs';
-import {ownedFile, writeJson} from './storage.mjs';
+import {ownedFile, readOptional, writeJson} from './storage.mjs';
 
 function selectedEvidence(roots, view, verification, file, maximum) {
   keys(file, ['runId', 'id', 'sha256', 'privacy', 'relevance', 'pixels'], 'selected evidence');
@@ -42,12 +42,17 @@ export async function updateBug(roots, executionId, input, options, dependencies
   unique(selected.map(row => row.sha256), 'attachment');
   const view = collectExecution(roots, executionId), verification = verifyBug(roots, view);
   requireThat(!verification.integrity, 'Integrity failures block delivery.');
+  if (view.execution.fromSnapshot && !view.runs.length) {
+    return {mode: 'blocked', fingerprint: null, problems: ['Run and review this snapshot before delivering an update.']};
+  }
   let transition = input.transition ?? null;
   const exclusions = [];
   if (transition) {
     const {intent} = transition;
     requireThat(['close', 'resolve', 'reopen', 'reactivate'].includes(intent), 'Unknown lifecycle action.');
-    if (verification.outcome !== (['close', 'resolve'].includes(intent) ? 'Fixed' : 'Still Reproducible')) {
+    const closing = ['close', 'resolve'].includes(intent);
+    const confirmedHere = verification.variants.some(v => v.attempts.some(a => a.finding === 'present'));
+    if (closing ? verification.outcome !== 'Fixed' : verification.outcome !== 'Still Reproducible' || !confirmedHere) {
       exclusions.push(`${intent} condition unmet for ${verification.outcome}`); transition = null;
     }
   }
@@ -71,6 +76,14 @@ export async function updateBug(roots, executionId, input, options, dependencies
       requireThat(fingerprint(current.info) === fingerprint(file), 'Selected attachment changed.');
       return current.bytes;
     },
-    onProgress(value) {writeJson(ownedFile(roots, executionId, 'verification/delivery-' + verification.decision + '.json'), value);}
+    onProgress(value) {
+      // The tracker lock serializes progress. Replace a retry in place and
+      // retain receipts from other approvals, including earlier decisions.
+      const path = ownedFile(roots, executionId, 'verification/deliveries.json');
+      const batches = readOptional(path)?.batches ?? [];
+      const index = batches.findIndex(row => row.approved === value.approved);
+      batches[index < 0 ? batches.length : index] = value;
+      writeJson(path, {batches});
+    }
   });
 }
