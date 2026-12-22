@@ -550,6 +550,53 @@ async function nativeChecks(t, ApiActions, request, runner, root) {
       }
     });
 
+    await t.test('single-send JSON serialization consumes the budget before native dispatch', async () => {
+      const start = transmissions.length;
+      let serializations = 0;
+      for (const replay of [undefined, false]) {
+        const data = {toJSON() {
+          serializations++;
+          const until = performance.now() + 120;
+          while (performance.now() < until) { /* synchronous serializer */ }
+          return {payload: 'late'};
+        }};
+        await assert.rejects(api.post('/serializer', {data, replay, timeout: 80}), /deadline/);
+        await assert.rejects(api.post('/serializer', {
+          data: {optional: undefined, nested: {payload: 'a'.repeat(6_720_000)}}, replay, timeout: 10,
+        }), /deadline/);
+      }
+      await timers.setImmediate();
+      assert.equal(serializations, 2);
+      assert.deepEqual(transmissions.slice(start), []);
+    });
+
+    await t.test('non-repeatable JSON keeps native bytes and media with one send', async () => {
+      const media = 'application/merge-patch+json';
+      const patch = await context({extraHTTPHeaders: {'Content-Type': media}});
+      for (const contentType of [undefined, media]) {
+        const client = new ApiActions(patch, {transport: {...plain, contentType}});
+        const data = {optional: undefined, nested: [undefined, {value: 1}]};
+        await patch.fetch('/busy', {method: 'PATCH', data});
+        const expected = seen.at(-1);
+        const start = transmissions.length;
+        let calls = 0;
+        for (const replay of [undefined, false, {...safe, safety: 'repeatable'}]) {
+          await client.patch('/busy', {data, replay});
+          await client.patch('/busy', {data: {toJSON() { calls++; return data; }}, replay});
+        }
+        assert.equal(calls, 3);
+        assert.equal(transmissions.length - start, 6);
+        for (const item of seen.slice(-6)) {
+          assert.equal(item.body, expected.body);
+          assert.equal(item.media, media);
+        }
+      }
+      const data = {toJSON: () => 'quoted'};
+      await assert.rejects(api.post('/busy', {data}), /content type/);
+      await api.post('/busy', {data, headers: {'Content-Type': 'application/json'}, failOnStatusCode: false});
+      assert.equal(seen.at(-1).body, '"quoted"');
+    });
+
     await t.test('large JSON is prepared before dispatch and a nearly exhausted budget prevents wire replay', async () => {
       const data = {label: 'a'.repeat(6_720_000)};
       for (const replay of [undefined, false]) {

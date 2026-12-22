@@ -57,8 +57,11 @@ The fixture rejects Host overrides in context headers. It records the default
 Content-Type for JSON objects and preserves per-call overrides. When creating a
 standalone facade, set `transport.contentType` to the effective JSON media type
 (for example, `application/merge-patch+json`). If unknown, the helper measures
-serialization before dispatch and passes the snapshot to Playwright so native
-context defaults apply.
+serialization before dispatch and passes only plain JSON to Playwright so native
+context defaults apply. Custom serializers and objects with undefined fields
+remain single-send. Their serialization counts against the deadline. A serializer
+returning a top-level string needs an explicit or verified JSON content type to
+preserve its quotes. Unserializable JSON fails before dispatch.
 
 The first automatic fixture starts a conservative clock with a 250 ms runner
 reserve. Playwright exposes no exact remaining time. Body duration is used only

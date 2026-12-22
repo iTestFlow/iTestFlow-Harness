@@ -104,34 +104,38 @@ export function prepare(transport: ApiTransport | undefined, url: string, input:
   const { data, form, params } = input;
   const native: NativeOptions = { maxRetries, maxRedirects, failOnStatusCode, ignoreHTTPSErrors, data, form, params, multipart };
   let eligible = !!policy && multipart === undefined;
-  if (eligible || data !== undefined) {
+  if (eligible) {
     try {
-      const json = data !== undefined && !Buffer.isBuffer(data) && typeof data !== 'string';
-      // Match Playwright's exact JSON string handling before the last budget check.
-      let body = data;
-      if (json) {
-        const snapshot = copyJson(data);
-        const serialized = JSON.stringify(snapshot);
-        const media = headers['content-type'] ?? transport.contentType;
-        // Without a verified default, only native object dispatch preserves inherited headers.
-        // Include the serialization pass in the dispatch reserve even on this fallback.
-        body = media === undefined ? snapshot : Buffer.from(serialized);
-        if (media !== undefined) headers['content-type'] = media;
-      } else if (Buffer.isBuffer(data)) body = Buffer.from(data);
-      else if (typeof data === 'string') {
-        let text = data;
-        if (headers['content-type'] === 'application/json') {
-          try { JSON.parse(text); } catch { text = JSON.stringify(text); }
-        }
-        body = Buffer.from(text);
-      }
       Object.assign(native, {
-        data: body,
         form: form === undefined ? undefined : copyJson(form),
         params: params === undefined ? undefined : params instanceof URLSearchParams ? params.toString() : copyJson(params),
       });
-    } catch {
-      eligible = false;
+    } catch { eligible = false; }
+  }
+  // Losing replay permission must never defer a caller's serializer until native dispatch.
+  if (Buffer.isBuffer(data)) native.data = Buffer.from(data);
+  else if (typeof data === 'string') {
+    let text = data;
+    if (headers['content-type'] === 'application/json') {
+      try { JSON.parse(text); } catch { text = JSON.stringify(text); }
+    }
+    native.data = Buffer.from(text);
+  } else if (data !== undefined) {
+    let value = data;
+    if (eligible) {
+      try { value = copyJson(data); } catch { eligible = false; }
+    }
+    const serialized = JSON.stringify(value);
+    if (serialized === undefined) throw new TypeError('API data cannot be serialized as JSON');
+    const media = headers['content-type'] ?? transport.contentType;
+    if (media !== undefined) {
+      headers['content-type'] = media;
+      native.data = Buffer.from(serialized);
+    } else {
+      // Preserve native context defaults with plain JSON only. A top-level string
+      // would be treated as raw text by Playwright, losing its JSON quotes.
+      if (serialized.startsWith('"')) throw new TypeError('Declare the JSON content type for a string serializer');
+      native.data = JSON.parse(serialized);
     }
   }
   // Set-Cookie (even on a lost reply) or a parallel operation can switch the context identity.
