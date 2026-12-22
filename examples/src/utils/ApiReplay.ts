@@ -104,11 +104,24 @@ export function prepare(transport: ApiTransport | undefined, url: string, input:
   let eligible = !!policy && multipart === undefined;
   if (eligible) {
     try {
+      const json = data !== undefined && !Buffer.isBuffer(data) && typeof data !== 'string';
+      // Match Playwright's exact JSON string handling before the last budget check.
+      let body = data;
+      if (json) body = Buffer.from(JSON.stringify(copyJson(data)));
+      else if (Buffer.isBuffer(data)) body = Buffer.from(data);
+      else if (typeof data === 'string') {
+        let text = data;
+        if (headers['content-type'] === 'application/json') {
+          try { JSON.parse(text); } catch { text = JSON.stringify(text); }
+        }
+        body = Buffer.from(text);
+      }
       Object.assign(native, {
-        data: data === undefined ? undefined : Buffer.isBuffer(data) ? Buffer.from(data) : copyJson(data),
+        data: body,
         form: form === undefined ? undefined : copyJson(form),
         params: params === undefined ? undefined : params instanceof URLSearchParams ? params.toString() : copyJson(params),
       });
+      if (json) headers['content-type'] ??= 'application/json';
     } catch {
       eligible = false;
     }
@@ -123,7 +136,8 @@ export function prepare(transport: ApiTransport | undefined, url: string, input:
     url: target.href, native, headers, signal, overrideTimeout: input.timeout !== undefined,
     useProvider: provider && !('authorization' in headers),
     safety: policy?.safety ?? 'unknown', eligible, maxAttempts: eligible ? maxAttempts : 1,
-    elapsedLimit: Math.min(maxElapsedMs, timeout || maxElapsedMs), refreshOn401: replay !== false && refreshOn401,
+    elapsedLimit: timeout && (!eligible || maxAttempts === 1) ? timeout : Math.min(maxElapsedMs, timeout || maxElapsedMs),
+    refreshOn401: replay !== false && refreshOn401,
     statuses: new Set<number>(statuses), errors: new Set<string>(errors),
     delayMs, maxDelayMs, jitterMs, backoff,
   };

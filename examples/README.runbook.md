@@ -82,7 +82,9 @@ CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright tes
 Before using a service, check the consumer's actual request fixture and its overrides.
 Bind `ApiActions` to one trusted base URL and verified HTTP authentication mode.
 Before opting into replay, supply a fixed cookie or set `cookies: 'omit'` for stateless endpoints.
-Register `test.beforeEach(() => startApiTestBudget())` first in timed API specs.
+Use `const test = apiTest(applications.app.url)` before extending with automatic fixtures.
+Inject the fixture's `apiActions` into services. Request `apiCleanup` in the first
+afterEach for independent cleanup time.
 Expect a single send unless an endpoint explicitly permits replay. Keep negative
 cases observable with `replay: false, failOnStatusCode: false`. Check the
 `API attempts` attachment and reconcile any uncertain effect before further writes.

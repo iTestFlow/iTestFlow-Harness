@@ -1,4 +1,4 @@
-import {APIRequestContext, APIResponse} from '@playwright/test';
+import {APIResponse} from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import {ApiActions} from '../utils/ApiActions';
 import {expectToBe, expectToBeOneOf} from '../utils/Expects';
@@ -14,10 +14,8 @@ export class ApisCustomers {
   readonly lookupOwnedCustomer_serviceName = '/accounts';
   readonly prepareCustomerSession_serviceName = '/sessions';
 
-  constructor(request: APIRequestContext) {
-    this.apiActions = new ApiActions(request, {
-      transport: {baseURL: process.env.DISPOSABLE_BASE_URL!, httpCredentials: 'none', cookies: 'omit'},
-    });
+  constructor(apiActions: ApiActions) {
+    this.apiActions = apiActions;
   }
 
   ///// Actions

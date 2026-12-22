@@ -4,7 +4,7 @@
 
 ### Upgrade actions
 
-- Review and merge the consumer API helpers (`ApiActions.ts`, `ApiReplay.ts`), logging configuration and existing callers together. Setup preserves existing starter files. Verify the context's origin and HTTP credentials, register `startApiTestBudget`, and replace implicit 401 replay with explicit endpoint guarantees. Follow [API replay migration and rollback](docs/reference/api-replay.md#upgrade-or-roll-back).
+- Review and merge the consumer API helpers (`ApiActions.ts`, `ApiReplay.ts`), logging configuration and existing callers together. Setup preserves existing starter files. Verify the context's origin and HTTP credentials, adopt the `apiTest` fixture and inject `apiActions` into services, and replace implicit 401 replay with explicit endpoint guarantees. Follow [API replay migration and rollback](docs/reference/api-replay.md#upgrade-or-roll-back).
 - Review report consumers for metadata-only API steps and the `API attempts` attachment. Run independent review and two scoped runs with Playwright test retries off.
 
 ### Changes

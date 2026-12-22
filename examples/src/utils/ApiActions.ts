@@ -42,23 +42,36 @@ interface Attempt {
 }
 
 const providers = new AsyncLocalStorage<Set<ApiActions>>();
-const testStarts = new WeakMap<TestInfo, number>();
+interface Phase { start: number; cleanup: boolean }
+const phases = new WeakMap<TestInfo, Phase>();
 
-/** Register first with test.beforeEach(() => startApiTestBudget()). TestInfo.duration is zero during a test. */
-export function startApiTestBudget(): void {
-  const info = test.info();
-  if (!testStarts.has(info)) testStarts.set(info, performance.now());
-}
-
-/** Cap a caller's deadline without consulting Playwright internals. Reserve time for fixture and runner overhead. */
-function deadline(info: TestInfo | undefined, end: number): number {
-  if (!info?.timeout) return end;
-  const start = testStarts.get(info);
-  if (start === undefined) throw new Error('Register startApiTestBudget in the first beforeEach before using ApiActions');
-  // Playwright freezes duration when the body finishes and grants afterEach a separate slot.
-  // The original operation keeps its captured end, even if it outlives the body.
-  const phaseStart = start + (info.duration || 0);
-  return Math.min(end, phaseStart + info.timeout - 250);
+/** Extend this base before adding any chargeable automatic fixtures. */
+export function apiTest(baseURL: string, cookies?: 'omit') {
+  return test.extend<{ apiClock: void; apiCleanup: void; apiActions: ApiActions }>({
+    apiClock: [async ({}, use, info) => {
+      phases.set(info, { start: performance.now(), cleanup: false });
+      try { await use(); } finally { phases.delete(info); }
+    }, { auto: true }],
+    // Request only in the first afterEach. Nested hooks run before outer suite hooks.
+    apiCleanup: async ({}, use, info) => {
+      phases.set(info, { start: performance.now(), cleanup: true });
+      try { await use(); } finally { phases.delete(info); }
+    },
+    apiActions: async ({ playwright, httpCredentials, contextOptions, extraHTTPHeaders }, use) => {
+      const credentials = httpCredentials ?? contextOptions.httpCredentials;
+      const origin = new URL(baseURL).origin;
+      if (credentials && (Array.isArray(credentials) || credentials.send !== 'always' ||
+          credentials.origin !== origin || Object.keys(extraHTTPHeaders ?? {}).some(k => k.toLowerCase() === 'authorization'))) {
+        throw new Error('Require explicitly preemptive httpCredentials for this origin only');
+      }
+      const request = await playwright.request.newContext({ baseURL, httpCredentials: credentials });
+      try {
+        await use(new ApiActions(request, { transport: {
+          baseURL, cookies, httpCredentials: credentials ? { send: 'always', origin } : 'none',
+        } }));
+      } finally { await request.dispose(); }
+    },
+  });
 }
 
 /** Bound a waiter without cancelling a shared provider or replacing its result for other waiters. */
@@ -123,8 +136,9 @@ export class ApiActions {
   /** A generation retains even its rejected replacement for late 401s. Fresh calls can acquire again. */
   private generation(timeout: number, signal: AbortSignal, expired?: Generation): Generation {
     if (!expired && this.current?.rejected) expired = this.current;
+    if (this.current && this.current !== expired && !this.current.rejected) return this.current;
+    while (expired?.replacement?.rejected) expired = expired.replacement;
     if (expired?.replacement) return expired.replacement;
-    if (this.current && this.current !== expired) return this.current;
     const stack = new Set(providers.getStore()).add(this);
     const work = Promise.resolve().then(() => {
       signal.throwIfAborted();
@@ -147,12 +161,22 @@ export class ApiActions {
     const start = performance.now();
     const plan = prepare(this.options.transport, url, options, !!this.options.bearerTokenProvider);
     const info = this.currentTestInfo();
-    const end = deadline(info, start + plan.elapsedLimit);
-    const remaining = () => Math.floor(end - performance.now());
-    const check = () => {
+    const phase = info && phases.get(info);
+    if (info?.timeout && !phase) throw new Error('Use apiTest before adding automatic fixtures');
+    // Reserve runner overhead. Never extend an operation when the body gives way to cleanup.
+    const end = start + plan.elapsedLimit;
+    const remaining = () => {
+      if (info && phase && (phases.get(info) !== phase ||
+          (!phase.cleanup && (info.duration > 0 || info.status === 'timedOut' || info.status === 'interrupted')))) return 0;
+      const phaseEnd = info?.timeout && phase ? phase.start + info.timeout - 250 : Infinity;
+      return Math.floor(Math.min(end, phaseEnd) - performance.now());
+    };
+    // Native dispatch still needs time to transfer the prepared bytes to Playwright.
+    const reserve = Math.max(50, Math.ceil(performance.now() - start));
+    const check = (minimum = 1) => {
       plan.signal?.throwIfAborted();
       const ms = remaining();
-      if (ms < 1) throw new Error('API operation deadline exceeded');
+      if (ms < minimum) throw new Error('API operation deadline exceeded');
       return ms;
     };
     const timeout = AbortSignal.timeout(check());
@@ -176,7 +200,7 @@ export class ApiActions {
         for (;;) {
           const headers = { ...plan.headers };
           if (generation) headers.authorization = `Bearer ${token}`;
-          const ms = check();
+          const ms = check(attempts.length ? reserve : 1);
           const attempt: Attempt = {
             send: attempts.length + 1, type, decision: 'stop', reason: 'terminal', waitMs: 0, elapsedMs: 0,
           };
@@ -222,7 +246,7 @@ export class ApiActions {
           else if (!auth && !retry) attempt.reason = status === 401 ? 'auth-stopped' : 'terminal';
           else {
             delay = retryDelay(plan, response, auth ? -1 : transient);
-            if (delay > plan.maxDelayMs || delay >= remaining()) attempt.reason = 'delay-limit';
+            if (delay > plan.maxDelayMs || delay + reserve >= remaining()) attempt.reason = 'delay-limit';
             else attempt.decision = 'retry';
           }
           if (attempt.decision === 'stop') {
@@ -260,13 +284,13 @@ export class ApiActions {
             } else {
               transient++;
             }
-            check();
+            check(reserve);
           } catch (error) {
             attempt.decision = 'stop';
             if (attempt.refresh === 'requested') attempt.refresh = 'failed';
-            attempt.reason = signal.aborted || remaining() < 1 ? 'cancelled-or-expired' : 'refresh-failed';
+            attempt.reason = signal.aborted || remaining() < reserve ? 'cancelled-or-expired' : 'refresh-failed';
             if (response) outcome = attempt.reason;
-            if (!response && !plan.signal?.aborted) throw failure;
+            if (!response) throw failure;
             throw plan.signal?.aborted ? plan.signal.reason : error;
           }
         }

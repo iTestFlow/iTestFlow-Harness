@@ -1,12 +1,12 @@
-import {test} from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import {OrderPage} from '../src/pages/OrderPage';
 import {ApisOrders} from '../src/apis/ApisOrders';
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import {startApiTestBudget} from '../src/utils/ApiActions';
+import { apiTest } from '../src/utils/ApiActions';
+import { applications } from '../src/config/applications';
 
-test.beforeEach(() => startApiTestBudget());
+const test = apiTest(applications.orders.url!, 'omit');
 
 let orderPage: OrderPage;
 let apisOrders: ApisOrders | undefined;
@@ -37,12 +37,12 @@ test.describe('Orders', () => {
     apisOrders = undefined;
   });
 
-  test.beforeEach('Initialize services and page objects', async ({request, page}) => {
-    apisOrders = new ApisOrders(request);
+  test.beforeEach('Initialize services and page objects', async ({apiActions, page}) => {
+    apisOrders = new ApisOrders(apiActions);
     orderPage = new OrderPage(page);
   });
 
-  test.afterEach('Clean up owned order', async () => {
+  test.afterEach('Clean up owned order', async ({ apiCleanup }) => {
     await apisOrders?.cleanupOrderIfOwned(orderToClean);
   });
 });

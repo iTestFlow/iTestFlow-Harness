@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { test, type APIRequestContext, type Locator } from '@playwright/test';
+import { type APIRequestContext, type Locator } from '@playwright/test';
 import sql from 'mssql';
 import { LoginPage } from './src/pages/LoginPage';
-import { ApiActions, startApiTestBudget } from './src/utils/ApiActions';
+import { ApiActions, apiTest } from './src/utils/ApiActions';
 import { DbActions } from './src/utils/DbActions';
 import { expectToBe, expectToHaveMatchingCount, expectToHaveSecretValue } from './src/utils/Expects';
 import { UiActions } from './src/utils/UiActions';
 
 const marker = 'private-fixture-value';
-test.beforeEach(() => startApiTestBudget());
+const test = apiTest('https://example.test');
 
 test('page actions and assertions log their terminal outcomes', async ({ page }) => {
   await page.setContent(

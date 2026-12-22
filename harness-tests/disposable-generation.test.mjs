@@ -40,7 +40,9 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
   assert.deepEqual(readdirSync(join(root, 'src/utils')).sort(), ['ApiActions.ts', 'ApiReplay.ts', 'Expects.ts', 'Logger.ts', 'ScreenshotImage.ts', 'UiScreenshot.ts'], 'This consumer needs only its technical facades and their shared logger.');
   for (const name of readdirSync(join(root, 'tests'))) {
     const source = readFileSync(join(root, 'tests', name), 'utf8');
-    assert.match(source, /import\s*\{\s*test\s*\}\s*from\s*'@playwright\/test'/);
+    assert.match(source, /import\s*\{\s*apiTest\s*\}\s*from\s*'\.\.\/src\/utils\/ApiActions'/);
+    assert.match(source, /const test = apiTest\(process\.env\.DISPOSABLE_BASE_URL!, 'omit'\)/);
+    assert.match(source, /test\.afterEach\(.*\{ apiCleanup \}/);
     assert.doesNotMatch(source, /sourceExpectation|harness:expectation:|\.extend\s*[<(]/);
     assert.doesNotMatch(source, /randomUUID|randomBytes|credentialBytes/);
   }

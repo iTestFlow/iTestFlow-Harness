@@ -1,12 +1,12 @@
 // Example — ships with the harness package; copy to tests/LoginTests.spec.ts (drop the examples/ prefix).
-import { test } from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import { LoginPage } from '../src/pages/LoginPage';
 import { ApisUserManagement } from '../src/apis/ApisUserManagement';
 import * as fs from 'fs';
-import { startApiTestBudget } from '../src/utils/ApiActions';
+import { apiTest } from '../src/utils/ApiActions';
+import { applications } from '../src/config/applications';
 
-test.beforeEach(() => startApiTestBudget());
+const test = apiTest(applications.app.url);
 
 let loginPage: LoginPage;
 let apisUserManagement: ApisUserManagement;
@@ -54,12 +54,12 @@ test.describe('Login', () => {
     userToClean = undefined;
   });
 
-  test.beforeEach(({ request, page }) => {
-    apisUserManagement = new ApisUserManagement(request);
+  test.beforeEach(({ apiActions, page }) => {
+    apisUserManagement = new ApisUserManagement(apiActions);
     loginPage = new LoginPage(page);
   });
 
-  test.afterEach('Clean up the test user', async () => {
+  test.afterEach('Clean up the test user', async ({ apiCleanup }) => {
     await apisUserManagement?.cleanupUserIfOwned(userToClean);
   });
 

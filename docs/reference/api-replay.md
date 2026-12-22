@@ -30,24 +30,29 @@ header alone proves nothing about the effect.
    requires a cookie, pass the same approved explicit Cookie header for the call.
    Otherwise a Set-Cookie or concurrent operation could switch the account and
    invalidate key-based deduplication. A single send can use the normal cookie jar.
-4. In a timed Playwright spec, register the budget before fixture work and any other
-   hooks. The first registration wins. Use a smaller operation timeout to allow for
-   expensive fixtures or teardown. Public TestInfo.duration stays zero during the
-   test. The hook reserves 250 ms for runner overhead and cannot measure work before
-   registration. A missing start in a timed test fails closed. Once Playwright
-   records body duration, cleanup calls use the separate afterEach budget.
-   In-flight work keeps its original deadline.
+4. Use the starter's `apiTest` base in timed specs. It creates and disposes a
+   dedicated request context from the credential options it verifies. Inject
+   its facade into services. Do not assert a credential mode inside a service
+   or substitute a raw request fixture. Extend this base with project automatic
+   fixtures so their setup time counts. Request `apiCleanup` at the start of
+   the first afterEach when cleanup uses the API.
 
 ```ts
-// In the spec, before your service initialization hooks
-import { startApiTestBudget } from '../src/utils/ApiActions';
-test.beforeEach(() => startApiTestBudget());
-
-// In the service constructor, after verifying the fixture
-this.apiActions = new ApiActions(request, {
-  transport: { baseURL: applications.app.url, httpCredentials: 'none', cookies: 'omit' },
-});
+import { apiTest } from '../src/utils/ApiActions';
+const test = apiTest(applications.app.url, 'omit'); // stateless service
+let users: ApisUserManagement;
+test.beforeEach(({ apiActions }) => { users = new ApisUserManagement(apiActions); });
+test.afterEach(async ({ apiCleanup }) => { await users?.cleanupUserIfOwned(userToClean); });
 ```
+
+The first automatic fixture starts a conservative clock with a 250 ms runner
+reserve. Playwright exposes no exact remaining time. Body duration is used only
+to detect phase completion. A timed call without a registered phase fails closed.
+A pending operation cannot borrow the cleanup phase. If earlier chargeable work
+cannot be accounted for, do not enable managed recovery. The helper prepares
+replayable JSON before dispatch and reserves at least 50 ms or the preparation
+time, whichever is longer, before another send. This is dispatch headroom,
+not a guarantee of server arrival time.
 
 The facade resolves relative URLs once, rejects foreign origins, URL credentials,
 Host overrides and conflicting native settings, and calls [Playwright fetch](https://playwright.dev/docs/api/class-apirequestcontext#api-request-context-fetch)
@@ -109,10 +114,10 @@ marks only the matching generation stale for the next independent call.
 | `statuses`, `errors` | Both empty by default. Select only needed statuses from 408, 425, 429, 500, 502, 503, 504 and transport categories from ECONNRESET, ECONNREFUSED, ETIMEDOUT, EAI_AGAIN. Socket hang up maps to ECONNRESET. |
 | `delayMs`, `backoff`, `jitterMs` | Fixed 100 ms, or exponential doubling per transient wait. Add uniform whole milliseconds from zero through jitterMs (default zero). |
 | `maxDelayMs` | 5,000 ms. Caps the client delay. Retry-After seconds or HTTP date (RFC 9110 §10.2.3) set a minimum even on auth recovery. Ignore invalid and past dates. Stop if the minimum exceeds the cap or leaves no time to send. |
-| `maxElapsedMs` | 30,000 ms. The smaller positive per-call timeout and remaining test budget also apply. Omitting `timeout` preserves the native context limit for each send. The deadline signal enforces the total even with a zero native timeout. Time values are whole milliseconds through 2,147,483,647. |
+| `maxElapsedMs` | 30,000 ms for recovery. Single sends honor an explicit positive timeout even above 30 seconds. For recovery the smaller positive per-call timeout and remaining test budget also apply. Omitting `timeout` preserves the native context limit for each send. The deadline signal enforces the total even with a zero native timeout. Time values are whole milliseconds through 2,147,483,647. |
 
 Acquisition, sends, disposal, waits, refresh and reporting share one deadline.
-Provider calls are separate from sends. Timers and abort signals cannot interrupt
+Cancellation during recovery after a lost reply preserves the original transport error and records the interrupted recovery separately. Provider calls are separate from sends. Timers and abort signals cannot interrupt
 synchronous work or force a callback that ignores cancellation to stop. Playwright
 may still be reading multipart streams after cancellation. The facade bounds the
 wait, discards any late response and never resends that upload. Playwright
@@ -139,7 +144,7 @@ and errors separately.
    Merge the matching files together, preserving consumer customizations. Check
    Playwright, Node and TypeScript compatibility before migrating callers. An older
    helper may silently ignore new policy options. Keep it out of use until verified.
-3. Update context declarations, budget hooks and existing service methods together.
+3. Update context declarations, fixture wiring and existing service methods together.
    Check negative cases, lost replies and exact request counts against a local
    fixture. Typecheck, run conventions, obtain independent review and run twice
    with test retries disabled. Keep consumer settings and state in the consumer.

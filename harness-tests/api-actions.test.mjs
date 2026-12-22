@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
+import {execFile, execFileSync} from 'node:child_process';
 import {cpSync, symlinkSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
@@ -26,7 +27,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
   execFileSync(process.execPath, [join(deps, 'typescript/bin/tsc'), '--target', 'ES2021', '--module', 'NodeNext',
     '--skipLibCheck', '--types', 'node', '--outDir', 'out', '--rootDir', 'src', 'src/utils/ApiActions.ts'], {cwd: root});
   const require = createRequire(join(root, 'package.json'));
-  const {ApiActions, startApiTestBudget} = require('./out/utils/ApiActions.js');
+  const {ApiActions} = require('./out/utils/ApiActions.js');
   const {test: runner, request} = require('@playwright/test');
   const {Logger} = require('./out/utils/Logger.js');
   const logs = [];
@@ -143,7 +144,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       assert.equal(call.url, 'https://service.test/payment');
       assert.equal(call.method, 'POST');
       assert.equal(call.params, 'a=1');
-      assert.deepEqual(call.data, {nested: [{quantity: 1}]});
+      assert.deepEqual(JSON.parse(call.data.toString()), {nested: [{quantity: 1}]});
       assert.equal(call.headers['x-id'], 'original');
       assert.equal(call.headers['idempotency-key'], 'paid-once');
       assert.equal(call.maxRetries + call.maxRedirects, 0);
@@ -244,28 +245,50 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     await shared.api.get('/');
     assert.equal(shared.calls[1].headers.authorization, 'Bearer fresh');
     assert.equal(providers, 2);
+    t.mock.method(runner, 'info', () => ({timeout: 1000}));
+    await assert.rejects(shared.api.get('/'), /apiTest/);
+    assert.equal(shared.calls.length, 2);
+  });
+
+  await t.test('a late timer cannot launch recovery past the operation deadline', async t => {
     let now = 0;
-    const info = {timeout: 1000, attach: async () => {}};
     t.mock.method(performance, 'now', () => now);
-    t.mock.method(runner, 'info', () => info);
-    t.mock.method(runner, 'step', async (_, body) => body());
-    const busy = response(503), run = sequence([busy], {bearerTokenProvider: async ({timeout, signal}) => {
-      assert.equal(timeout, 150);
-      assert(!signal.aborted);
-      now += 50;
-      return 'token';
-    }});
-    await assert.rejects(run.api.get('/'), /startApiTestBudget/);
-    startApiTestBudget();
-    now = 600;
-    startApiTestBudget();
     t.mock.method(timers, 'setTimeout', async () => { now += 110; });
-    await assert.rejects(run.api.get('/', {timeout: 500, replay: {...safe, delayMs: 90}}), /deadline/);
+    const busy = response(503), run = sequence([busy]);
+    await assert.rejects(run.api.get('/', {timeout: 100, replay: {...safe, delayMs: 20}}), /deadline/);
     assert.equal(run.calls.length, 1);
     assert.equal(run.calls[0].timeout, 100);
     assert.equal(busy.disposed, 1);
-    await assert.rejects(run.api.get('/'), /deadline/);
-    assert.equal(run.calls.length, 1);
+  });
+
+  await t.test('explicit single-send timeouts can exceed the recovery limit', async () => {
+    for (const replay of [undefined, false, {...safe, maxAttempts: 1}]) {
+      const {api, calls} = sequence([response(200)]);
+      await api.get('/', {timeout: 90000, replay});
+      assert(calls[0].timeout > 89000 && calls[0].timeout <= 90000);
+    }
+  });
+
+  await t.test('late original 401 skips the rejected second generation', async () => {
+    const entered = Promise.withResolvers(), release = Promise.withResolvers(), tokens = [];
+    let acquisitions = 0;
+    const api = new ApiActions({async fetch(url, {headers}) {
+      const token = headers.authorization;
+      tokens.push(token);
+      if (url.endsWith('/late') && token === 'Bearer 1') {
+        entered.resolve();
+        await release.promise;
+      }
+      return response(token === 'Bearer 3' ? 200 : 401);
+    }}, {transport, bearerTokenProvider: async () => String(++acquisitions)});
+    const late = api.get('/late', {replay: safe});
+    await entered.promise;
+    assert.equal((await api.get('/fast', {replay: safe})).status(), 401);
+    assert.equal((await api.get('/fresh')).status(), 200);
+    release.resolve();
+    assert.equal((await late).status(), 200);
+    assert.deepEqual(tokens, [1, 1, 2, 3, 3].map(n => 'Bearer ' + n));
+    assert.equal(acquisitions, 3);
   });
 
   await t.test('a stalled multipart read is bounded and a late response disposed once', async () => {
@@ -335,10 +358,10 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(original.disposed + unreadable.disposed, 0);
   });
 
-  await nativeChecks(t, ApiActions, request);
+  await nativeChecks(t, ApiActions, request, runner, root);
 });
 
-async function nativeChecks(t, ApiActions, request) {
+async function nativeChecks(t, ApiActions, request, runner, root) {
   await t.test('native challenge, refusal, redirects, context defaults and deduplicated payments on loopback', async t => {
     const seen = [], escaped = [], effects = [], payments = new Set();
     let invocations = 0, native = 0, foreign;
@@ -349,14 +372,21 @@ async function nativeChecks(t, ApiActions, request) {
       return 'http://127.0.0.1:' + server.address().port;
     }
     foreign = await listen((req, res) => { escaped.push(req.headers); res.end(); });
+    const transmissions = [];
     const baseURL = await listen(async (req, res) => {
+      transmissions.push(req.url);
       const body = [];
       for await (const chunk of req) body.push(chunk);
       const key = req.headers['idempotency-key'], auth = req.headers.authorization;
       const cookie = req.headers.cookie;
-      seen.push({path: req.url, key, body: Buffer.concat(body).toString(), auth, cookie});
+      seen.push({path: req.url, media: req.headers['content-type'], key, body: Buffer.concat(body).toString(), auth, cookie});
       const count = seen.filter(item => item.path === req.url).length;
       switch (req.url) {
+        case '/api/users':
+          if (!auth) res.writeHead(401, {'www-authenticate': 'Basic realm="synthetic"'});
+          break;
+        case '/lost': res.destroy(); return;
+        case '/large': case '/timed': res.statusCode = 503; break;
         case '/basic':
           if (auth?.startsWith('Basic ')) effects.push('authorized');
           else res.writeHead(401, {'www-authenticate': 'Basic realm="synthetic"'});
@@ -455,6 +485,99 @@ async function nativeChecks(t, ApiActions, request) {
     assert.equal(seen.at(-1).body, '{"amount":10}');
     assert.equal(await payment.text(), 'synthetic reply');
     assert.equal(await mixed.text(), 'synthetic reply');
+    await t.test('prepared JSON and strings preserve native bytes and media types', async () => {
+      for (const [data, headers] of [[{answer: 42}, {}], ['hello', {}], ['hello', {'Content-Type': 'application/json'}],
+        ['{"answer":42}', {'Content-Type': 'application/json'}], [{answer: 42}, {'Content-Type': 'application/vnd.test+json'}]]) {
+        const opts = {data, headers, failOnStatusCode: false};
+        await ctx.fetch('/content', {...opts, method: 'POST'});
+        await api.post('/content', {...opts, replay: {...safe, safety: 'repeatable'}});
+        assert.equal(seen.at(-2).body, seen.at(-1).body);
+        assert.equal(seen.at(-2).media, seen.at(-1).media);
+      }
+    });
+
+    await t.test('large JSON is prepared before dispatch and a nearly exhausted budget prevents wire replay', async () => {
+      const data = {label: 'a'.repeat(6_720_000)};
+      const result = await api.post('/large', {data, failOnStatusCode: false,
+        replay: {...safe, safety: 'repeatable', delayMs: 985, maxElapsedMs: 1000}});
+      assert.equal(result.status(), 503);
+      assert.equal(transmissions.filter(path => path === '/large').length, 1);
+      assert.equal(seen.at(-1).body, JSON.stringify(data));
+    });
+
+    await t.test('lost POST reply survives cancellation during backoff', async t => {
+      const controller = new AbortController();
+      let original, evidence;
+      const client = new ApiActions({async fetch(...args) {
+        try { return await ctx.fetch(...args); }
+        catch (error) { original = error; throw error; }
+      }}, {transport: plain});
+      t.mock.method(runner, 'info', () => ({timeout: 0, attach: async (_, o) => { evidence = o.body; }}));
+      t.mock.method(runner, 'step', async (_, body) => body());
+      t.mock.method(timers, 'setTimeout', async () => {
+        controller.abort(new Error('private reason'));
+        throw controller.signal.reason;
+      });
+      await assert.rejects(client.post('/lost', {signal: controller.signal,
+        replay: {...safe, safety: 'repeatable', delayMs: 100}}), e => e === original);
+      assert(controller.signal.aborted);
+      assert.equal(transmissions.filter(path => path === '/lost').length, 1);
+      assert.equal(JSON.parse(evidence).outcome, 'uncertain');
+      assert.equal(JSON.parse(evidence).attempts[0].reason, 'cancelled-or-expired');
+      assert(!evidence.includes('private reason'));
+    });
+
+    await t.test('starter service verifies credentials and charges automatic fixture time before recovery', async () => {
+      writeFileSync(join(root, 'service.spec.ts'), `
+        import {apiTest} from './src/utils/ApiActions';
+        import {ApisUserManagement} from './src/apis/ApisUserManagement';
+        import {expect} from '@playwright/test';
+        const origin = process.env.APP_URL!;
+        const test = apiTest(origin, 'omit').extend<{delayed: void}>({
+          delayed: [async ({}, use, info) => {
+            if (info.title === 'timed') await new Promise(resolve => setTimeout(resolve, 600));
+            await use();
+          }, {auto: true}],
+        });
+        for (const mode of ['plain', 'always', 'unauthorized'] as const) test.describe(mode, () => {
+          test.use({httpCredentials: mode === 'plain' ? undefined :
+            {username:'synthetic', password:'<loopback-only>', origin, send:mode}});
+          test('service', async ({apiActions}) => {
+            const response = await new ApisUserManagement(apiActions).createUser('test','test','test');
+            expect(response.status()).toBe(mode === 'plain' ? 401 : 200);
+          });
+        });
+        test('legacy caller', async ({request}) => {
+          expect(() => new ApisUserManagement(request as any)).toThrow(/apiActions fixture/);
+        });
+        test.describe('budget', () => {
+          test.describe.configure({timeout: 1000});
+          test('timed', async ({apiActions}) => {
+            const result = await apiActions.get('/timed', {replay:{safety:'read-only', statuses:[503], delayMs:500}});
+            expect(result.status()).toBe(503);
+          });
+          test.afterEach(async ({apiCleanup, apiActions}) => {
+            await new Promise(resolve => setTimeout(resolve, 520));
+            await apiActions.get('/cleanup');
+          });
+        });
+      `);
+      const run = async pattern => promisify(execFile)(process.execPath, [join(root,'node_modules/@playwright/test/cli.js'),
+        'test', 'service.spec.ts', '--workers=1', '--retries=0', '--reporter=list', '-g', pattern],
+        {cwd: root, env: {...process.env, APP_URL: baseURL}}).catch(e => {
+          assert.equal(e.code, 1, e.stderr);
+          return e;
+        });
+      const before = transmissions.length;
+      const refused = await run('unauthorized');
+      assert.match(refused.stdout, /Require explicitly preemptive httpCredentials/);
+      assert.equal(transmissions.length, before);
+      const result = await run('plain|always|timed|legacy caller');
+      assert.match(result.stdout, /4 passed/, result.stdout + result.stderr);
+      assert.deepEqual(transmissions.slice(before), ['/api/users', '/api/users', '/timed', '/cleanup']);
+      assert.deepEqual(seen.slice(-4,-2).map(r => !!r.auth), [false,true]);
+    });
+
     const implicit = new ApiActions(ctx, {transport: {baseURL, httpCredentials: 'none'}});
     const pay = {failOnStatusCode: false, replay: {...safe, safety: 'deduplicated', idempotencyKey: 'per-account'}};
     await check([1, 0, 0, 0], () => assert.rejects(post(implicit, '/session', pay), /Cookie/));

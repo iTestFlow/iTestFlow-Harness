@@ -1,7 +1,6 @@
-import {type APIRequestContext, type APIResponse} from '@playwright/test';
+import {type APIResponse} from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import {ApiActions} from '../utils/ApiActions';
-import {applications} from '../config/applications';
 import {expectToBe} from '../utils/Expects';
 
 export class ApisOrders {
@@ -10,10 +9,8 @@ export class ApisOrders {
   readonly lookupOrder_serviceName = '/api/orders/';
   readonly deleteOrder_serviceName = '/api/orders/';
 
-  constructor(request: APIRequestContext) {
-    this.apiActions = new ApiActions(request, {
-      transport: {baseURL: applications.orders.url!, httpCredentials: 'none', cookies: 'omit'},
-    });
+  constructor(apiActions: ApiActions) {
+    this.apiActions = apiActions;
   }
 
   ///// Actions

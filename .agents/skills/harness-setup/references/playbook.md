@@ -70,7 +70,7 @@ For projects using API services, review the [API migration and rollback](../../.
 Setup updates guidance for future generation and skips existing starter files. Check
 for mixed versions, review the merge of ApiActions, ApiReplay, logging and configuration
 with custom helpers, then migrate generated callers. Preserve local edits. Verify
-the context contract, test budget hook and any former implicit 401 replay. Revert
+the context contract, `apiTest` fixture and any former implicit 401 replay. Revert
 manual code changes separately from setup recovery.
 
 **Repair** missing or broken links with `npx --no pom-harness setup`; it is idempotent.

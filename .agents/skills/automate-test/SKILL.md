@@ -74,7 +74,7 @@ Source → refinement → observed execution → durable POM generation
 
 - For API cases inspect consumer helpers and context overrides first. Follow the
   [API replay policy](../../../docs/reference/api-replay.md). Verify the helper version,
-  register the budget hook, preserve intentional failures and keep retry logic out of
+  use the shared `apiTest` fixture, preserve intentional failures and keep retry logic out of
   services. Require endpoint proof for any repeat.
 - Preserve every source action and expectation. Refinement, observed facts and reviewed
   knowledge are distinct. Never weaken assertions or silently promote runtime candidates.

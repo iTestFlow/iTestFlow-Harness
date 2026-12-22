@@ -51,7 +51,7 @@ First inspect the consumer helper and the actual request context. Supply verifie
 endpoint facts and expected failures. Follow the [API replay policy](../../../../docs/reference/api-replay.md)
 when adding or changing API operations. Use `replay: false, failOnStatusCode: false`
 for intentional failures. A verb, key or 401 never authorizes a repeat. Keep retry
-loops, refresh and delays in the utility. Register the test budget before fixture work.
+loops, refresh and delays in the utility. Extend the `apiTest` base before adding automatic fixtures.
 
 ✅ `src/apis/ApisUserManagement.ts`:
 
@@ -121,8 +121,7 @@ UI-specific checks and owned cleanup retain their existing criteria.
 
 ## 4. The constructor wires the facade — methods never touch the raw client
 
-`Apis<Domain>` accepts Playwright's `APIRequestContext` and immediately builds an
-`ApiActions`; `Dbs<Domain>` accepts a `DBConnectionConfig` and builds a `DbActions`.
+`Apis<Domain>` accepts the verified `ApiActions` from the `apiTest` fixture. Only the context owner can declare the effective credentials. `Dbs<Domain>` accepts a `DBConnectionConfig` and builds a `DbActions`.
 Every method then calls facade verbs (`apiActions.post(...)`, `dbActions.query(...)`).
 The ban covers every raw verb on the context — `this.request.get`/`post`/`put`/`patch`/
 `delete`/`fetch` all count, not just `fetch()`; where the raw context field is retained,
@@ -134,11 +133,9 @@ produces invisible, unredacted calls (facade internals →
 ✅ `src/apis/ApisUserManagement.ts` / `src/dbs/DbsUserManagement.ts`:
 
 ```ts
-constructor(request: APIRequestContext) {
-  this.request = request;
-  this.apiActions = new ApiActions(request, {
-    transport: { baseURL: applications.app.url, httpCredentials: 'none' },
-  });
+constructor(apiActions: ApiActions) {
+  if (!(apiActions instanceof ApiActions)) throw new Error('Inject the apiActions fixture instead of a raw request');
+  this.apiActions = apiActions;
 }
 ```
 
@@ -271,7 +268,7 @@ The service-specific delta:
 A DB service owns a connection pool, so it exposes a `close()` that delegates to the
 facade; the spec's `afterAll` calls it (wiring details →
 [test-classes](../../test-classes/SKILL.md)). `Apis` classes need no close — Playwright
-owns the `request` fixture's lifecycle. Why: an unclosed pool keeps the worker process
+runs the `apiActions` fixture that disposes its dedicated context. Why: an unclosed pool keeps the worker process
 alive after the run.
 
 ✅ `src/dbs/DbsUserManagement.ts` + `tests/User Management/DbUserManagementTests.spec.ts`:

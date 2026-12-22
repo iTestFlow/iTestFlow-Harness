@@ -245,28 +245,21 @@ test('restore on a fresh project removes what setup created instead of running n
 });
 
 test('API guidance upgrades independently of customized consumer code and survives interrupted setup and rollback',t=>{
- const root=project(t),previous='4.8.0',oldFile='.harness/vendor/playwright-pom-harness-'+previous+'.tgz';
+ const root=project(t),previous='5.1.0',oldFile='.harness/vendor/previous-'+previous+'.tgz';
  const old=archive(join(root,oldFile),{name:'playwright-pom-harness',version:previous});
  const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.63.0','playwright-pom-harness':'file:'+oldFile}});
  const lock=JSON.stringify({lockfileVersion:3,packages:{'node_modules/playwright-pom-harness':{version:previous,resolved:'file:'+oldFile,integrity:integrity(old)}}});
  const helper='src/utils/ApiActions.ts',policy='src/utils/ApiReplay.ts',config='src/config/logging.ts';
  const custom="export const customHeader = 'x-fixture';\n",settings='export const loggingDefaults = {api: true};\n';
- const legacy=custom+`import type {APIRequestContext} from '@playwright/test';
- export class ApiActions {
-  constructor(private request: APIRequestContext, private options: {bearerTokenProvider: () => Promise<string>}) {}
-  async post(url: string, input: {headers: Record<string,string>}) {
-   const send = async () => this.request.fetch(url, {method:'POST', headers:{...input.headers,authorization:await this.options.bearerTokenProvider()}});
-   const first = await send();
-   return first.status() === 401 ? send() : first;
-  }
- }`;
+ // v5.1.0:examples/src/utils/ApiActions.ts (git blob e687b28e5387bce3643dabc238788e9875aa836d).
+ const legacy=custom+readFileSync(join(packageRoot,'harness-tests/fixtures/ApiActions-v5.1.0.txt'),'utf8');
  const read=file=>readFileSync(join(root,file),'utf8');
  const shipped=file=>readFileSync(join(packageRoot,'examples',file),'utf8');
  const originals=[shipped(helper),shipped(policy)];
- put(root,'package.json',manifest);put(root,'package-lock.json',lock);put(root,helper,legacy);put(root,config,settings);
+ put(root,'package.json',manifest);put(root,'package-lock.json',lock);put(root,helper,legacy);put(root,'src/utils/Logger.ts',shipped('src/utils/Logger.ts'));put(root,config,settings);
  archive(join(root,archiveName));
  const interrupted=setup(root,{handoff:()=>({status:'FAILED',stops:['interrupted after install']})});
- assert.equal(interrupted.status,'FAILED');assert.equal(read(helper),legacy);
+ assert.equal(interrupted.status,'FAILED',JSON.stringify(interrupted.stops));assert.equal(read(helper),legacy);
  assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
  assert.equal(read('package-lock.json'),lock);
  const upgraded=setup(root);
@@ -283,7 +276,7 @@ test('API guidance upgrades independently of customized consumer code and surviv
     const context = {fetch: async (_:string, options:{headers: Record<string,string>}) => {
       if (options.headers[customHeader] !== 'preserved') throw Error('Lost the customization');
       const status = ++sends === 1 ? 401 : 200;
-      return {status: () => status};
+      return {status: () => status, headers: () => ({}), statusText: () => String(status)};
     }} as unknown as APIRequestContext;
     const api = new ApiActions(context, {bearerTokenProvider: async () => 'synthetic',
       ${merged ? "transport: {baseURL:'https://example.test',httpCredentials:'none'}" : ''}});
