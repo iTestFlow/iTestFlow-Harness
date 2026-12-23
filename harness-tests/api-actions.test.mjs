@@ -176,6 +176,48 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert(!JSON.stringify(entries).includes('private-marker'));
   });
 
+  await t.test('separate params can redirect back to the positional URL without proving the submitted destination', async t => {
+    const paths = [], evidence = [];
+    const server = createServer((req, res) => {
+      paths.push(req.url);
+      if (req.url.includes('view=summary')) {
+        res.writeHead(307, {location: '/orders?view=detail'});
+        return res.end();
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{"status":"approved"}');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const url = 'http://127.0.0.1:' + server.address().port + '/orders?view=detail';
+    const ctx = await request.newContext();
+    t.after(() => ctx.dispose());
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => evidence.push([name, JSON.parse(body)])}));
+    t.mock.method(runner, 'step', (_, body) => body());
+    let original, reads;
+    const api = new ApiActions({async fetch(...args) {
+      original = await ctx.fetch(...args);
+      reads = t.mock.method(original, 'body');
+      return original;
+    }});
+    for (const params of [{view:'summary'}, 'view=summary', new URLSearchParams('view=summary'), undefined]) {
+      const result = await api.get(url, {params});
+      assert.equal(result, original);
+      assert.equal(result.url(), url);
+      assert.equal(result.status(), 200);
+      if (params) assert.match(paths.shift(), /^\/orders\?(?:view=detail&)?view=summary$/);
+      assert.deepEqual(paths.splice(0), ['/orders?view=detail']);
+      assert.equal(reads.mock.callCount(), params ? 0 : 1);
+      if (params) {
+        assert.deepEqual(evidence.map(([name]) => name), ['Request details','Response details']);
+        assert.match(evidence.at(-1)[1].bodyOmitted, /separate params/);
+        assert.equal(evidence.at(-1)[1].destination, undefined);
+      } else assert.deepEqual(evidence.at(-1), ['Response body', {status:'approved'}]);
+      assert.deepEqual(await result.json(), {status:'approved'});
+      evidence.length = 0;
+    }
+  });
+
   await nativeChecks(t, ApiActions, request, root);
 });
 

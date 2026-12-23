@@ -61,8 +61,8 @@ No setting enables raw payloads. Each JSON attachment is capped at 4 KiB.
 
 The helper only reads recognized JSON with a positive Content-Length up to
 16 KiB (lower with maxBodyLength), without transfer or content encoding, when
-the returned URL matches the absolute submitted URL. Relative URLs, separately
-added parameters or a changed redirect destination may prevent verification.
+the returned URL matches the absolute submitted URL. Relative URLs and separate `params` always skip response previews, even if
+a redirect returns to the positional URL. A changed destination also skips the preview.
 Response details explain omitted bodies. No redirect history is inferred.
 Playwright can already have buffered the entire response. These limits apply
 to custom evidence only. Restrict access to native errors, traces, screenshots
