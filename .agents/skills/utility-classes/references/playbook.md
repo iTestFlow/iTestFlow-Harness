@@ -2,11 +2,9 @@
 
 Inspect existing consumer helpers and callers first. The installed examples are the
 reference for new work. Consumer copies can differ. For API changes use the
-[consumer replay policy](../../../../docs/reference/api-replay.md). Keep one decision
-loop in ApiActions and the typed options and input checks in ApiReplay. Verify the
-context, origin and endpoint contract before dispatch. Default to one send. Share
-one deadline and cap across auth and transient retries. Keep expected failures
-observable and dispose only discarded responses.
+[consumer API guide](../../../../docs/reference/api-replay.md). Send once and preserve
+the native response or exception. A returned provider 401 invalidates only its
+own token generation. Acquisition belongs to the next independent operation.
 
 The root-level `global-setup.ts` / `global-teardown.ts`
 lifecycle scripts are honorary members of this layer — practices 14–17. (Legacy patterns
@@ -40,7 +38,7 @@ class, and make it the only place that driver is touched. Business classes recei
 facade via their constructor and never call the raw API.
 
 **Why:** the facade implements observability, redaction, and resilience once — a single
-bypass call produces an invisible, unredacted operation. The API facade reports decisions and timing without copying payloads.
+bypass call produces an invisible, unredacted operation. The API facade reports outcomes and timing without copying payloads.
 
 ✅ `src/dbs/DbsUserManagement.ts` receives config, wires the facade, delegates everything:
 `constructor(dbConfig: DBConnectionConfig) { this.dbActions = new DbActions(dbConfig); }`
@@ -88,7 +86,7 @@ private async attachJson(name: string, payload: unknown): Promise<void> {
 
 ❌ `test.step('GET …', async (step) => { await step.attach('Response body', …); })`
 
-Preserve the API attachment `API attempts` and the DB attachments `Query details`
+Preserve the API attachment `API operation` and the DB attachments `Query details`
 and `Query results`. Older API payload attachments are retired for safety.
 
 ## 5. Report best-effort: never throw from reporting, never swallow the real failure
@@ -100,14 +98,14 @@ surfaces after the report is written.
 **Why:** a logging bug must never change a test's outcome — in either direction.
 
 Capture the native outcome first. Guard metadata extraction, serialization, logging,
-attachment delivery, warning fallback and disposal separately. Never parse thrown
+attachment delivery, and warning fallback separately. Never parse thrown
 HTTP status text to trigger retries. Preserve the terminal response or error.
 
 Practice 15 extends this contract to process level in the lifecycle scripts.
 
 ## 6. Redact secrets before anything leaves the facade
 
-Limit API evidence to allowlisted operation and attempt metadata. Never attach or
+Limit API evidence to allowlisted operation metadata. Never attach or
 log URLs, headers, keys, bodies or raw errors, even when old callers set `redact: false`.
 Keep the DB facade’s selected key masking. Console tags name the subsystem
 (`UI`, `API`, `DB`, `Expect`). Use fixed transport categories or driver codes.

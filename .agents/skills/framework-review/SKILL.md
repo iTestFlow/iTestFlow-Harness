@@ -30,10 +30,10 @@ machine-usable verdict. Two iron rules borrowed from the adversarial-review cont
    findings — and an empty findings list is a valid, complete result.
 
 For API changes inspect the actual consumer helper, context and call sites against
-the [API replay policy](../../../docs/reference/api-replay.md). Challenge auth and
-redirects can resend. Check the origin, one shared deadline and cap, stable input,
-negative expectations and sanitized evidence. Investigate service retry warnings
-against the endpoint contract. Keep independent review and both retry-free runs.
+the [consumer API guide](../../../docs/reference/api-replay.md). Check credential
+origins, native challenges, redirects, single dispatch, negative assertions and
+safe evidence. Distinguish explicit retry tests and
+bounded state polling from hidden recovery. Require two retry-free runs.
 
 Follow [references/procedure.md](references/procedure.md) step by step. Findings use
 the fixed block format defined there; each finding also carries a `class` slug, and

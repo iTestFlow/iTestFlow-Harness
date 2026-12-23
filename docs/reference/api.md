@@ -1,6 +1,6 @@
 # API runtime
 
-For generated Playwright services and starter upgrades, see [consumer API replay](api-replay.md).
+For generated Playwright services and starter upgrades, see [consumer API behavior](api-replay.md).
 The execution runtime below owns its own verdicts and recovery decisions.
 
 `defineApiOperation` and `createApiRuntime` provide deterministic Node HTTP(S)

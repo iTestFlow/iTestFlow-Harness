@@ -2,15 +2,12 @@
 // (drop the examples/ prefix). Nested one folder deep to demonstrate the suite/initiative
 // grouping convention (design-conventions.md, spec-folder ruling) — quote the path in
 // shell commands because the folder name contains a space.
+import { test } from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import { ApisUserManagement } from '../../src/apis/ApisUserManagement';
 import { DbsUserManagement } from '../../src/dbs/DbsUserManagement';
 import { databases } from '../../src/config/databases';
 import * as fs from 'fs';
-import { apiTest } from '../../src/utils/ApiActions';
-import { applications } from '../../src/config/applications';
-
-const test = apiTest(applications.app.url);
 
 let apisUserManagement: ApisUserManagement;
 let dbsUserManagement: DbsUserManagement;
@@ -46,11 +43,11 @@ test.describe.skip('User Management DB Test Cases', () => {
     userToClean = undefined;
   });
 
-  test.beforeEach(({ apiActions }) => {
-    apisUserManagement = new ApisUserManagement(apiActions);
+  test.beforeEach(({ request }) => {
+    apisUserManagement = new ApisUserManagement(request);
   });
 
-  test.afterEach('Clean up the test user', async ({ apiCleanup }) => {
+  test.afterEach('Clean up the test user', async () => {
     await apisUserManagement?.cleanupUserIfOwned(userToClean);
   });
 

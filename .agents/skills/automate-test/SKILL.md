@@ -73,9 +73,10 @@ Source → refinement → observed execution → durable POM generation
 ```
 
 - For API cases inspect consumer helpers and context overrides first. Follow the
-  [API replay policy](../../../docs/reference/api-replay.md). Verify the helper version,
-  use the shared `apiTest` fixture, preserve intentional failures and keep retry logic out of
-  services. Require endpoint proof for any repeat.
+  [consumer API guide](../../../docs/reference/api-replay.md). Preserve business
+  assertions and negative cases. Never invent retries or acceptable failures.
+  Only poll documented asynchronous state with bounded safe checks. Test retry
+  behavior explicitly when required by the case.
 - Preserve every source action and expectation. Refinement, observed facts and reviewed
   knowledge are distinct. Never weaken assertions or silently promote runtime candidates.
 - Browser mechanics use the official Playwright CLI skill through the existing browser

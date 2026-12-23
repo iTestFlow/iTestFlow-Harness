@@ -15,24 +15,6 @@ function fixture(t) {
 }
 function findings(result) { assert.notEqual(result.status,2,result.stderr);const data=JSON.parse(result.stdout);assert(data.files>0);assert(data.ruleApplications>0);return [...data.fresh,...data.freshWarn]; }
 const spec='tests/ExampleTests.spec.ts', page='src/pages/ExamplePage.ts';
-test('service retries prompt review while endpoint policy, comments and literals stay clean', t => {
- const f=fixture(t);
- f.put('src/apis/ApisExample.ts', `// withRetry(() => something())
-const text = "maxRetries: 3";
-await this.apiActions.get(path, {maxRetries: 0, replay: {safety: 'read-only', statuses: [503]}});
-await this.apiActions.post(path, {replay: false});
-await this.apiActions.get(path, {maxRetries: 2});
-await withRetry(() => this.apiActions.get(path));
-for (let n = 0; n < 3; n++) {
-  await this.apiActions.post(path);
-}
-while (items.length) process(items.shift());
-for (const path of paths) await this.apiActions.get(path); // conventions-ok: one call per distinct target
-`);
- const hits=findings(f.run()).filter(hit=>hit.rule==='api-service-retry');
- assert.deepEqual(hits.map(hit=>hit.line),[5,6,7]);
- assert(hits.every(hit=>hit.severity==='warn'));
-});
 test('role, label and test ID calls warn only in action and validation bodies', t => {
  const f=fixture(t);
  for(const banner of ['Actions','Validations']) {
@@ -88,7 +70,6 @@ test('local source identities satisfy traceability without requiring an external
  assert.equal(findings(f.run()).some(hit=>hit.rule==='tms-per-test'),true);
 });
 const cases=[
- ['api-service-retry','src/apis/ApisExample.ts','await retry(() => this.apiActions.post(path));','await this.apiActions.post(path, {replay: false});'],
  ['no-test-only',spec,'test.only("case", () => {});','test("case", () => {});'],
  ['no-wait-timeout',page,'page.waitForTimeout(500);','page.waitForLoadState();'],
  ['no-try-outside-utils',page,'try { doThing(); } catch {}','doThing();'],
@@ -131,7 +112,7 @@ const cases=[
 
 test('fixtures cover every registered rule exactly once',()=>{
  const r=spawnSync(process.execPath,[checker,'--list-rules'],{encoding:'utf8'});assert.equal(r.status,0);
- assert.deepEqual(cases.map(c=>c[0]).sort(),Object.values(JSON.parse(r.stdout)).flat().sort());assert.equal(cases.length,39);
+ assert.deepEqual(cases.map(c=>c[0]).sort(),Object.values(JSON.parse(r.stdout)).flat().sort());assert.equal(cases.length,38);
 });
 
 const navigationRules = new Set(['no-goto-in-spec', 'page-navigation-action', 'page-navigation-url', 'page-goto-owner']);

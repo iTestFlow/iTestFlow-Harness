@@ -22,8 +22,8 @@ outcome. Business meaning never enters this layer. The root-level `global-setup.
    options resolution, lifecycle scripts, and how to extend or add a facade.
 
 For API changes inspect the actual consumer helper and context first. Follow the
-[consumer replay policy](../../../docs/reference/api-replay.md) for origin, authentication,
-budgets, single-send defaults, safe evidence and migration.
+[consumer API guide](../../../docs/reference/api-replay.md) for origin, authentication,
+single dispatch, safe evidence and migration.
 
 The living canonical models are `src/utils/ApiActions.ts`, `src/utils/DbActions.ts`
 and `src/utils/UiActions.ts`. Pattern-match new facades on them and use

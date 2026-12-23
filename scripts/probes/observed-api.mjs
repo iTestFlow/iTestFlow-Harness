@@ -39,7 +39,7 @@ if (process.argv[2]) mkdirSync(destination, {recursive: false});
 const projectRoot = realpathSync.native(destination);
 consumerRoots(projectRoot, packageRoot); protect(projectRoot);
 cpSync(join(packageRoot, 'harness-tests/fixtures/observed-api-consumer'), projectRoot, {recursive: true});
-for (const file of ['utils/ApiActions.ts', 'utils/ApiReplay.ts', 'utils/Logger.ts', 'config/logging.ts']) {
+for (const file of ['utils/ApiActions.ts', 'utils/Logger.ts', 'config/logging.ts']) {
   cpSync(join(packageRoot, 'examples/src', file), join(projectRoot, 'src', file));
 }
 linkExampleDependencies(projectRoot, packageRoot);

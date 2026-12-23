@@ -20,10 +20,10 @@ The optional Claude Code and Codex hooks are advisory and fail open. Host sandbo
 and permissions govern execution. The harness ships browser, API and database
 runtimes for manual execution and automation exploration. The example API/DB utilities
 serve generated Playwright code and provide no sandbox. Review capture and retry
-behavior before using real systems. The starter API fixture verifies credentials at context
-creation and rejects challenge authentication. The facade defaults to one send.
-Only opt into bounded replay after verifying the endpoint guarantee, identity
-and input. Reconcile uncertain writes before repeating them. Existing copied
+behavior before using real systems. ApiActions never calls fetch twice. Native retries and redirects still apply. Native HTTP Basic
+challenge authentication can resend writes even with retries and redirects off.
+Verify credential options, default headers and origins at context creation.
+Reconcile uncertain writes before any subsequent action. Existing copied
 helpers need a [reviewed migration](docs/reference/api-replay.md#upgrade-or-roll-back).
 
 Keep browser authentication state private. The manual host can save or import it for
@@ -34,7 +34,7 @@ Use environment references for credentials. Keep private manual sources, populat
 consumer knowledge and all runtime evidence out of the public package. Public research
 uses repository-relative paths, never local account, machine or temporary paths.
 
-The starter API helper reports allowlisted attempt metadata. DB utilities redact selected keys.
+The starter API helper reports allowlisted operation metadata. DB utilities redact selected keys.
 They do not comprehensively sanitize URLs, arbitrary strings, copied errors, native
 action/assertion data, traces, screenshots, videos or underlying Allure artifacts.
 Value-free assertion titles protect titles only. Prefer disposable test credentials

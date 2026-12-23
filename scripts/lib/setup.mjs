@@ -16,7 +16,7 @@ const readJsonFile = file => JSON.parse(readFileSync(file, 'utf8'));
 // The minimal starter: run configuration and the technical utils, no demo pages or tests.
 const STARTER_FILES = ['playwright.config.ts', 'global-setup.ts', 'allurerc.json', 'tsconfig.json',
   'src/config/applications.ts', 'src/config/databases.ts', 'src/config/logging.ts', 'src/config/reporting.ts', 'src/config/targets.ts', 'src/config/timeouts.ts',
-  'src/utils/AllureReport.ts', 'src/utils/ApiActions.ts', 'src/utils/ApiReplay.ts', 'src/utils/DbActions.ts', 'src/utils/Expects.ts',
+  'src/utils/AllureReport.ts', 'src/utils/ApiActions.ts', 'src/utils/DbActions.ts', 'src/utils/Expects.ts',
   'src/utils/Logger.ts', 'src/utils/UiActions.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/ScreenshotReporter.ts'];
 const STARTER_DEPENDENCIES = ['@playwright/test', 'playwright', '@types/node', 'typescript', 'dotenv', 'allure', 'allure-playwright',
   '@napi-rs/canvas', 'pngjs', '@types/pngjs', 'allure-js-commons', 'playwright-ctrf-json-reporter', 'mssql', '@types/mssql'];

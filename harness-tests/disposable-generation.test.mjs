@@ -23,7 +23,7 @@ const nativeResults = suite => [
 test('simple domain cleanup reconciles owned attempts and preserves foreign records after failures', {timeout: 240000}, async t => {
   const f = fixture(t), root = f.roots.projectRoot, packageRoot = f.roots.packageRoot;
   cpSync(join(packageRoot, 'harness-tests/fixtures/disposable-consumer'), root, {recursive: true});
-  for (const file of ['src/utils/ApiActions.ts', 'src/utils/ApiReplay.ts', 'src/utils/Expects.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/Logger.ts', 'src/config/logging.ts', 'src/config/reporting.ts']) {
+  for (const file of ['src/utils/ApiActions.ts', 'src/utils/Expects.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/Logger.ts', 'src/config/logging.ts', 'src/config/reporting.ts']) {
     mkdirSync(dirname(join(root, file)), {recursive: true});
     cpSync(join(packageRoot, 'examples', file), join(root, file));
   }
@@ -37,12 +37,10 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
   const compiled = await command(root, process.execPath, [join(packageRoot, 'examples/node_modules/typescript/bin/tsc'), '--project', join(root, 'tsconfig.json')]);
   assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
   assert(!existsSync(join(root, '.env')));
-  assert.deepEqual(readdirSync(join(root, 'src/utils')).sort(), ['ApiActions.ts', 'ApiReplay.ts', 'Expects.ts', 'Logger.ts', 'ScreenshotImage.ts', 'UiScreenshot.ts'], 'This consumer needs only its technical facades and their shared logger.');
+  assert.deepEqual(readdirSync(join(root, 'src/utils')).sort(), ['ApiActions.ts', 'Expects.ts', 'Logger.ts', 'ScreenshotImage.ts', 'UiScreenshot.ts'], 'This consumer needs only its technical facades and their shared logger.');
   for (const name of readdirSync(join(root, 'tests'))) {
     const source = readFileSync(join(root, 'tests', name), 'utf8');
-    assert.match(source, /import\s*\{\s*apiTest\s*\}\s*from\s*'\.\.\/src\/utils\/ApiActions'/);
-    assert.match(source, /const test = apiTest\(process\.env\.DISPOSABLE_BASE_URL!, 'omit'\)/);
-    assert.match(source, /test\.afterEach\(.*\{ apiCleanup \}/);
+    assert.match(source, /import\s*\{\s*test\s*\}\s*from\s*'@playwright\/test'/);
     assert.doesNotMatch(source, /sourceExpectation|harness:expectation:|\.extend\s*[<(]/);
     assert.doesNotMatch(source, /randomUUID|randomBytes|credentialBytes/);
   }
@@ -130,7 +128,7 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     const env = {...process.env, DISPOSABLE_BASE_URL: url, DISPOSABLE_ARTIFACTS: directory, API_CONSOLE_LOGS: 'false', AUTO_ALLURE_OPEN: 'false'};
     const args = [cli, 'test', '--config', 'playwright.config.mjs', ...(failing ? ['--grep', invocation.grep ?? 'accepts owned credentials'] : [])];
     if (fault === 'body-timeout') {
-      // Inject a stalled body after registration in the isolated copy, outside the API deadline.
+      // Inject a stalled body after registration to verify native afterEach cleanup.
       const path = join(root, 'tests/CustomerAccessTests.spec.ts');
       const source = readFileSync(path, 'utf8');
       writeFileSync(path, source.replace('const login =', 'await new Promise<void>(() => {}); const login ='));
@@ -201,14 +199,14 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
 
     const artifacts = texts(join(directory, 'allure-results'));
     const evidence = artifacts.filter(text => text.startsWith('{"operationId":')).map(text => JSON.parse(text));
-    assert.equal(evidence.length, calls.length, 'Every synthetic operation sent once and attached its decision.');
+    assert.equal(evidence.length, calls.length, 'One transmission per operation.');
+    assert.equal(new Set(evidence.map(entry => entry.operationId)).size, calls.length);
     for (const entry of evidence) {
-      assert.equal(entry.attempts.length, 1);
       assert.doesNotMatch(JSON.stringify(entry), /password|authorization|email|headers|body|url|Bearer/i);
     }
     if (!failing) {
-      assert(evidence.some(entry => entry.method === 'POST' && entry.attempts[0].status === 401 && !entry.eligible));
-      assert(evidence.some(entry => entry.safety === 'read-only' && entry.attempts[0].status === 404));
+      assert(evidence.some(entry => entry.method === 'POST' && entry.status === 401));
+      assert(evidence.some(entry => entry.method === 'GET' && entry.status === 404));
     }
     if (fault === 'lost-response') assert(evidence.some(entry => entry.method === 'POST' && entry.outcome === 'uncertain'));
     for (const [path, data] of originalData) assert.equal(readFileSync(path, 'utf8'), data);

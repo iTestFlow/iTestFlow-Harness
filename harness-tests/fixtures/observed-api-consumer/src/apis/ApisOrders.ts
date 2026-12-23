@@ -1,4 +1,4 @@
-import {type APIResponse} from '@playwright/test';
+import {type APIRequestContext, type APIResponse} from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import {ApiActions} from '../utils/ApiActions';
 import {expectToBe} from '../utils/Expects';
@@ -9,8 +9,8 @@ export class ApisOrders {
   readonly lookupOrder_serviceName = '/api/orders/';
   readonly deleteOrder_serviceName = '/api/orders/';
 
-  constructor(apiActions: ApiActions) {
-    this.apiActions = apiActions;
+  constructor(request: APIRequestContext) {
+    this.apiActions = new ApiActions(request);
   }
 
   ///// Actions
@@ -32,9 +32,7 @@ export class ApisOrders {
     if (!candidate) return;
     await allure.step('Clean up the owned order', async () => {
       const path = this.lookupOrder_serviceName + encodeURIComponent(candidate.id);
-      let lookup = await this.apiActions.get(path, {
-        timeout: 2_000, replay: {safety: 'read-only', statuses: [503], maxAttempts: 2},
-      });
+      let lookup = await this.apiActions.get(path, {timeout: 2_000});
       if (lookup.status() === 404) return;
       expectToBe('the order ownership lookup HTTP status', lookup.status(), 200);
       const order: {id: string; owner: string} = await lookup.json();

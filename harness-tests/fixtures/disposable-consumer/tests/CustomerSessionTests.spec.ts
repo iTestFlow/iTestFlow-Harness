@@ -1,9 +1,7 @@
+import {test} from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import {ApisCustomers} from '../src/apis/ApisCustomers';
 import * as fs from 'node:fs';
-import { apiTest } from '../src/utils/ApiActions';
-
-const test = apiTest(process.env.DISPOSABLE_BASE_URL!, 'omit');
 
 let testData: typeof import('../resources/testData/CustomerSessionTestJsonFile.json');
 let apisCustomers: ApisCustomers;
@@ -27,8 +25,8 @@ test.describe('Customer session', () => {
     customerToClean = undefined;
   });
 
-  test.beforeEach(async ({apiActions}) => {
-    apisCustomers = new ApisCustomers(apiActions);
+  test.beforeEach(async ({request}) => {
+    apisCustomers = new ApisCustomers(request);
     const email = testData.preparedSession.email + timestamp + testData.preparedSession.domain;
     const password = testData.preparedSession.password + timestamp;
     customerToClean = {email, password};
@@ -36,7 +34,7 @@ test.describe('Customer session', () => {
     await apisCustomers.prepareCustomerSession(email, password);
   });
 
-  test.afterEach('Clean up the test customer', async ({ apiCleanup }) => {
+  test.afterEach('Clean up the test customer', async () => {
     await apisCustomers?.cleanupCustomerIfOwned(customerToClean);
   });
 });

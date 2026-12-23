@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
-import { type APIRequestContext, type Locator } from '@playwright/test';
+import { test, type APIRequestContext, type Locator } from '@playwright/test';
 import sql from 'mssql';
 import { LoginPage } from './src/pages/LoginPage';
-import { ApiActions, apiTest } from './src/utils/ApiActions';
+import { ApiActions } from './src/utils/ApiActions';
 import { DbActions } from './src/utils/DbActions';
 import { expectToBe, expectToHaveMatchingCount, expectToHaveSecretValue } from './src/utils/Expects';
 import { UiActions } from './src/utils/UiActions';
 
 const marker = 'private-fixture-value';
-const test = apiTest('https://example.test');
 
 test('page actions and assertions log their terminal outcomes', async ({ page }) => {
   await page.setContent(
@@ -62,8 +61,7 @@ test('retried clicks log one outcome and keep concurrent actions visible', async
 });
 
 test('API summaries handle returned statuses, failures and reporting warnings', async () => {
-  const transport = { baseURL: 'https://example.test', httpCredentials: 'none', cookies: 'omit' } as const;
-  const statuses = [401, 401, 200];
+  const statuses = [401, 200];
   let tokens = 0;
   const request = {
     fetch: async () => {
@@ -78,21 +76,21 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
     },
   } as unknown as APIRequestContext;
   const api = new ApiActions(request, {
-    transport, bearerTokenProvider: async () => { tokens++; return marker; },
+    bearerTokenProvider: async () => { tokens++; return marker; },
     consoleLogs: test.info().project.metadata.fixtureConsoleOption,
   });
   const url = 'https://example.test/resource?fixture=' + marker;
   assert.equal((await api.post(url, { data: { fixture: marker } })).status(), 401);
   assert.equal(tokens, 1);
-  assert.equal((await api.get(url, { replay: { safety: 'read-only' } })).status(), 200);
-  assert.equal(tokens, 3); // New operation replaces the rejected token, then refreshes once.
-  const evidence = test.info().attachments.filter(item => item.name === 'API attempts').map(item => item.body!.toString());
+  assert.equal((await api.get(url)).status(), 200);
+  assert.equal(tokens, 2); // Only the independent GET acquires another token.
+  const evidence = test.info().attachments.filter(item => item.name === 'API operation').map(item => item.body!.toString());
   assert.equal(evidence.length, 2);
   assert(!evidence.join('').includes(marker));
-  assert.equal(JSON.parse(evidence[1]).outcome, 'recovered');
+  assert.deepEqual(evidence.map(item => JSON.parse(item).status), [401, 200]);
 
   const rejectsWith = (target: string, cause: Error) => {
-    const failing = new ApiActions({ fetch: async () => { throw cause; } } as unknown as APIRequestContext, { transport });
+    const failing = new ApiActions({ fetch: async () => { throw cause; } } as unknown as APIRequestContext);
     return assert.rejects(failing.get(target), error => error === cause);
   };
   const failure = new Error(`apiRequestContext.fetch: connect ECONNREFUSED ${url}\r\nCall log:\r\n  - → GET ${url}`);
@@ -116,7 +114,7 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
   } finally {
     info.attach = attach;
   }
-  assert.deepEqual(attachments, ['API attempts']);
+  assert.deepEqual(attachments, ['API operation']);
 });
 
 test('DB summaries keep connection failures single and query output private', async () => {

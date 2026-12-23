@@ -1,12 +1,9 @@
+import {test} from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import {OrderPage} from '../src/pages/OrderPage';
 import {ApisOrders} from '../src/apis/ApisOrders';
 import fs from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import { apiTest } from '../src/utils/ApiActions';
-import { applications } from '../src/config/applications';
-
-const test = apiTest(applications.orders.url!, 'omit');
 
 let orderPage: OrderPage;
 let apisOrders: ApisOrders | undefined;
@@ -37,12 +34,12 @@ test.describe('Orders', () => {
     apisOrders = undefined;
   });
 
-  test.beforeEach('Initialize services and page objects', async ({apiActions, page}) => {
-    apisOrders = new ApisOrders(apiActions);
+  test.beforeEach('Initialize services and page objects', async ({request, page}) => {
+    apisOrders = new ApisOrders(request);
     orderPage = new OrderPage(page);
   });
 
-  test.afterEach('Clean up owned order', async ({ apiCleanup }) => {
+  test.afterEach('Clean up owned order', async () => {
     await apisOrders?.cleanupOrderIfOwned(orderToClean);
   });
 });

@@ -59,7 +59,12 @@ Built-in `page`/`context` fixtures provide per-test isolation. Preserve justifie
 public fixtures for concrete lifecycle/reuse benefits. Never generate a replacement
 `test` solely for telemetry, private instrumentation or an exact-version gate.
 Reviewed technical fixture exceptions use the existing `conventions-ok` annotation;
-avoid wrappers for telemetry. For API specs, use the shared `apiTest(applications.app.url)` base before adding automatic fixtures, inject `apiActions` and request `apiCleanup` in the first afterEach. Specs call business `verify*` methods.
+utils are not a home for a test wrapper. Specs call business `verify*` methods.
+
+Keep the native request fixture and domain service constructor. Only poll a
+safe state check for documented asynchronous behavior, with a deadline and
+explicit pending states. Fail immediately on unexpected responses. Exercise
+retries explicitly only when the source case requires them.
 
 ## 3. Declare per-attempt state in layer order
 
@@ -97,9 +102,9 @@ test.describe('Automation Exercise Login Test Cases', () => {
 
   test.beforeAll(async () => { /* data load */ });
 
-  test.beforeEach(async ({ apiActions, page }) => { /* services + page objects */ });
+  test.beforeEach(async ({ request, page }) => { /* services + page objects */ });
 
-  test.afterEach('Clean up owned data', async ({ apiCleanup }) => { /* domain cleanup */ });
+  test.afterEach('Clean up owned data', async () => { /* domain cleanup */ });
 
 });
 ```
@@ -149,8 +154,8 @@ test.beforeEach('Reset per-test state', () => {
   apisUserManagement = undefined;
 });
 
-test.beforeEach('Initialize services and page objects', async ({ apiActions, page }) => {
-  apisUserManagement = new ApisUserManagement(apiActions);
+test.beforeEach('Initialize services and page objects', async ({ request, page }) => {
+  apisUserManagement = new ApisUserManagement(request);
   loginPage = new LoginPage(page);
 });
 ```
@@ -170,11 +175,11 @@ still belongs in the test body. Follow the canonical lifecycle rules in
 ## 8. `afterEach` — clean application data before disposing resources
 
 Call the owning API/DB service's focused cleanup method from an ordinary named hook.
-Use the independent `apiActions` fixture or a DB connection available during teardown.
+Use the independent `request` fixture or a DB connection available during teardown.
 Ownership reconciliation and cleanup postconditions follow [§4a](../../pom-architecture/references/design-conventions.md#4a-test-data-ownership-method-contracts-and-disposable-inputs).
 
 ```ts
-test.afterEach('Clean up the owned user', async ({ apiCleanup }) => {
+test.afterEach('Clean up the owned user', async () => {
   await apisUserManagement?.cleanupUserIfOwned(userToClean);
 });
 ```

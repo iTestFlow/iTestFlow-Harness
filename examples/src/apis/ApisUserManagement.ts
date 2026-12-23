@@ -1,11 +1,12 @@
 // Example — ships with the harness package; copy to apis/ApisUserManagement.ts (drop the examples/ prefix).
-import { type APIResponse } from '@playwright/test';
+import { type APIRequestContext, type APIResponse } from '@playwright/test';
 import * as allure from 'allure-js-commons';
 import { ApiActions } from '../utils/ApiActions';
 import { applications } from '../config/applications';
 import { expectToBe } from '../utils/Expects';
 
 export class ApisUserManagement {
+  readonly request: APIRequestContext;
   readonly apiActions: ApiActions;
 
   // Endpoints — real projects derive these from the team API-collection library
@@ -13,10 +14,9 @@ export class ApisUserManagement {
   readonly createUser_serviceName = `${applications.app.url}/api/users`;
   readonly deleteUser_serviceName = `${applications.app.url}/api/users/delete`;
 
-  constructor(apiActions: ApiActions) {
-    // Playwright can execute unmigrated TypeScript without checking the constructor type.
-    if (!(apiActions instanceof ApiActions)) throw new Error('Inject the apiActions fixture instead of a raw request');
-    this.apiActions = apiActions;
+  constructor(request: APIRequestContext) {
+    this.request = request;
+    this.apiActions = new ApiActions(request);
   }
 
   ///// Actions
