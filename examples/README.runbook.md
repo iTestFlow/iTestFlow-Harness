@@ -82,7 +82,7 @@ CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright tes
 Verify native request credentials, headers and allowed origins before use. Avoid
 HTTP Basic challenge authentication. ApiActions adds no retries. Native retries and redirects remain consumer-owned. Assert the actual
 response and use `failOnStatusCode: false` for expected negative responses.
-Check the `API operation` attachment and reconcile uncertain writes.
+Match `Request details` with `Response details` or `Request error` by operation ID and reconcile uncertain writes.
 Setup skips existing starter files. Follow the installed migration guide at
 `node_modules/playwright-pom-harness/docs/reference/api-replay.md`.
 

@@ -128,7 +128,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     const input = {method: marker, headers: {Authorization: marker}, data: marker};
     assert.equal(await api.fetch('/' + marker, input), original);
     await assert.rejects(api.fetch('/' + marker, input), e => e === error);
-    assert.equal(JSON.parse(evidence[1]).outcome, 'uncertain');
+    assert.equal(JSON.parse(evidence[3]).outcome, 'uncertain');
     assert(![...logs, ...titles, ...evidence].join('').includes(marker));
     for (const level of ['warn','info','error']) t.mock.method(Logger, level, () => { throw error; });
     const stringify = JSON.stringify;
@@ -141,6 +141,39 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(calls.length, 4);
     const unreadable = {status() { throw error; }};
     assert.equal(await sequence([unreadable]).api.get('/'), unreadable);
+  });
+
+  await t.test('preview eligibility is checked before reading, and report copies stay bounded', async t => {
+    const entries = [];
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+      assert(Buffer.byteLength(body) <= 4096);
+      entries.push([name, JSON.parse(body)]);
+    }}));
+    t.mock.method(runner, 'step', (_, body) => body());
+    const url = 'https://service.test/orders';
+    let reads = 0, getters = 0;
+    const data = Object.freeze({status: 'approved', get quantity() { getters++; return 4; },
+      items: Array(100).fill({quantity: 2, state: 'private-marker'}), get toJSON() { getters++; return null; }});
+    for (const [headers, final, input] of [
+      [{}, url], [{'content-length': '999999'}, url], [{'content-length': '2', 'content-encoding': 'gzip'}, url],
+      [{'content-length': '2', 'transfer-encoding': 'chunked'}, url], [{'content-length': '2', 'content-type': 'text/plain'}, url],
+      [{'content-length': '2'}, url + '/other'], [{'content-length': '2'}, 'https://other.test/orders'],
+      [{'content-length': '2'}, url, '/orders'],
+    ]) {
+      const original = {...response(200), url: () => final, headers: () => ({'content-type':'application/json', ...headers}),
+        body: async () => { reads++; return Buffer.from('{}'); }};
+      const {api} = sequence([original]);
+      assert.equal(await api.post(input ?? url, {data}), original);
+      assert(entries.at(-1)[1].bodyOmitted);
+      assert.equal(entries.at(-2)[1].body.items.length, 5);
+    }
+    const {api} = sequence([response(200), response(200)]);
+    await api.post(url, {data: Object.defineProperty({success:true}, 'quantity', {value:1234})});
+    assert.deepEqual(entries.at(-2)[1].body, {success:true});
+    await api.post(url, {data: new Proxy({}, {getPrototypeOf() { getters++; return null; }})});
+    assert.equal(getters, 0);
+    assert.equal(reads, 0);
+    assert(!JSON.stringify(entries).includes('private-marker'));
   });
 
   await nativeChecks(t, ApiActions, request, root);

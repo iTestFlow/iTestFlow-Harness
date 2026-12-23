@@ -8,7 +8,7 @@
 
 ### Changes
 
-- Breaking change for the next major release (#212). ApiActions returns the first response or propagates the original exception. A provider-authenticated 401 expires that token for the next independent call. Removing documented automatic replay changes outcomes even where caller signatures still compile. API operation metadata replaces raw request and response attachments.
+- Breaking change for the next major release (#212). ApiActions returns the first response or propagates the original exception. A provider-authenticated 401 expires that token for the next independent call. Removing documented automatic replay changes outcomes even where caller signatures still compile. API attachments show selected metadata and bounded, approved JSON fields. Review omission reasons in Response details.
 
 ## 5.1.0 — Bug retesting and updated documentation
 

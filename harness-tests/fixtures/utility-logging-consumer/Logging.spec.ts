@@ -84,7 +84,7 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
   assert.equal(tokens, 1);
   assert.equal((await api.get(url)).status(), 200);
   assert.equal(tokens, 2); // Only the independent GET acquires another token.
-  const evidence = test.info().attachments.filter(item => item.name === 'API operation').map(item => item.body!.toString());
+  const evidence = test.info().attachments.filter(item => item.name === 'Response details').map(item => item.body!.toString());
   assert.equal(evidence.length, 2);
   assert(!evidence.join('').includes(marker));
   assert.deepEqual(evidence.map(item => JSON.parse(item).status), [401, 200]);
@@ -114,7 +114,7 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
   } finally {
     info.attach = attach;
   }
-  assert.deepEqual(attachments, ['API operation']);
+  assert.deepEqual(attachments, ['Request details', 'Request error']);
 });
 
 test('DB summaries keep connection failures single and query output private', async () => {

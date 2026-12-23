@@ -83,7 +83,7 @@ test('utility logging works with only the list reporter', {timeout: 180000}, asy
       assert(logs.some(line => /^\[INFO\] \[API\] POST API [a-f0-9-]{36} returned HTTP 401 \(\d+ ms\)$/.test(line)));
       assert(logs.some(line => /^\[INFO\] \[API\] GET API [a-f0-9-]{36} returned HTTP 200 \(\d+ ms\)$/.test(line)));
     }
-    assert.equal(count('WARN', 'API'), 1);
+    assert.equal(count('WARN', 'API'), 2);
     assert(logs.includes('[WARN] [API] Could not attach API operation'));
     assert.equal(count('ERROR', 'DB'), 2);
     assert(logs.some(line => /^\[ERROR\] \[DB\] Connect failed: ESOCKET \(test, \d+ ms\)$/.test(line)));

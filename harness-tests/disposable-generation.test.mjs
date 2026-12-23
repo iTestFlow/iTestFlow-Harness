@@ -198,11 +198,15 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     assert.equal(accounts.size, 1, 'Only the original borrowed account remains.');
 
     const artifacts = texts(join(directory, 'allure-results'));
-    const evidence = artifacts.filter(text => text.startsWith('{"operationId":')).map(text => JSON.parse(text));
+    const entries = artifacts.filter(text => /^\{\s*"operationId":/.test(text)).map(text => JSON.parse(text));
+    const methods = new Map(entries.filter(e => e.method).map(e => [e.operationId, e.method]));
+    const evidence = entries.filter(e => e.outcome).map(e => ({...e, method: methods.get(e.operationId)}));
+    assert(evidence.every(e => e.method));
+    assert.equal(entries.length, 2 * calls.length);
     assert.equal(evidence.length, calls.length, 'One transmission per operation.');
     assert.equal(new Set(evidence.map(entry => entry.operationId)).size, calls.length);
-    for (const entry of evidence) {
-      assert.doesNotMatch(JSON.stringify(entry), /password|authorization|email|headers|body|url|Bearer/i);
+    for (const entry of entries) {
+      assert.doesNotMatch(JSON.stringify(entry), /password|"authorization"|email|@example|https?:|Bearer /i);
     }
     if (!failing) {
       assert(evidence.some(entry => entry.method === 'POST' && entry.status === 401));

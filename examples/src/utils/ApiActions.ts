@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { types } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { test, type APIRequestContext, type APIResponse, type TestInfo } from '@playwright/test';
 import { loggingDefaults } from '../config/logging.js';
@@ -11,11 +12,11 @@ export interface ApiActionsOptions {
   consoleLogs?: boolean;
   /** One instance per identity, environment and origin. Use another client for the token endpoint. */
   bearerTokenProvider?: () => Promise<string>;
-  /** @deprecated API evidence is metadata only. */
+  /** Lower the 16 KiB body collection limit. Zero disables previews. */
   maxBodyLength?: number;
   /** @deprecated Raw API content is always omitted. */
   redact?: boolean;
-  /** @deprecated Raw API content is always omitted. */
+  /** Skip response body collection entirely. */
   redactResponseBody?: boolean;
 }
 
@@ -100,18 +101,22 @@ export class ApiActions {
     try { operationId = randomUUID(); } catch { /* Reporting is optional. */ }
     const title = label + ' API ' + operationId;
     const run = async () => {
+      let limit = 0;
+      try { limit = Math.min(this.options.maxBodyLength ?? 16384, 16384); } catch { /* Omit previews. */ }
+      const submitted = info ? requestPreview(options, limit) : undefined;
       let started: number | undefined;
       try { started = performance.now(); } catch { /* Timing is optional. */ }
       let status: number | undefined;
       let outcome = 'not-sent';
       let failure: unknown;
+      let response: APIResponse | undefined;
       try {
         options.signal?.throwIfAborted();
         const generation = provider ? this.acquire() : undefined;
         if (generation) options.headers.authorization = 'Bearer ' + await generation;
         options.signal?.throwIfAborted();
         outcome = 'uncertain';
-        const response = await this.request.fetch(url, { ...options, method });
+        response = await this.request.fetch(url, { ...options, method });
         outcome = 'returned';
         try {
           const code = response.status();
@@ -126,15 +131,25 @@ export class ApiActions {
         try {
           const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
           const category = outcome === 'returned' ? undefined : failureCategory(failure);
-          const entry = { operationId, method: label, status, durationMs, outcome, category,
-            auth: explicit ? 'caller' : provider ? 'provider' : 'context' };
           try {
             if (category) Logger.error('API', title + ' ' + outcome + ' ' + category + ' (' + durationMs + ' ms)');
             else if (this.shouldConsoleLog()) Logger.info('API', title + ' returned HTTP ' + (status ?? 'unknown') + ' (' + durationMs + ' ms)');
           } catch { /* Still attempt the attachment. */ }
-          if (info) await info.attach('API operation', { body: JSON.stringify(entry), contentType: 'application/json' });
+          if (info) {
+            const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
+            await attach(info, 'Request details', { operationId, method: label, endpoint: endpoint(url), auth,
+              headers: safeHeaders(options.headers), body: submitted });
+            const result = { operationId, status, durationMs, outcome };
+            if (response) {
+              const details = await responsePreview(response, url, this.options.redactResponseBody ? 0 : limit);
+              await attach(info, 'Response details', { ...result, ...details.metadata });
+              if (details.preview) await attach(info, 'Response body', details.preview);
+            } else {
+              await attach(info, 'Request error', { ...result, category });
+            }
+          }
         } catch {
-          try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
+          reportWarning();
         }
       }
     };
@@ -177,9 +192,129 @@ function providerOrigin(url: string): string {
 /** Only allowlisted categories leave the facade. Never copy free-form exception text. */
 function failureCategory(error: unknown): string {
   if (!(error instanceof Error)) return 'unknown';
-  if (error.name === 'AbortError' || error.name === 'TimeoutError') return error.name;
+  const name = error.name;
+  if (name === 'AbortError' || name === 'TimeoutError') return name;
   const code = (error as NodeJS.ErrnoException).code;
   if (code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
-  if (typeof error.message !== 'string') return 'unknown';
-  return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(error.message)?.[1] ?? 'unknown';
+  const message = error.message;
+  if (typeof message !== 'string') return 'unknown';
+  if (message.startsWith('apiRequestContext.fetch: socket hang up')) return 'ECONNRESET';
+  return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1] ?? 'unknown';
+}
+
+function reportWarning(): void {
+  try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
+}
+
+async function attach(info: TestInfo, name: string, value: unknown): Promise<void> {
+  try {
+    const text = JSON.stringify(value, null, 2);
+    const body = Buffer.byteLength(text) <= 4096 ? text : '{"omitted":"Attachment exceeds 4 KiB"}';
+    await info.attach(name, { body, contentType: 'application/json' });
+  } catch { reportWarning(); }
+}
+
+// Only fixed route names and media types can reach the report. Never echo a URL or header value.
+function endpoint(url: string): string {
+  try {
+    if (url.length > 4096) return 'unlisted route';
+    const path = new URL(url, 'https://example.invalid').pathname;
+    const route = /^\/(?:api\/)?(orders|users|accounts|customers|payments|login)(\/[^/]+)?\/?$/.exec(path);
+    if (route) return route[1] + (route[2] ? ' / item' : '');
+  } catch { /* Unknown route. */ }
+  return 'unlisted route';
+}
+
+function safeHeaders(headers: Record<string, string>) {
+  const safe: Record<string, string> = {};
+  const media = ['application/json', 'application/problem+json', 'application/merge-patch+json',
+    'application/octet-stream', 'text/plain', 'text/html', 'text/event-stream', '*/*'];
+  let left = 32;
+  for (const key in headers) {
+    if (--left < 0) break;
+    if (key.length > 32) continue;
+    const name = key.toLowerCase();
+    if (name !== 'content-type' && name !== 'accept') continue;
+    const value = headers[key];
+    if (typeof value !== 'string' || value.length > 128) continue;
+    const type = value.split(';', 1)[0].trim().toLowerCase();
+    if (media.includes(type)) safe[name] = type;
+  }
+  return safe;
+}
+
+/** Project only approved data properties. Do not invoke getters, serializers or walk unknown keys. */
+function preview(input: unknown): unknown {
+  let remaining = 48;
+  function visit(value: unknown, depth: number): unknown {
+    if (!value || typeof value !== 'object' || depth > 3 || types.isProxy(value)) return;
+    const read = (key: string) => {
+      const field = Object.getOwnPropertyDescriptor(value, key);
+      return field?.enumerable ? field.value : undefined;
+    };
+    if (Array.isArray(value)) {
+      const items = [];
+      for (let i = 0; i < Math.min(value.length, 5) && remaining > 0; i++) {
+        remaining--;
+        const item = visit(read(String(i)), depth + 1);
+        if (item !== undefined) items.push(item);
+      }
+      return items.length ? items : undefined;
+    }
+    const fields: Record<string, unknown> = {};
+    for (const key of ['success', 'status', 'state', 'quantity', 'count', 'page', 'data', 'items', 'result']) {
+      const item = read(key);
+      if (item === undefined) continue;
+      if (--remaining < 0) break;
+      if (key === 'success' && typeof item === 'boolean') fields[key] = item;
+      if ((key === 'status' || key === 'state') && typeof item === 'string' && item.length <= 16 &&
+          /^(pending|processing|active|inactive|draft|submitted|approved|rejected|completed|failed|cancelled|success|error)$/i.test(item)) {
+        fields[key] = item;
+      }
+      if (['quantity', 'count', 'page'].includes(key) && Number.isInteger(item) && item >= 0 && item <= 9999) fields[key] = item;
+      if (['data', 'items', 'result'].includes(key)) {
+        const child = visit(item, depth + 1);
+        if (child !== undefined) fields[key] = child;
+      }
+    }
+    return Object.keys(fields).length ? fields : undefined;
+  }
+  return visit(input, 0);
+}
+
+function requestPreview(options: FetchOptions, limit: number) {
+  try {
+    if (options.multipart || options.form) return 'Omitted: form or multipart';
+    if (options.data === undefined) return undefined;
+    if (!(limit > 0)) return 'Omitted: previews disabled';
+    if (types.isUint8Array(options.data) || typeof options.data !== 'object') return 'Omitted: unstructured or binary';
+    const safe = preview(options.data);
+    if (!safe) return 'Omitted: no approved fields';
+    return Buffer.byteLength(JSON.stringify(safe)) <= limit ? safe : 'Omitted: preview too large';
+  } catch { return 'Omitted: preview unavailable'; }
+}
+
+async function responsePreview(response: APIResponse, url: string, limit: number) {
+  const metadata: { headers?: Record<string, string>; destination?: string; bodyOmitted?: string } = {};
+  const omit = (bodyOmitted: string) => ({ metadata: { ...metadata, bodyOmitted }, preview: undefined });
+  try {
+    const headers = response.headers();
+    metadata.headers = safeHeaders(headers);
+    const submitted = url.length <= 4096 && URL.canParse(url) ? new URL(url) : undefined;
+    if (!submitted || !/^https?:$/.test(submitted.protocol)) return omit('Cannot verify submitted destination');
+    const final = response.url();
+    if (submitted.href !== final) return omit('Returned destination differs from submitted URL');
+    metadata.destination = 'Matches submitted URL';
+    if (!(limit > 0)) return omit('Response previews disabled');
+    if (!metadata.headers['content-type']?.endsWith('json')) return omit('Unsupported or non-JSON content');
+    if (headers['content-encoding'] || headers['transfer-encoding']) return omit('Encoded or streaming body');
+    const length = headers['content-length'];
+    if (!length || !/^[1-9]\d{0,8}$/.test(length)) return omit('Empty or unknown body length');
+    metadata.headers['content-length'] = length;
+    if (Number(length) > limit) return omit('Body exceeds collection limit');
+    const bytes = await response.body();
+    if (bytes.length !== Number(length)) return omit('Unexpected body length');
+    const safe = preview(JSON.parse(bytes.toString('utf8')));
+    return safe ? { metadata, preview: safe } : omit('No approved fields');
+  } catch { return omit('Invalid JSON or unavailable evidence'); }
 }

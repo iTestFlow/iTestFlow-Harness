@@ -43,11 +43,30 @@ Authorization header. Caller-owned credentials retain native redirect behavior.
 
 ## Evidence
 
-The `API operation` attachment records an opaque ID, method, duration, auth source,
-outcome, available status and a limited failure category. Payloads, headers, URLs
-and raw errors can contain secrets even after selected key masking. Their omission
-reduces debugging detail. The response remains readable by the caller. Restrict
-access to native artifacts and errors separately. See [reporting](../reporting.md).
+Open the API step inside the business step in Playwright or Allure. Match
+**Request details** to **Response details** or **Request error** by operation ID.
+The request shows the method, a fixed route label where recognized, auth source
+and a projection of submitted data. Context defaults and native serialization can
+change what reaches the server. Response details show available status, duration,
+outcome and selected media types or length. A returned 200 can still fail a business
+assertion. Check **Response body** for an unexpected state such as rejected.
+An uncertain write needs reconciliation even if the error category is unknown.
+
+Previews include only boolean success, known status/state labels and integer
+quantity/count/page values from 0 to 9999, including under data, items and result.
+They sample up to five array entries, three levels and 48 selected entries.
+Review those defaults against your confidentiality rules. Set `maxBodyLength: 0`
+to disable both previews or `redactResponseBody: true` to skip response collection.
+No setting enables raw payloads. Each JSON attachment is capped at 4 KiB.
+
+The helper only reads recognized JSON with a positive Content-Length up to
+16 KiB (lower with maxBodyLength), without transfer or content encoding, when
+the returned URL matches the absolute submitted URL. Relative URLs, separately
+added parameters or a changed redirect destination may prevent verification.
+Response details explain omitted bodies. No redirect history is inferred.
+Playwright can already have buffered the entire response. These limits apply
+to custom evidence only. Restrict access to native errors, traces, screenshots
+and third-party artifacts separately. See [reporting](../reporting.md).
 
 ## Upgrade or roll back
 

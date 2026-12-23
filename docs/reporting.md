@@ -484,9 +484,10 @@ Receipts distinguish configured/absent/placeholder/unresolved. Dynamic templates
 in normal Allure but cannot be statically extracted; capture keeps raw IDs, reports
 the limitation and does not rewrite config or verdicts.
 
-The current consumer API facade attaches [API operation](reference/api-replay.md) with
-an operation ID, method, status, timing and outcome. Its custom titles, logs and attachments
-omit URLs, credentials, payloads and exception text. Check older consumer copies.
+The [API attachments](reference/api-replay.md#evidence) pair Request details with
+Response details or Request error by operation ID. Response body shows approved
+JSON fields when eligible. Custom evidence excludes raw URLs, credentials and
+exception text. Review older copies and protect native artifacts separately.
 Other utilities redact selected headers/structured keys only. Arbitrary URLs/strings/errors,
 native actions, screenshots, traces, video and Allure artifacts are not comprehensively
 sanitized. Value-free titles protect titles only. Restrict access/retention, avoid

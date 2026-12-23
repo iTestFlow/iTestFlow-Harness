@@ -38,7 +38,7 @@ class, and make it the only place that driver is touched. Business classes recei
 facade via their constructor and never call the raw API.
 
 **Why:** the facade implements observability, redaction, and resilience once — a single
-bypass call produces an invisible, unredacted operation. The API facade reports outcomes and timing without copying payloads.
+bypass call produces an invisible, unredacted operation. The API facade reports outcomes and timing with bounded, approved JSON previews.
 
 ✅ `src/dbs/DbsUserManagement.ts` receives config, wires the facade, delegates everything:
 `constructor(dbConfig: DBConnectionConfig) { this.dbActions = new DbActions(dbConfig); }`
@@ -86,8 +86,8 @@ private async attachJson(name: string, payload: unknown): Promise<void> {
 
 ❌ `test.step('GET …', async (step) => { await step.attach('Response body', …); })`
 
-Preserve the API attachment `API operation` and the DB attachments `Query details`
-and `Query results`. Older API payload attachments are retired for safety.
+Preserve `Request details`, `Response details`, eligible `Response body` and
+`Request error` under each API step. Keep DB `Query details` and `Query results`.
 
 ## 5. Report best-effort: never throw from reporting, never swallow the real failure
 
@@ -105,8 +105,8 @@ Practice 15 extends this contract to process level in the lifecycle scripts.
 
 ## 6. Redact secrets before anything leaves the facade
 
-Limit API evidence to allowlisted operation metadata. Never attach or
-log URLs, headers, keys, bodies or raw errors, even when old callers set `redact: false`.
+Limit API evidence to approved metadata and constrained JSON fields. Never attach or
+log raw URLs, headers, credentials, payloads or errors, even when old callers set `redact: false`.
 Keep the DB facade’s selected key masking. Console tags name the subsystem
 (`UI`, `API`, `DB`, `Expect`). Use fixed transport categories or driver codes.
 
@@ -131,7 +131,7 @@ and `shouldConsoleLog` branch on it.
 > ❌ **Reporting anti-pattern:** unguarded reporting in `finally` can mask the
 > request outcome; unguarded `test.info()` breaks non-test callers, and reading a
 > response body twice loses the original observation. Keep reporting best-effort,
-> preserve the operation error and omit API bodies.
+> preserve the operation error and omit unsafe content.
 
 ## 8. Resolve options constructor → env var → project metadata, with safe defaults
 
@@ -175,8 +175,8 @@ readable as plain business prose. ✅ `DbActions.redactDeep()` (recursion, depth
 
 ## 10. Bound every attached payload
 
-Limit API evidence to fixed metadata fields. Never read
-API bodies for reporting. Clip DB attachments at `maxBodyLength` with a truncation
+Bound API previews by size, depth and entry count. Verify the final destination,
+JSON type, encoding and length before reading response bodies. Clip DB attachments at `maxBodyLength` with a truncation
 notice. Avoid re-transferring or serializing large driver results.
 
 ## 11. Own the resource lifecycle: lazy open, idempotent close
@@ -467,9 +467,9 @@ sourcing of env config, secrets, and JSON test data →
 - [ ] Every operation routed through a named `test.step` via `dispatch` with the in-test guard
 - [ ] Attachments via `test.info().attach()` inside the step body — never `step.attach()`; established attachment names preserved
 - [ ] Reporting catches use `Logger.warn` and the operation rethrows its original failure after reporting
-- [ ] API metadata only, other payloads redacted by default; practice 20's native artifact, URL and error limitations accurately documented; no private telemetry interception
+- [ ] API metadata and bounded approved previews, other payloads redacted by default; practice 20's native artifact, URL and error limitations accurately documented; no private telemetry interception
 - [ ] Works (minus attachments) outside a running test — `test.info()` probed in try/catch, never assumed
-- [ ] Options resolve constructor → env var → project metadata, every knob defaulted; bound metadata and clip any DB payloads
+- [ ] Options resolve constructor → env var → project metadata, every knob defaulted; bound API previews and clip any DB payloads
 - [ ] Stateful resources: lazy single-flight open, idempotent `close()`, lifecycle steps reported
 - [ ] No per-run state on facades: no log buffers, no `getLogs()`, no `fs` persistence — the Allure report is the log
 - [ ] Class and methods carry JSDoc; rewrites preserve the facade surface (step-title format, attachment names/order, verb signatures) — verified by diffing old vs new Allure reports

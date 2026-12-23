@@ -34,7 +34,7 @@ Use environment references for credentials. Keep private manual sources, populat
 consumer knowledge and all runtime evidence out of the public package. Public research
 uses repository-relative paths, never local account, machine or temporary paths.
 
-The starter API helper reports allowlisted operation metadata. DB utilities redact selected keys.
+The starter API helper reports allowlisted metadata and [bounded JSON previews](docs/reference/api-replay.md#evidence). DB utilities redact selected keys.
 They do not comprehensively sanitize URLs, arbitrary strings, copied errors, native
 action/assertion data, traces, screenshots, videos or underlying Allure artifacts.
 Value-free assertion titles protect titles only. Prefer disposable test credentials
