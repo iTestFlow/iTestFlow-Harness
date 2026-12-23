@@ -80,6 +80,8 @@ export class ApiActions {
   private async dispatch(method: string, url: string, input: FetchOptions = {}): Promise<APIResponse> {
     if (providers.getStore()?.has(this)) throw new Error('Recursive bearer token provider');
     const options = { ...input, headers: { ...input.headers } };
+    // Playwright can apply a descriptor's URL after the positional URL.
+    if ('url' in options && options.url !== url) throw new Error('Conflicting options.url and positional URL');
     const names = Object.keys(options.headers).map(name => name.toLowerCase());
     const explicit = names.includes('authorization');
     const provider = !explicit && !!this.options.bearerTokenProvider;

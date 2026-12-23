@@ -205,6 +205,31 @@ async function nativeChecks(t, ApiActions, request, root) {
       assert.equal(result.status(), send ? 200 : 401);
     }
     const ctx = await context({maxRedirects: 10});
+    await t.test('a descriptor cannot override a relative or absolute bearer destination', async () => {
+      let acquisitions = 0;
+      const paths = ['/200', baseURL + '/200'];
+      const clients = paths.map(() => new ApiActions(ctx, {bearerTokenProvider: async () => {
+        acquisitions++;
+        return 'synthetic';
+      }}));
+      const descriptor = {url: foreign + '/other', data: {order: 42}, maxRetries: 0, maxRedirects: 0};
+      const before = counts();
+      const results = await Promise.allSettled(paths.map((path, i) => post(clients[i], path, descriptor)));
+      assert.equal(escaped.length, 0);
+      assert.equal(acquisitions, 0);
+      assert.deepEqual(counts().map((n, i) => n - before[i]), [2, 0, 0, 0]);
+      for (const result of results) {
+        assert.equal(result.status, 'rejected');
+        assert.match(result.reason.message, /options.url/);
+      }
+      for (const [i, path] of paths.entries()) {
+        await check([1, 1, 1, 0], () => post(clients[i], path, {data: descriptor.data}));
+        assert.equal(seen.at(-1).path, '/200');
+        assert.equal(seen.at(-1).auth, 'Bearer synthetic');
+        assert.equal(seen.at(-1).body, '{"order":42}');
+      }
+      assert.equal(escaped.length, 0);
+    });
     const ordinary = new ApiActions(ctx);
     const redirected = await check([1, 1, 2, 0], () => post(ordinary, '/same', {maxRedirects: 1}));
     assert.equal(redirected.status(), 401);
