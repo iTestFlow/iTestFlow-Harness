@@ -142,7 +142,7 @@ export class ApiActions {
             const result = { operationId, status, durationMs, outcome };
             if (response) {
               const details = await responsePreview(response, options.params === undefined ? url : undefined,
-                this.options.redactResponseBody ? 0 : limit);
+                this.options.redactResponseBody ? 0 : limit, provider ? status : undefined);
               await attach(info, 'Response details', { ...result, ...details.metadata });
               if (details.preview) await attach(info, 'Response body', details.preview);
             } else {
@@ -295,12 +295,15 @@ function requestPreview(options: FetchOptions, limit: number) {
   } catch { return 'Omitted: preview unavailable'; }
 }
 
-async function responsePreview(response: APIResponse, url: string | undefined, limit: number) {
-  const metadata: { headers?: Record<string, string>; destination?: string; bodyOmitted?: string } = {};
+async function responsePreview(response: APIResponse, url: string | undefined, limit: number, providerStatus?: number) {
+  const metadata: { headers?: Record<string, string>; destination?: string; redirect?: string; bodyOmitted?: string } = {};
   const omit = (bodyOmitted: string) => ({ metadata: { ...metadata, bodyOmitted }, preview: undefined });
   try {
     const headers = response.headers();
     metadata.headers = safeHeaders(headers);
+    if (providerStatus && [301, 302, 303, 307, 308].includes(providerStatus) && headers.location) {
+      metadata.redirect = 'Redirect received but not followed. Automatic redirects are disabled for provider-managed bearer authentication.';
+    }
     if (url === undefined) return omit('Cannot verify submitted destination with separate params');
     const submitted = url.length <= 4096 && URL.canParse(url) ? new URL(url) : undefined;
     if (!submitted || !/^https?:$/.test(submitted.protocol)) return omit('Cannot verify submitted destination');

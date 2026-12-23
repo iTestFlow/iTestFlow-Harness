@@ -139,8 +139,34 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(await api.get('/'), original);
     await assert.rejects(api.post('/'), e => e === error);
     assert.equal(calls.length, 4);
+    const redirect = {...response(307), headers: () => ({location: marker})};
+    const managed = sequence([redirect], {bearerTokenProvider: async () => marker});
+    assert.equal(await managed.api.get('/'), redirect);
+    assert.equal(managed.calls.length, 1);
     const unreadable = {status() { throw error; }};
     assert.equal(await sequence([unreadable]).api.get('/'), unreadable);
+  });
+
+  await t.test('only provider redirect statuses with Location explain the disabled redirect', async t => {
+    let details;
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+      if (name === 'Response details') details = JSON.parse(body);
+    }}));
+    t.mock.method(runner, 'step', (_, body) => body());
+    for (const status of [301,302,303,307,308,300,304,200,503]) {
+      for (const provider of [true,false]) {
+        for (const location of ['private-marker', undefined]) {
+          details = undefined;
+          const original = {...response(status), headers: () => ({location})};
+          const {api, calls} = sequence([original], provider ? {bearerTokenProvider: async () => 'synthetic'} : {});
+          assert.equal(await api.get('/orders', {maxRedirects:0}), original);
+          assert.equal(calls.length, 1);
+          assert.equal(details.status, status);
+          assert.equal(!!details.redirect, provider && !!location && [301,302,303,307,308].includes(status));
+          assert(!JSON.stringify(details).includes('private-marker'));
+        }
+      }
+    }
   });
 
   await t.test('preview eligibility is checked before reading, and report copies stay bounded', async t => {

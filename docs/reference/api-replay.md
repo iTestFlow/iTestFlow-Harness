@@ -41,6 +41,11 @@ and per-test overrides at creation. Do not combine a provider with native Basic
 or other inherited credentials. Preemptive Basic can replace even an explicit
 Authorization header. Caller-owned credentials retain native redirect behavior.
 
+For explicit redirect tests, use native `maxRedirects: 0` and assert the documented
+status. For provider-managed bearer requests, **Response details** explains why
+a 301, 302, 303, 307 or 308 with Location was returned without following it.
+This describes client behavior. Check the application contract before reporting a defect.
+
 ## Evidence
 
 Open the API step inside the business step in Playwright or Allure. Match

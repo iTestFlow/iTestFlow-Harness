@@ -116,7 +116,10 @@ UI-specific checks and owned cleanup retain their existing criteria.
 Follow the [consumer API guide](../../../../docs/reference/api-replay.md).
 Use native request options. Preserve expected negative responses with
 `failOnStatusCode: false` and verify the exact status and business result.
-Never retry a failed operation to pass an assertion.
+Use native `maxRedirects: 0` for explicit redirect tests. Provider-managed bearer
+requests already stop at redirects. Check the contract before calling this a defect.
+Verify business results even on HTTP 200. Never silently change endpoints, accept
+extra statuses, weaken assertions or retry a failed operation to make a test pass.
 
 ## 4. The constructor wires the facade — methods never touch the raw client
 
