@@ -31,7 +31,7 @@ machine-usable verdict. Two iron rules borrowed from the adversarial-review cont
 
 For API changes inspect the actual consumer helper, context and call sites against
 the [consumer API guide](../../../docs/reference/api-replay.md). Check credential
-origins, native challenges, redirects, single dispatch, negative assertions and
+origins, native challenges, redirects, bounded bearer recovery, documented success data, rejection codes, required details and
 safe evidence. Distinguish explicit retry tests and
 bounded state polling from hidden recovery. Require two retry-free runs.
 

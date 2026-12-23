@@ -80,7 +80,7 @@ CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright tes
 ## API calls and upgrades
 
 Verify native request credentials, headers and allowed origins before use. Avoid
-HTTP Basic challenge authentication. ApiActions adds no retries. Native retries and redirects remain consumer-owned. Assert the actual
+HTTP Basic challenge authentication. Only verified provider 401s trigger one authentication repeat. Native retries and redirects remain consumer-owned. Assert the actual
 response and use `failOnStatusCode: false` for expected negative responses.
 Match `Request details` with `Response details` or `Request error` by operation ID and reconcile uncertain writes.
 Setup skips existing starter files. Follow the installed migration guide at

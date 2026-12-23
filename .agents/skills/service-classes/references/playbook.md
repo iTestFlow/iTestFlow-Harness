@@ -114,10 +114,13 @@ facade, paired test data and test-local output state. API/DB setup, GUI journeys
 UI-specific checks and owned cleanup retain their existing criteria.
 
 Follow the [consumer API guide](../../../../docs/reference/api-replay.md).
+For new starter-style services prefer absolute URLs built from the existing
+authoritative API base, following ApisUserManagement. Never hardcode or duplicate
+configuration. Respect established consumer conventions, including relative URLs.
 Use native request options. Preserve expected negative responses with
 `failOnStatusCode: false` and verify the exact status and business result.
-Use native `maxRedirects: 0` for explicit redirect tests. Provider-managed bearer
-requests already stop at redirects. Check the contract before calling this a defect.
+Use native `maxRedirects: 0` for explicit redirect tests. Use it also for sensitive payloads
+or credentials. Native redirects apply to provider requests. Check the contract before calling this a defect.
 Verify business results even on HTTP 200. Never silently change endpoints, accept
 extra statuses, weaken assertions or retry a failed operation to make a test pass.
 

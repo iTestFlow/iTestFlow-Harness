@@ -36,17 +36,17 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     return {api, calls};
   }
 
-  await t.test('every verb returns the original result even if another send would succeed', async () => {
+  await t.test('every verb recovers a verified provider 401 once and preserves other results', async () => {
     for (const verb of ['get', 'post', 'put', 'patch', 'delete', 'head', 'fetch']) {
-      for (const status of [401, 403, 429, 500, 503]) {
+      for (const status of [401, 403, 429, 500, 502, 503, 504]) {
         let acquisitions = 0;
-        const original = response(status);
-        const {api, calls} = sequence([original, response(200)], {bearerTokenProvider: async () => String(++acquisitions)});
-        const result = await api[verb]('/', {headers: {'Idempotency-Key': 'synthetic'}, failOnStatusCode: false});
-        assert.equal(result, original);
+        const original = response(status), second = response(200);
+        const {api, calls} = sequence([original, second], {bearerTokenProvider: async () => String(++acquisitions)});
+        const result = await api[verb]('/', {maxRedirects:0, headers: {'Idempotency-Key': 'synthetic'}, failOnStatusCode: false});
+        assert.equal(result, status === 401 ? second : original);
         assert.equal(await result.text(), 'readable');
-        assert.equal(calls.length, 1);
-        assert.equal(acquisitions, 1);
+        assert.equal(calls.length, status === 401 ? 2 : 1);
+        assert.equal(acquisitions, calls.length);
         assert.equal(calls[0].headers['Idempotency-Key'], 'synthetic');
         assert.equal(calls[0].maxRetries, undefined);
         assert.equal(calls[0].maxRedirects, 0);
@@ -60,20 +60,20 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     let acquisitions = 0;
     const api = new ApiActions({async fetch(url, {headers}) {
       tokens.push(headers.authorization ?? headers.aUtHoRiZaTiOn);
-      if (url.endsWith('/late')) { entered.resolve(); return late.promise; }
-      return response(url.endsWith('/ok') ? 200 : 401);
+      if (url.endsWith('/late') && headers.authorization === 'Bearer 1') { entered.resolve(); return late.promise; }
+      return response(headers.authorization === 'Bearer 2' ? 200 : 401);
     }}, {bearerTokenProvider: async () => String(++acquisitions)});
     assert.equal(acquisitions, 0);
-    const pending = api.post('/late');
+    const pending = api.post('/late', {maxRedirects:0});
     await entered.promise;
-    assert.equal((await api.get('/expired')).status(), 401);
-    assert.equal(acquisitions, 1);
+    assert.equal((await api.get('/expired', {maxRedirects:0})).status(), 200);
+    assert.equal(acquisitions, 2);
     await api.get('/ok');
     late.resolve(response(401));
-    assert.equal((await pending).status(), 401);
+    assert.equal((await pending).status(), 200);
     assert.equal((await api.post('/negative', {headers: {aUtHoRiZaTiOn: 'explicit'}})).status(), 401);
     await api.get('/ok');
-    assert.deepEqual(tokens, ['Bearer 1', 'Bearer 1', 'Bearer 2', 'explicit', 'Bearer 2']);
+    assert.deepEqual(tokens, ['Bearer 1', 'Bearer 1', 'Bearer 2', 'Bearer 2', 'Bearer 2', 'explicit', 'Bearer 2']);
     assert.equal(acquisitions, 2);
     const other = sequence([response(200)], {bearerTokenProvider: async () => 'other'});
     await other.api.get('/');
@@ -147,26 +147,64 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(await sequence([unreadable]).api.get('/'), unreadable);
   });
 
-  await t.test('only provider redirect statuses with Location explain the disabled redirect', async t => {
-    let details;
+  await t.test('concurrent 401s share one replacement and a second rejection stops', async () => {
+    let tokens = 0;
+    const second = response(401);
+    const {api,calls} = sequence([response(401),response(401),second,second,response(200)],
+      {bearerTokenProvider:async () => String(++tokens)});
+    const url = 'https://service.test/orders';
+    const results = await Promise.all([api.get(url,{maxRedirects:0}),api.post(url,{maxRedirects:0})]);
+    assert.deepEqual(results,[second,second]);
+    assert.equal(tokens,2);
+    await api.get(url);
+    assert.deepEqual(calls.map(c=>c.headers.authorization),['Bearer 1','Bearer 1','Bearer 2','Bearer 2','Bearer 3']);
+  });
+
+  await t.test('concurrent unverified 401s expire only their own generation', async t => {
+    const details = [], late = Promise.withResolvers(), entered = Promise.withResolvers();
     t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
-      if (name === 'Response details') details = JSON.parse(body);
+      if (name === 'Response details') details.push(JSON.parse(body));
     }}));
     t.mock.method(runner, 'step', (_, body) => body());
-    for (const status of [301,302,303,307,308,300,304,200,503]) {
-      for (const provider of [true,false]) {
-        for (const location of ['private-marker', undefined]) {
-          details = undefined;
-          const original = {...response(status), headers: () => ({location})};
-          const {api, calls} = sequence([original], provider ? {bearerTokenProvider: async () => 'synthetic'} : {});
-          assert.equal(await api.get('/orders', {maxRedirects:0}), original);
-          assert.equal(calls.length, 1);
-          assert.equal(details.status, status);
-          assert.equal(!!details.redirect, provider && !!location && [301,302,303,307,308].includes(status));
-          assert(!JSON.stringify(details).includes('private-marker'));
-        }
-      }
-    }
+    let tokens = 0, sends = 0;
+    const api = new ApiActions({async fetch(path, {headers}) {
+      sends++;
+      if (path === '/late') { entered.resolve(); return late.promise; }
+      return response(headers.authorization === 'Bearer 1' ? 401 : 200);
+    }}, {bearerTokenProvider:async () => String(++tokens)});
+    const pending = api.get('/late');
+    await entered.promise;
+    const pair = await Promise.all([api.post('/a'),api.get('/b')]);
+    assert.deepEqual(pair.map(r=>r.status()),[401,401]);
+    assert.deepEqual([tokens,sends],[1,3]);
+    await Promise.all([api.get('/new'),api.get('/new')]);
+    const original = response(401);
+    late.resolve(original);
+    assert.equal(await pending,original);
+    assert.match(details.at(-1).authentication,/no longer current/);
+    assert.equal((await api.get('/check')).status(),200);
+    assert.deepEqual([tokens,sends],[2,6]);
+  });
+
+  await t.test('late rejection shares a failed refresh even after an independent login', async () => {
+    const delayed = Promise.withResolvers(), entered = Promise.withResolvers();
+    const error = new Error('refresh failed');
+    let acquisitions = 0, sends = 0;
+    const api = new ApiActions({async fetch(url) {
+      sends++;
+      if (url === '/late') { entered.resolve(); return delayed.promise; }
+      return response(url === '/fast' ? 401 : 200);
+    }}, {bearerTokenProvider:async () => {
+      if (++acquisitions === 2) throw error;
+      return String(acquisitions);
+    }});
+    const late = api.get('/late',{maxRedirects:0});
+    await entered.promise;
+    await assert.rejects(api.get('/fast',{maxRedirects:0}), e=>e===error);
+    await api.get('/new');
+    delayed.resolve(response(401));
+    await assert.rejects(late,e=>e===error);
+    assert.deepEqual([acquisitions,sends],[3,3]);
   });
 
   await t.test('preview eligibility is checked before reading, and report copies stay bounded', async t => {
@@ -248,6 +286,82 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 });
 
 async function nativeChecks(t, ApiActions, request, root) {
+  await t.test('native redirect destinations, payment effects and verified bearer recovery', async t => {
+    const sent = [], targets = [];
+    let effects = 0, tokens = 0, fetches = 0;
+    async function listen(handler) {
+      const server = createServer(handler);
+      await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+      t.after(() => server.close());
+      return 'http://127.0.0.1:' + server.address().port;
+    }
+    async function target(req,res) {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      targets.push([req.method, body, req.headers.authorization, req.headers['x-api-key']]);
+      res.writeHead(401);
+      res.end();
+    }
+    const foreign = await listen(target);
+    const base = await listen((req,res) => {
+      if (req.url === '/target') return target(req,res);
+      req.resume();
+      sent.push(req.url);
+      if (req.url.startsWith('/pay')) {
+        if (req.method === 'POST') effects++;
+        res.writeHead(Number(req.url.slice(-3)), {Location:req.url.includes('cross') ? foreign : '/target'});
+      } else if (req.url === '/deny' || sent.filter(url=>url===req.url).length === 1) res.statusCode = 401;
+      res.end();
+    });
+    const ctx = await request.newContext({baseURL:base});
+    t.after(() => ctx.dispose());
+    const client = () => new ApiActions({fetch(...args) { fetches++; return ctx.fetch(...args); }},
+      {bearerTokenProvider:async () => String(++tokens)});
+    const api = client();
+    for (const method of ['GET','POST']) for (const code of [307,308]) for (const dest of ['same','cross']) {
+      for (const maxRedirects of [undefined,0,1]) {
+        const before = [fetches,sent.length,targets.length,effects];
+        const r = await api.fetch(base+'/pay/'+dest+'/'+code,{method,maxRedirects,
+          headers:{'X-API-Key':'synthetic'},data:method==='POST'?'fixture':undefined});
+        assert.equal(r.status(),maxRedirects===0 ? code : 401);
+        assert.deepEqual([fetches,sent.length,targets.length,effects].map((n,i)=>n-before[i]),
+          [1,1,maxRedirects===0?0:1,method==='POST'?1:0]);
+        if (maxRedirects!==0) assert.deepEqual(targets.at(-1),
+          [method,method==='POST'?'fixture':'',dest==='same'?'Bearer 1':undefined,'synthetic']);
+        assert.equal(tokens,1);
+      }
+    }
+    for (const [i,params] of [undefined,'',new URLSearchParams(),{x:'a b',z:1},'x=a%20b&x=2',new URLSearchParams('x=a+b&x=2')].entries()) {
+      const before = fetches;
+      assert.equal((await api.get(base+'/orders/'+i+'?x=1%20a',{params})).status(),200);
+      assert.equal(fetches-before,2);
+      assert.equal(sent.at(-1),sent.at(-2));
+    }
+    const relative = client();
+    assert.equal((await relative.post('/relative',{maxRedirects:0})).status(),200);
+    let cached = tokens;
+    for (const path of ['/root?x=1','path?x=1']) {
+      const before = fetches;
+      assert.equal((await relative.get(path)).status(),401);
+      assert.equal(fetches-before,1);
+      assert.equal(tokens,cached);
+      assert.equal((await relative.get(path)).status(),200);
+      assert.equal(fetches-before,2);
+      assert.equal(tokens,++cached);
+    }
+    const prior = [fetches, sent.length, targets.length, effects];
+    assert.equal((await relative.post('/pay/cross/307')).status(),401);
+    assert.equal(tokens,cached);
+    assert.equal((await relative.get('/root?x=1')).status(),200);
+    assert.equal(tokens,cached+1);
+    assert.deepEqual([fetches,sent.length,targets.length,effects].map((n,i)=>n-prior[i]),[2,2,1,1]);
+    const before = fetches;
+    await assert.rejects(api.get(base+'/deny',{failOnStatusCode:true}),/401/);
+    assert.equal(fetches-before,1);
+    assert.equal((await api.get(base+'/deny')).status(),401);
+    assert.equal(fetches-before,3);
+  });
+
   await t.test('native challenge, refusal, redirects, context defaults and lost payments on loopback', async t => {
     const seen = [], escaped = [], effects = [];
     let invocations = 0, native = 0, foreign;
@@ -342,12 +456,12 @@ async function nativeChecks(t, ApiActions, request, root) {
     await post(inherited, '/basic', {headers: {aUtHoRiZaTiOn: 'Bearer explicit'}});
     assert.equal(seen.at(-1).auth, 'Bearer explicit');
     const api = new ApiActions(ctx, {bearerTokenProvider: async () => 'synthetic'});
-    for (const path of ['/same', '/cross', '/401', '/429', '/500', '/503']) {
-      const r = await check([1, 1, 1, 0], () => post(api, path));
+    for (const path of ['/same', '/cross', '/429', '/500', '/503']) {
+      const r = await check([1, 1, 1, 0], () => post(api, path, {maxRedirects:0}));
       assert.equal(r.status(), Number(path.slice(1)) || 307);
       assert.equal(await r.text(), 'synthetic reply');
     }
-    for (const input of [{maxRedirects: 1}, {headers: {hOsT: 'other.test'}}]) {
+    for (const input of [{headers: {hOsT: 'other.test'}}]) {
       await check([1, 0, 0, 0], () => assert.rejects(post(api, '/basic', input)));
     }
     await check([1, 0, 0, 0], () => assert.rejects(post(api, foreign), /origin/));

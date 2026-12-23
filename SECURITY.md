@@ -20,7 +20,9 @@ The optional Claude Code and Codex hooks are advisory and fail open. Host sandbo
 and permissions govern execution. The harness ships browser, API and database
 runtimes for manual execution and automation exploration. The example API/DB utilities
 serve generated Playwright code and provide no sandbox. Review capture and retry
-behavior before using real systems. ApiActions never calls fetch twice. Native retries and redirects still apply. Native HTTP Basic
+behavior before using real systems. ApiActions can repeat a provider-authenticated operation once after a verified 401.
+A changed or unverifiable destination blocks recovery. Only a confirmed different destination preserves the matching token.
+Use `maxRedirects: 0` to prevent forwarding sensitive headers and bodies. Native retries and redirects still apply. Native HTTP Basic
 challenge authentication can resend writes even with retries and redirects off.
 Verify credential options, default headers and origins at context creation.
 Reconcile uncertain writes before any subsequent action. Existing copied

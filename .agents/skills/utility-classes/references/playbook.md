@@ -2,9 +2,9 @@
 
 Inspect existing consumer helpers and callers first. The installed examples are the
 reference for new work. Consumer copies can differ. For API changes use the
-[consumer API guide](../../../../docs/reference/api-replay.md). Send once and preserve
-the native response or exception. A returned provider 401 invalidates only its
-own token generation. Acquisition belongs to the next independent operation.
+[consumer API guide](../../../../docs/reference/api-replay.md). Preserve native outcomes and redirects. Only a returned provider 401 at a verified
+original destination permits one repeat with replacement credentials. An unverifiable
+401 expires only its matching generation. A confirmed different destination preserves it.
 
 The root-level `global-setup.ts` / `global-teardown.ts`
 lifecycle scripts are honorary members of this layer — practices 14–17. (Legacy patterns
@@ -170,7 +170,7 @@ fixtures may own technical lifecycle handling through existing exceptions.
 
 **Why:** concentrating complexity in one reviewed, JSDoc'd layer keeps every other file
 readable as plain business prose. ✅ `DbActions.redactDeep()` (recursion, depth cap),
-`ApiActions.dispatch()` (single dispatch and token invalidation). ❌ The same constructs in
+`ApiActions.dispatch()` (bounded bearer recovery and token invalidation). ❌ The same constructs in
 `src/pages/LoginPage.ts` or a spec file.
 
 ## 10. Bound every attached payload

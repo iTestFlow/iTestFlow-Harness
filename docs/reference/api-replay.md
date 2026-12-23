@@ -1,8 +1,7 @@
 # Consumer API operations
 
-Each ApiActions call invokes native fetch at most once and returns the original
-response or exception. The helper does not retry a 401, 429, 500, 503, timeout
-or disconnect. An idempotency key passes through like other
+ApiActions returns the native response or exception, with one bounded provider
+401 recovery described below. It never retries 429, 5xx, timeouts or disconnects. An idempotency key passes through like other
 headers. A lost payment reply leaves the effect uncertain. Reconcile application
 state before any other action. This guide applies to generated Playwright code.
 The [direct execution runtime](api.md) is separate.
@@ -11,8 +10,11 @@ The [direct execution runtime](api.md) is separate.
 
 Use one instance per trusted origin, identity and environment. A bearer provider
 runs lazily. Concurrent callers share its promise, including failure. A returned
-401 invalidates only the token used for that call. The next independent operation
-may acquire a new token. Use a separate client for acquisition. Explicit
+401 from a verified original destination invalidates only the matching generation.
+The helper repeats the original call once with a replacement or newer cached
+token, including POST. It returns the second response, even another 401, and
+expires that rejected generation when verified. Both attempts share an operation
+ID and appear in separate steps. Use a separate client for acquisition. Explicit
 per-call Authorization in any casing takes precedence and leaves the cache alone.
 
 Native `failOnStatusCode` settings apply. A thrown HTTP error supplies no response
@@ -23,17 +25,39 @@ Only poll safe reads for documented asynchronous state, with a deadline and
 explicit pending states. Surface unexpected failures immediately. Test retry
 behavior explicitly only when the source case requires it.
 
+HTTP 401 means the request was not applied and permits replacement credentials.
+A gateway that rejects after a write can cause duplicate effects. A redirected
+401 can belong to another resource. Response details explains skipped recovery.
+
+| Destination on provider 401 | Cache | Repeat |
+| --- | --- | --- |
+| Verified original | Expire only the matching generation | Once, unless already recovering |
+| Confirmed different | Preserve | Never |
+| Unverifiable | Expire only the matching generation | Never |
+
+Explicit per-call `maxRedirects: 0` establishes that Playwright did not follow a
+redirect. Otherwise the helper compares the final URL with the submitted absolute
+URL including native query parameters. Matching endpoints cannot rule out an
+intermediate redirect back to the same URL. Playwright exposes no context base
+URL getter. Relative calls with redirects enabled therefore return the first
+401 and acquire a fresh token on the next independent call if needed. An unrelated
+redirect can cost one unnecessary token acquisition.
+
+For new starter-style services, build absolute endpoints from the existing
+authoritative API base as in ApisUserManagement. Keep established relative
+conventions in existing projects. Never duplicate configuration or infer the
+original origin from a returned URL.
+
 ## Native transport
 
 Consumer settings control native retries, redirects and HTTP authentication.
 One dispatch can result in multiple transmissions. With Playwright 1.63.0 a
 Basic challenge sent two POSTs despite zero retries and redirects. For strict
-single transmission use a plain context without challenge credentials or retry
+single transmission omit the provider, use a plain context without challenge credentials or retry
 wrappers and set `maxRetries: 0, maxRedirects: 0`. If explicitly authorized, use
 preemptive Basic only for its exact origin. Never enable it globally.
 
-When ApiActions supplies a bearer token it disables redirects and rejects positive
-redirect limits and per-call Host overrides. Choose a trusted first destination.
+Provider requests reject per-call Host overrides. Choose a trusted first destination.
 Use either relative URLs on the context base or absolute URLs on one origin per
 provider instance. Native request contexts expose no public getter for effective
 credentials or default headers. Check inherited Host and Authorization headers
@@ -41,10 +65,10 @@ and per-test overrides at creation. Do not combine a provider with native Basic
 or other inherited credentials. Preemptive Basic can replace even an explicit
 Authorization header. Caller-owned credentials retain native redirect behavior.
 
-For explicit redirect tests, use native `maxRedirects: 0` and assert the documented
-status. For provider-managed bearer requests, **Response details** explains why
-a 301, 302, 303, 307 or 308 with Location was returned without following it.
-This describes client behavior. Check the application contract before reporting a defect.
+Playwright controls redirects for all requests. In 1.63.0, cross-origin 307/308
+stripped Authorization but forwarded a custom API key and the POST body.
+Consumer versions may differ. Set `maxRedirects: 0` for sensitive credentials,
+payloads or explicit redirect tests. Assert the documented status.
 
 ## Evidence
 

@@ -83,9 +83,10 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
   assert.equal((await api.post(url, { data: { fixture: marker } })).status(), 401);
   assert.equal(tokens, 1);
   assert.equal((await api.get(url)).status(), 200);
-  assert.equal(tokens, 2); // Only the independent GET acquires another token.
+  assert.equal(tokens, 2); // The unverified 401 expires the token without repeating the POST.
   const evidence = test.info().attachments.filter(item => item.name === 'Response details').map(item => item.body!.toString());
   assert.equal(evidence.length, 2);
+  assert.match(JSON.parse(evidence[0]).authentication, /could not be verified/);
   assert(!evidence.join('').includes(marker));
   assert.deepEqual(evidence.map(item => JSON.parse(item).status), [401, 200]);
 

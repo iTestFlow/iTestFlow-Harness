@@ -14,6 +14,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   cpSync(join(packageRoot, 'examples/src'), join(root, 'src'), {recursive: true});
   const marker = 'confidential-fixture-marker';
   const sent = [], authenticated = [];
+  let applied = 0;
   async function listen(handler) {
     const server = createServer(handler);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -30,6 +31,16 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     const path = new URL(req.url, 'http://localhost').pathname;
     sent.push(path);
     if (req.headers.authorization === 'Bearer ' + marker) authenticated.push(path);
+    if (path === '/redirected') {
+      res.writeHead(307, {location:'/denied?' + marker});
+      return res.end();
+    }
+    if (path === '/denied') { res.writeHead(401); return res.end(); }
+    if (path === '/charge') {
+      if (sent.filter(p => p === path).length === 1) res.statusCode = 401;
+      else applied++;
+      return res.end();
+    }
     if (path === '/payments') return res.destroy();
     if (['/same','/cross','/managed','/managed-local'].includes(path)) {
       res.writeHead(307, {location: (path === '/same' || path === '/managed-local' ? '/final' : foreign) + '?' + marker});
@@ -45,7 +56,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
       'Set-Cookie': 'fixture=' + marker, 'X-Private': marker});
     res.end(body);
   });
-  writeFileSync(join(root, 'playwright.config.cjs'), `module.exports = {workers:1, retries:0,
+  writeFileSync(join(root, 'playwright.config.cjs'), `module.exports = {workers:1, retries:0, use:{baseURL:process.env.PROOF_URL},
     reporter:[['json',{outputFile:'native.json'}],['allure-playwright',{resultsDir:'allure-results'}]]};`);
   writeFileSync(join(root, 'report.spec.ts'), `
     import {test, expect} from '@playwright/test';
@@ -67,9 +78,20 @@ test('Playwright and Allure correlate safe API previews with the correct busines
         }
         let acquisitions = 0;
         const managed = new ApiActions(request, {bearerTokenProvider:async () => { acquisitions++; return marker; }});
-        expect((await managed.get(base + '/managed-local')).status()).toBe(307);
-        expect((await managed.get(base + '/managed')).status()).toBe(307);
+        expect((await managed.get(base + '/managed-local', {maxRedirects:0})).status()).toBe(307);
+        expect((await managed.get(base + '/managed', {maxRedirects:0})).status()).toBe(307);
+        expect((await managed.post(base + '/redirected')).status()).toBe(401);
         expect(acquisitions).toBe(1);
+        await allure.step('Pay with refreshed credentials', async () => {
+          expect((await managed.post(base + '/charge', {data:{quantity:1}})).status()).toBe(200);
+          expect(acquisitions).toBe(2);
+        });
+        expect((await managed.get(base + '/denied')).status()).toBe(401);
+        expect(acquisitions).toBe(3);
+      });
+      await allure.step('Check unverified destination', async () => {
+        const relative = new ApiActions(request, {bearerTokenProvider:async () => marker});
+        expect((await relative.post('/denied')).status()).toBe(401);
       });
       await allure.step('Check lost payment reply', async () => {
         await expect(api.post(base + '/payments')).rejects.toThrow();
@@ -96,15 +118,16 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   assert.match(stripVTControlCharacters(results[1].error.message), /rejected/);
   assert(!JSON.stringify(results.map(r => [r.stdout,r.stderr])).includes(marker));
   assert.deepEqual(sent.sort(), ['/customers','/login','/busy','/large','/binary','/broken','/text','/same',
-    '/final','/cross','foreign','/managed-local','/managed','/payments','/orders'].sort());
+    '/final','/cross','foreign','/managed-local','/managed','/redirected','/denied','/charge','/charge','/denied','/denied','/denied','/payments','/orders'].sort());
 
-  assert.deepEqual(authenticated, ['/login', '/managed-local', '/managed']);
+  assert.deepEqual(authenticated, ['/login', '/managed-local', '/managed', '/redirected', '/denied', '/charge', '/charge', '/denied', '/denied', '/denied']);
+  assert.equal(applied,1);
   const dir = join(root,'allure-results');
   const reports = readdirSync(dir).filter(f => f.endsWith('-result.json')).map(f => JSON.parse(readFileSync(join(dir,f),'utf8')));
   const steps = reports.flatMap(r => r.steps).flatMap(s => s.steps ?? []).flatMap(s => [s, ...s.steps ?? []]);
-  const operations = steps.filter(s => / API [a-f0-9-]{36}$/.test(s.name));
-  assert.equal(operations.length, 13);
-  const ids = new Set(), omitted = [];
+  const operations = steps.filter(s => / API [a-f0-9-]{36}/.test(s.name));
+  assert.equal(operations.length, 19);
+  const ids = new Set(), omitted = [], recovery = [];
   for (const step of operations) {
     const attachments = [...step.attachments, ...step.steps.flatMap(child => child.attachments)];
     const names = attachments.map(a => a.name);
@@ -117,13 +140,19 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     }));
     const req = files['Request details'], result = files['Response details'] ?? files['Request error'];
     assert.equal(req.operationId, result.operationId);
-    assert(step.name.endsWith(req.operationId));
+    assert(step.name.includes(req.operationId));
+    assert.equal(req.attempt, result.attempt);
+    if (result.attempt === 2) {
+      assert(ids.has(req.operationId));
+      assert.match(step.name,/401 recovery/);
+      recovery.push(result.status);
+    }
     ids.add(req.operationId);
-    if (req.auth === 'provider bearer') {
-      assert.equal(result.status, 307);
-      assert.match(result.redirect, /received but not followed.*disabled for provider-managed bearer/);
-      assert.deepEqual(names, ['Request details','Response details']);
-    } else assert.equal(result.redirect, undefined);
+    if (req.auth === 'provider bearer' && result.status === 401) {
+      assert.match(result.authentication, result.bodyOmitted?.includes('Cannot verify') ? /could not be verified.*matching token was invalidated/ :
+        result.bodyOmitted?.includes('destination differs') ? /skipped.*differs/ :
+        result.attempt === 1 ? /recovery once/ : /exhausted/);
+    }
     const body = files['Response body'];
     if (result.bodyOmitted) { omitted.push(result.bodyOmitted); assert(!body); }
     if (req.endpoint === 'orders') {
@@ -137,7 +166,8 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (req.endpoint === 'login') assert.equal(result.status, 401);
     if (req.endpoint === 'payments') assert.equal(result.outcome, 'uncertain');
   }
-  assert.equal(ids.size, 13);
-  assert.equal(omitted.filter(reason => reason.includes('destination differs')).length, 2);
+  assert.equal(ids.size, 17);
+  assert.deepEqual(recovery, [200,401]);
+  assert.equal(omitted.filter(reason => reason.includes('destination differs')).length, 3);
   for (const reason of ['collection limit','Unsupported','Invalid JSON']) assert(omitted.some(s => s.includes(reason)));
 });

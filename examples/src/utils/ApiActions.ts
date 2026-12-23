@@ -22,10 +22,12 @@ export interface ApiActionsOptions {
 
 const providers = new AsyncLocalStorage<Set<ApiActions>>();
 
-/** One business request. The caller owns the context, response and verdict. */
+/** One operation with bounded bearer recovery. The caller owns the context, response and verdict. */
 export class ApiActions {
   private token?: Promise<string>;
   private tokenOrigin?: string;
+  // Late 401s from the same generation share its failed refresh, even after a new login.
+  private readonly failedRefresh = new WeakMap<Promise<string>, Promise<string>>();
 
   constructor(private readonly request: APIRequestContext, private readonly options: ApiActionsOptions = {}) {}
 
@@ -87,10 +89,11 @@ export class ApiActions {
     const explicit = names.includes('authorization');
     const provider = !explicit && !!this.options.bearerTokenProvider;
     if (provider) {
-      // Native redirects may forward our bearer. Caller-owned credentials keep native behavior.
-      if (options.maxRedirects || names.includes('host')) throw new Error('Provider auth requires no redirects or Host override');
-      options.maxRedirects = 0;
+      if (names.includes('host')) throw new Error('Provider auth requires no Host override');
       const origin = providerOrigin(url);
+      // Verify the same parameters Playwright receives, even if the caller later mutates them.
+      if (options.params instanceof URLSearchParams) options.params = new URLSearchParams(options.params);
+      else if (options.params && typeof options.params === 'object') options.params = { ...options.params };
       this.tokenOrigin ??= origin;
       if (origin !== this.tokenOrigin) throw new Error('Use a separate bearer provider instance per origin');
     }
@@ -99,72 +102,98 @@ export class ApiActions {
     const label = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(method) ? method : 'FETCH';
     let operationId = 'unavailable';
     try { operationId = randomUUID(); } catch { /* Reporting is optional. */ }
-    const title = label + ' API ' + operationId;
-    const run = async () => {
-      let limit = 0;
-      try { limit = Math.min(this.options.maxBodyLength ?? 16384, 16384); } catch { /* Omit previews. */ }
-      const submitted = info ? requestPreview(options, limit) : undefined;
-      let started: number | undefined;
-      try { started = performance.now(); } catch { /* Timing is optional. */ }
-      let status: number | undefined;
-      let outcome = 'not-sent';
-      let failure: unknown;
-      let response: APIResponse | undefined;
-      try {
-        options.signal?.throwIfAborted();
-        const generation = provider ? this.acquire() : undefined;
-        if (generation) options.headers.authorization = 'Bearer ' + await generation;
-        options.signal?.throwIfAborted();
-        outcome = 'uncertain';
-        response = await this.request.fetch(url, { ...options, method });
-        outcome = 'returned';
+    let rejected: Promise<string> | undefined;
+    const attempt = async (number: 1 | 2) => {
+      const title = label + ' API ' + operationId + (number === 2 ? ' (401 recovery)' : '');
+      const run = async () => {
+        let limit = 0;
+        try { limit = Math.min(this.options.maxBodyLength ?? 16384, 16384); } catch { /* Omit previews. */ }
+        const submitted = info ? requestPreview(options, limit) : undefined;
+        let started: number | undefined;
+        try { started = performance.now(); } catch { /* Timing is optional. */ }
+        let status: number | undefined;
+        let outcome = 'not-sent';
+        let failure: unknown;
+        let authentication: string | undefined;
+        let response: APIResponse | undefined;
         try {
-          const code = response.status();
-          if (Number.isInteger(code) && code >= 100 && code <= 599) status = code;
-        } catch { /* An unreadable status cannot change the native result. */ }
-        if (status === 401 && generation && this.token === generation) this.token = undefined;
-        return response;
-      } catch (error) {
-        failure = error;
-        throw error;
-      } finally {
-        try {
-          const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
-          const category = outcome === 'returned' ? undefined : failureCategory(failure);
-          try {
-            if (category) Logger.error('API', title + ' ' + outcome + ' ' + category + ' (' + durationMs + ' ms)');
-            else if (this.shouldConsoleLog()) Logger.info('API', title + ' returned HTTP ' + (status ?? 'unknown') + ' (' + durationMs + ' ms)');
-          } catch { /* Still attempt the attachment. */ }
-          if (info) {
-            const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-            await attach(info, 'Request details', { operationId, method: label, endpoint: endpoint(url), auth,
-              headers: safeHeaders(options.headers), body: submitted });
-            const result = { operationId, status, durationMs, outcome };
-            if (response) {
-              const details = await responsePreview(response, options.params === undefined ? url : undefined,
-                this.options.redactResponseBody ? 0 : limit, provider ? status : undefined);
-              await attach(info, 'Response details', { ...result, ...details.metadata });
-              if (details.preview) await attach(info, 'Response body', details.preview);
-            } else {
-              await attach(info, 'Request error', { ...result, category });
+          options.signal?.throwIfAborted();
+          const generation = provider ? (rejected && this.failedRefresh.get(rejected)) ?? this.acquire() : undefined;
+          if (generation) {
+            try {
+              options.headers = { ...options.headers, authorization: 'Bearer ' + await generation };
+            } catch (error) {
+              if (rejected) this.failedRefresh.set(rejected, generation);
+              throw error;
             }
           }
-        } catch {
-          reportWarning();
+          options.signal?.throwIfAborted();
+          outcome = 'uncertain';
+          response = await this.request.fetch(url, { ...options, method });
+          outcome = 'returned';
+          try {
+            const code = response.status();
+            if (Number.isInteger(code) && code >= 100 && code <= 599) status = code;
+          } catch { /* An unreadable status cannot change the native result. */ }
+          if (status === 401 && generation) {
+            const destination = recoveryDestination(url, options, response);
+            const current = this.token === generation;
+            if (current && destination !== 'different') this.token = undefined;
+            if (destination === 'different') {
+              authentication = 'Bearer recovery skipped. Returned destination differs from submitted URL.';
+            } else if (destination === 'unknown') {
+              authentication = 'Bearer recovery skipped. Original destination could not be verified. ' +
+                (current ? 'The matching token was invalidated for subsequent requests.' : 'The token was no longer current.');
+            } else {
+              if (number === 1) rejected = generation;
+              authentication = number === 1 ? 'Bearer rejected. Attempting recovery once.' : 'Replacement bearer rejected. Recovery exhausted.';
+            }
+          }
+          return response;
+        } catch (error) {
+          failure = error;
+          throw error;
+        } finally {
+          try {
+            const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
+            const category = outcome === 'returned' ? undefined : failureCategory(failure);
+            try {
+              if (category) Logger.error('API', title + ' ' + outcome + ' ' + category + ' (' + durationMs + ' ms)');
+              else if (this.shouldConsoleLog()) Logger.info('API', title + ' returned HTTP ' + (status ?? 'unknown') + ' (' + durationMs + ' ms)');
+            } catch { /* Still attempt the attachment. */ }
+            if (info) {
+              const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
+              await attach(info, 'Request details', { operationId, attempt: number, method: label, endpoint: endpoint(url), auth,
+                headers: safeHeaders(options.headers), body: submitted });
+              const result = { operationId, attempt: number, status, durationMs, outcome, authentication };
+              if (response) {
+                const details = await responsePreview(response, options.params === undefined ? url : undefined,
+                  this.options.redactResponseBody ? 0 : limit);
+                await attach(info, 'Response details', { ...result, ...details.metadata });
+                if (details.preview) await attach(info, 'Response body', details.preview);
+              } else {
+                await attach(info, 'Request error', { ...result, category });
+              }
+            }
+          } catch {
+            reportWarning();
+          }
         }
-      }
-    };
+      };
 
-    if (!info) return run();
-    // Reuse the same promise even if the step fails before, during or after its callback.
-    let work: Promise<APIResponse> | undefined;
-    const once = () => work ??= run();
-    try {
-      await test.step(title, async () => {
-        try { await once(); } catch { throw new Error('API operation failed'); }
-      });
-    } catch { /* Return the original native outcome below. */ }
-    return once();
+      if (!info) return run();
+      // Reuse the same promise even if the step fails before, during or after its callback.
+      let work: Promise<APIResponse> | undefined;
+      const once = () => work ??= run();
+      try {
+        await test.step(title, async () => {
+          try { await once(); } catch { throw new Error('API operation failed'); }
+        });
+      } catch { /* Return the original native outcome below. */ }
+      return once();
+    };
+    const first = await attempt(1);
+    return rejected ? attempt(2) : first;
   }
 
   /** Constructor, environment, project metadata, then consumer config. */
@@ -177,6 +206,28 @@ export class ApiActions {
   /** Also support global setup and standalone callers. */
   private currentTestInfo(): TestInfo | undefined {
     try { return test.info(); } catch { return undefined; }
+  }
+}
+
+/** Compare only observable endpoints. Playwright exposes no context base URL or redirect chain. */
+function recoveryDestination(url: string, options: FetchOptions, response: APIResponse) {
+  if (options.maxRedirects === 0) return 'verified';
+  try {
+    const submitted = new URL(url);
+    const params = options.params;
+    if (typeof params === 'string' || params instanceof URLSearchParams) {
+      const query = String(params);
+      if (query) submitted.search = query;
+    } else if (params) {
+      for (const [name, value] of Object.entries(params)) {
+        if (value !== undefined) submitted.searchParams.append(name, String(value));
+      }
+    }
+    const final = response.url();
+    if (!final || !URL.canParse(final)) return 'unknown';
+    return submitted.href === final ? 'verified' : 'different';
+  } catch {
+    return 'unknown';
   }
 }
 
@@ -295,15 +346,12 @@ function requestPreview(options: FetchOptions, limit: number) {
   } catch { return 'Omitted: preview unavailable'; }
 }
 
-async function responsePreview(response: APIResponse, url: string | undefined, limit: number, providerStatus?: number) {
-  const metadata: { headers?: Record<string, string>; destination?: string; redirect?: string; bodyOmitted?: string } = {};
+async function responsePreview(response: APIResponse, url: string | undefined, limit: number) {
+  const metadata: { headers?: Record<string, string>; destination?: string; bodyOmitted?: string } = {};
   const omit = (bodyOmitted: string) => ({ metadata: { ...metadata, bodyOmitted }, preview: undefined });
   try {
     const headers = response.headers();
     metadata.headers = safeHeaders(headers);
-    if (providerStatus && [301, 302, 303, 307, 308].includes(providerStatus) && headers.location) {
-      metadata.redirect = 'Redirect received but not followed. Automatic redirects are disabled for provider-managed bearer authentication.';
-    }
     if (url === undefined) return omit('Cannot verify submitted destination with separate params');
     const submitted = url.length <= 4096 && URL.canParse(url) ? new URL(url) : undefined;
     if (!submitted || !/^https?:$/.test(submitted.protocol)) return omit('Cannot verify submitted destination');
