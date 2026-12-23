@@ -8,7 +8,7 @@
 
 ### Changes
 
-- #212 preserves one bearer recovery after a verified 401 and native redirects. Changed and unverifiable destinations return the 401 without replay. A confirmed different destination preserves the token. An unverifiable destination expires only the matching generation. Conflicting destinations and provider Host overrides are rejected. API attachments show selected metadata and bounded, approved JSON fields. Review omission reasons in Response details.
+- #212 preserves one bearer recovery after a verified 401 and native redirects. Changed and unverifiable destinations return the 401 without replay. A confirmed different destination preserves the token. An unverifiable destination expires only the matching generation. Multipart file streams return the first 401 without hanging. Buffered files retain recovery. Native path and query spaces are accepted. Conflicting destinations and provider Host overrides are rejected. API attachments show selected metadata and bounded, approved JSON fields. Review omission reasons in Response details.
 
 ## 5.1.0 — Bug retesting and updated documentation
 

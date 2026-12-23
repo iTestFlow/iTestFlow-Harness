@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {promisify} from 'node:util';
 import {execFile, execFileSync} from 'node:child_process';
-import {cpSync, symlinkSync, writeFileSync} from 'node:fs';
+import {cpSync, createReadStream, symlinkSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
@@ -282,10 +282,60 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     }
   });
 
-  await nativeChecks(t, ApiActions, request, root);
+  await nativeChecks(t, ApiActions, request, root, runner);
 });
 
-async function nativeChecks(t, ApiActions, request, root) {
+async function nativeChecks(t, ApiActions, request, root, runner) {
+  await t.test('multipart stream 401 returns promptly while buffered files recover with identical bytes', {timeout: 5000}, async t => {
+    const bytes = Buffer.from([0,255,10,0,42,128]);
+    const file = join(root,'private-upload.bin');
+    writeFileSync(file,bytes);
+    const received = [], responses = [], details = [];
+    const server = createServer(async (req,res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks);
+      const start = body.indexOf('\r\n\r\n') + 4;
+      const end = body.indexOf('\r\n--', start);
+      received.push([req.url,req.headers.authorization,body.subarray(start,end).equals(bytes)]);
+      res.statusCode = received.length === 1 || received.length === 3 ? 401 : 200;
+      res.end();
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>server.close());
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const ctx = await request.newContext();
+    t.after(()=>ctx.dispose());
+    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+      if (name === 'Response details') details.push(JSON.parse(body));
+    }}));
+    t.mock.method(runner,'step',(_,body)=>body());
+    let tokens = 0, sends = 0;
+    const api = new ApiActions({async fetch(...args) {
+      sends++;
+      const r = await ctx.fetch(...args);
+      responses.push(r);
+      return r;
+    }}, {bearerTokenProvider:async()=>String(++tokens)});
+    const started = performance.now();
+    const result = await api.post(base+'/stream',{timeout:400,multipart:{file:createReadStream(file)}});
+    assert(performance.now()-started < 2200);
+    assert.equal(result,responses[0]);
+    assert.equal(result.status(),401);
+    assert.deepEqual([tokens,sends,received.length],[1,1,1]);
+    assert.match(details[0].authentication,/multipart.*stream/);
+    assert(!JSON.stringify(details).includes('private-upload'));
+    assert.equal((await api.get(base+'/next')).status(),200);
+    const buffered = await api.post(base+'/buffer',{multipart:{file:{name:'file.bin',mimeType:'application/octet-stream',buffer:bytes}}});
+    assert.equal(buffered,responses[3]);
+    assert.equal(buffered.status(),200);
+    assert.deepEqual([tokens,sends],[3,4]);
+    assert.deepEqual(received,[
+      ['/stream','Bearer 1',true], ['/next','Bearer 2',false],
+      ['/buffer','Bearer 2',true], ['/buffer','Bearer 3',true],
+    ]);
+  });
+
   await t.test('native redirect destinations, payment effects and verified bearer recovery', async t => {
     const sent = [], targets = [];
     let effects = 0, tokens = 0, fetches = 0;
@@ -318,6 +368,12 @@ async function nativeChecks(t, ApiActions, request, root) {
     const client = () => new ApiActions({fetch(...args) { fetches++; return ctx.fetch(...args); }},
       {bearerTokenProvider:async () => String(++tokens)});
     const api = client();
+    const embedded = new URL(base);
+    embedded.username = 'synthetic';
+    for (const url of [' //other.test', ' '+base, base.replace('127.', '127. '), '/\\other.test', '/\t/other.test', '//other.test', embedded.href]) {
+      await assert.rejects(api.get(url));
+    }
+    assert.deepEqual([tokens,fetches,sent.length],[0,0,0]);
     for (const method of ['GET','POST']) for (const code of [307,308]) for (const dest of ['same','cross']) {
       for (const maxRedirects of [undefined,0,1]) {
         const before = [fetches,sent.length,targets.length,effects];
@@ -339,6 +395,17 @@ async function nativeChecks(t, ApiActions, request, root) {
     }
     const relative = client();
     assert.equal((await relative.post('/relative',{maxRedirects:0})).status(),200);
+    for (const raw of ['/customers?name=A B','/customers/A B']) {
+      for (const absolute of [true,false]) {
+        const path = raw + (absolute ? '' : (raw.includes('?') ? '&relative=1' : '?relative=1'));
+        const before = fetches;
+        const result = absolute ? await api.get(base+path) : await relative.get(path,{maxRedirects:0});
+        assert.equal(result.status(),200);
+        assert.equal(fetches-before,2);
+        const encoded = path.replace(' ', '%20');
+        assert.deepEqual(sent.slice(-2),[encoded,encoded]);
+      }
+    }
     let cached = tokens;
     for (const path of ['/root?x=1','path?x=1']) {
       const before = fetches;

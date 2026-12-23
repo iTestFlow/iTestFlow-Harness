@@ -35,6 +35,12 @@ A gateway that rejects after a write can cause duplicate effects. A redirected
 | Confirmed different | Preserve | Never |
 | Unverifiable | Expire only the matching generation | Never |
 
+A multipart upload containing an `fs.ReadStream` is sent once. The stream is
+consumed by the first fetch. On a verified 401 the helper returns that response,
+expires only the matching token and explains the omission in Response details.
+A caller-provided buffered file supports normal recovery. The helper never
+buffers or reopens a file to repeat a request.
+
 Explicit per-call `maxRedirects: 0` establishes that Playwright did not follow a
 redirect. Otherwise the helper compares the final URL with the submitted absolute
 URL including native query parameters. Matching endpoints cannot rule out an

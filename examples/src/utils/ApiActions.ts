@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { ReadStream } from 'node:fs';
 import { types } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { test, type APIRequestContext, type APIResponse, type TestInfo } from '@playwright/test';
@@ -144,6 +145,8 @@ export class ApiActions {
             } else if (destination === 'unknown') {
               authentication = 'Bearer recovery skipped. Original destination could not be verified. ' +
                 (current ? 'The matching token was invalidated for subsequent requests.' : 'The token was no longer current.');
+            } else if (options.multipart && Object.values(options.multipart).some(value => value instanceof ReadStream)) {
+              authentication = 'Bearer recovery skipped. A multipart file stream cannot be sent again.';
             } else {
               if (number === 1) rejected = generation;
               authentication = number === 1 ? 'Bearer rejected. Attempting recovery once.' : 'Replacement bearer rejected. Recovery exhausted.';
@@ -233,7 +236,7 @@ function recoveryDestination(url: string, options: FetchOptions, response: APIRe
 
 /** Relative calls share the trusted context base. Never mix them with absolute destinations. */
 function providerOrigin(url: string): string {
-  if (typeof url !== 'string' || /[\\\x00-\x20]/.test(url) || url.startsWith('//')) throw new Error('Ambiguous API origin');
+  if (typeof url !== 'string' || /[\\\x00-\x1f]/.test(url) || /^\s/.test(url) || url.startsWith('//')) throw new Error('Ambiguous API origin');
   if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) return 'context';
   if (!/^https?:\/\/[^/]/i.test(url)) throw new Error('Invalid API origin');
   const target = new URL(url);

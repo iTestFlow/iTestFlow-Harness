@@ -137,7 +137,8 @@ and `shouldConsoleLog` branch on it.
 
 **Rule:** every routine logging toggle lives in a `<Facade>Options` interface; resolve it as
 explicit constructor option, then env var, then `test.info().project.metadata` — and
-default every knob (`maxBodyLength` 50 000, `redact` true).
+default every knob. DB reporting defaults to 50,000 characters for `maxBodyLength`
+and `redact: true`. API previews have a separate 16 KiB ceiling.
 
 **Why:** callers get per-instance control, CI gets env-level control,
 `playwright.config.ts` projects get per-project control — no layer hardcodes anything.
