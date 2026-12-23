@@ -173,7 +173,7 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
       assert.deepEqual(calls.map(c => [c.method, c.status]), [['POST', 201], ['GET', 200], ['DELETE', 200], ['GET', 404]]);
     }
     if (fault === 'lookup-timeout') {
-      assert.match(results[0].errors[0].message, /Timeout (?:1\d{3}|2000)ms exceeded|aborted|timed out/i);
+      assert.match(results[0].errors[0].message, /Timeout 2000ms exceeded/);
       assert(results[0].duration < 10000, 'A bounded cleanup request does not consume the whole test timeout.');
     }
 

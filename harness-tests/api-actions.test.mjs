@@ -101,7 +101,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     const {api, calls} = sequence([response(200), response(401)], {bearerTokenProvider: async () => 'managed'});
     await api.get('https://one.test/path', {maxRetries: 2});
     assert.equal(calls[0].maxRetries, 2);
-    for (const url of ['https://other.test', '//other.test', '/relative', 'https://user@one.test/']) {
+    const embedded = new URL('https://one.test/');
+    embedded.username = 'synthetic';
+    for (const url of ['https://other.test', '//other.test', '/relative', embedded.href]) {
       await assert.rejects(api.get(url));
     }
     const headers = {AUTHORIZATION: 'negative'};

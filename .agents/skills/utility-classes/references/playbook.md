@@ -170,12 +170,12 @@ fixtures may own technical lifecycle handling through existing exceptions.
 
 **Why:** concentrating complexity in one reviewed, JSDoc'd layer keeps every other file
 readable as plain business prose. ✅ `DbActions.redactDeep()` (recursion, depth cap),
-`ApiActions.dispatch()` (bounded recovery). ❌ The same constructs in
+`ApiActions.dispatch()` (single dispatch and token invalidation). ❌ The same constructs in
 `src/pages/LoginPage.ts` or a spec file.
 
 ## 10. Bound every attached payload
 
-Bound API evidence by the finite attempt cap and fixed metadata fields. Never read
+Limit API evidence to fixed metadata fields. Never read
 API bodies for reporting. Clip DB attachments at `maxBodyLength` with a truncation
 notice. Avoid re-transferring or serializing large driver results.
 
