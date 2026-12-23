@@ -259,6 +259,12 @@ agree on what success means — ❌ (illustrative counterexample) `src/apis/Apis
 `assertProductsListReturnedSuccessfully` checks only `data.responseCode` while
 `validateFirstProductDetails` checks only `response.status()` — each guards a different half.
 
+For an expected rejection, verify the documented business error code when available
+and any message required by the scenario. A different rejection reason must fail
+even when HTTP 200 and `success: false` match. Pass expected values from the
+requirement or API contract as parameters and check them against the original
+response. Never derive expected values from the response under test.
+
 ## 9. DB validation shape: row counts via the class's parameterized query constant
 
 DB validations re-run the class's `<operation>_query` constant through the `DbActions`
