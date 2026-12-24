@@ -84,26 +84,37 @@ export class ApiActions {
 
   private async dispatch(method: string, url: string, input: FetchOptions = {}): Promise<APIResponse> {
     if (providers.getStore()?.has(this)) throw new Error('Recursive bearer token provider');
-    const options = { ...input, headers: { ...input.headers } };
-    // Playwright can apply a descriptor's URL after the positional URL.
-    if ('url' in options && options.url !== url) throw new Error('Conflicting options.url and positional URL');
-    const names = Object.keys(options.headers).map(name => name.toLowerCase());
-    const explicit = names.includes('authorization');
-    const provider = !explicit && !!this.options.bearerTokenProvider;
-    if (provider) {
-      if (names.includes('host')) throw new Error('Provider auth requires no Host override');
-      const origin = providerOrigin(url);
-      // Verify the same parameters Playwright receives, even if the caller later mutates them.
-      if (options.params instanceof URLSearchParams) options.params = new URLSearchParams(options.params);
-      else if (options.params && typeof options.params === 'object') options.params = { ...options.params };
-      this.tokenOrigin ??= origin;
-      if (origin !== this.tokenOrigin) throw new Error('Use a separate bearer provider instance per origin');
-    }
-
     const info = this.currentTestInfo();
     const label = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(method) ? method : 'FETCH';
     let operationId = 'unavailable';
     try { operationId = randomUUID(); } catch { /* Reporting is optional. */ }
+    // A rejected destination must never reach request-detail collection.
+    const rejectDestination = async (error: unknown): Promise<never> => {
+      try { Logger.error('API', label + ' API ' + operationId); } catch { /* Still attach. */ }
+      try {
+        if (info) await attach(info, 'Request error', {
+          operationId, attempt: 1, message: failureMessage(error), diagnostic: 'The business request was not sent.',
+        }, this.options.maxBodyLength ?? 50_000);
+      } catch { reportWarning(); }
+      throw error;
+    };
+    const options = { ...input, headers: { ...input.headers } };
+    // Playwright can apply a descriptor's URL after the positional URL.
+    if ('url' in options && options.url !== url) return rejectDestination(new Error('Conflicting options.url and positional URL'));
+    const names = Object.keys(options.headers).map(name => name.toLowerCase());
+    const explicit = names.includes('authorization');
+    const provider = !explicit && !!this.options.bearerTokenProvider;
+    if (provider) {
+      if (names.includes('host')) return rejectDestination(new Error('Provider auth requires no Host override'));
+      let origin: string;
+      try { origin = providerOrigin(url); } catch (error) { return rejectDestination(error); }
+      // Verify the same parameters Playwright receives, even if the caller later mutates them.
+      if (options.params instanceof URLSearchParams) options.params = new URLSearchParams(options.params);
+      else if (options.params && typeof options.params === 'object') options.params = { ...options.params };
+      this.tokenOrigin ??= origin;
+      if (origin !== this.tokenOrigin) return rejectDestination(new Error('Use a separate bearer provider instance per origin'));
+    }
+
     let rejected: Promise<string> | undefined;
     const attempt = async (number: 1 | 2) => {
       const title = label + ' API ' + operationId + (number === 2 ? ' (401 recovery)' : '');
@@ -164,7 +175,8 @@ export class ApiActions {
           try {
             const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
             const message = response ? undefined : failureMessage(failure);
-            const category = response ? undefined : failureCategory(failure, message);
+            let category: string | undefined;
+            try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
             try {
               if (!response) Logger.error('API', title + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
               else if (this.shouldConsoleLog()) Logger.info('API', title + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
@@ -369,7 +381,7 @@ function requestBody(options: FetchOptions, redact: boolean) {
         const masked = structured(data, true);
         if (typeof masked !== 'string') return masked;
       }
-      if (encoded || (!type && /^[^&=\s]+=/.test(data))) {
+      if (encoded || (!type && /^(?:[^&=\s]*&)*[^&=\s]+=/.test(data))) {
         const fields = new URLSearchParams(data);
         if (encoded || Array.from(fields.keys()).some(sensitive)) return reportValue(fields, true);
       }

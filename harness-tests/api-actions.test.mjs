@@ -151,6 +151,50 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(calls.length, 1);
   });
 
+  await t.test('destination guards report only the unsent error without inspecting rejected data', async t => {
+    const errors = [], lines = [];
+    t.mock.method(runner, 'info', () => ({attach: async (name, o) => errors.push([name, JSON.parse(o.body)])}));
+    t.mock.method(Logger, 'error', (_, line) => lines.push(line));
+    let acquisitions = 0, reads = 0;
+    const {api, calls} = sequence([], {bearerTokenProvider: async () => { acquisitions++; return 'private'; }});
+    const credentialUrl = new URL('https://example.test');
+    credentialUrl.username = 'private';
+    const data = {get password() { reads++; return 'private'; }};
+    for (const [url, options, message] of [
+      ['/private', {headers:{hOsT:'private'}}, 'Provider auth requires no Host override'],
+      ['/private', {url:'https://private.test'}, 'Conflicting options.url and positional URL'],
+      ['//private.test', {}, 'Ambiguous API origin'],
+      [credentialUrl.href, {}, 'Unexpected URL credentials'],
+    ]) {
+      await assert.rejects(api.post(url, {...options, data}), e => e.message === message);
+      const [name, error] = errors.at(-1);
+      assert.equal(name, 'Request error');
+      assert.equal(error.message, message);
+      assert.equal(error.diagnostic, 'The business request was not sent.');
+      assert.equal(error.attempt, 1);
+      assert(lines.at(-1).includes(error.operationId));
+      assert(!('category' in error || 'outcome' in error));
+    }
+    assert.deepEqual([errors.length, lines.length, calls.length, acquisitions, reads], [4,4,0,0,0]);
+    assert(!JSON.stringify([errors,lines]).includes('private'));
+  });
+
+  await t.test('a throwing classification getter cannot suppress error evidence', async t => {
+    const errors = [], lines = [];
+    t.mock.method(runner, 'info', () => ({attach: async (name, o) => {
+      if (name === 'Request error') errors.push(JSON.parse(o.body));
+    }}));
+    t.mock.method(runner, 'step', (_, body) => body());
+    t.mock.method(Logger, 'error', (_, line) => lines.push(line));
+    const failure = Object.defineProperty(new Error('Original message'), 'code', {get() { throw new Error('unreadable'); }});
+    const {api, calls} = sequence([failure]);
+    await assert.rejects(api.post('/claims'), e => e === failure);
+    assert.deepEqual([calls.length, errors.length, lines.length], [1,1,1]);
+    assert.equal(errors[0].message, failure.message);
+    assert(lines[0].includes(errors[0].operationId));
+    assert(!('category' in errors[0] || 'diagnostic' in errors[0]));
+  });
+
   await t.test('report faults cannot cause extra sends, expose secrets or rewrite outcomes', async t => {
     const marker = 'private-fixture-marker', evidence = [], titles = [];
     const info = {attach: async (_, o) => { evidence.push(o.body); throw new Error(marker); }};
