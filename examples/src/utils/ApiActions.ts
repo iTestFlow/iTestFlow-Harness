@@ -164,7 +164,8 @@ export class ApiActions {
         } finally {
           try {
             const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
-            const category = outcome === 'returned' ? undefined : failureCategory(failure);
+            const message = outcome === 'returned' ? undefined : failureMessage(failure);
+            const category = outcome === 'returned' ? undefined : failureCategory(failure, message);
             try {
               if (category) Logger.error('API', title + ' ' + outcome + ' ' + category + ' (' + durationMs + ' ms)');
               else if (this.shouldConsoleLog()) Logger.info('API', title + ' returned HTTP ' + (status ?? 'unknown') + ' (' + durationMs + ' ms)');
@@ -187,7 +188,7 @@ export class ApiActions {
                   headers: reportHeaders(headers, redact) }, limit);
                 await attach(info, 'Response body', await responseBody(response, headers, this.options), limit);
               } else {
-                await attach(info, 'Request error', { ...result, category }, limit);
+                await attach(info, 'Request error', { ...result, category, message }, limit);
               }
             }
           } catch {
@@ -256,14 +257,20 @@ function providerOrigin(url: string): string {
   return target.origin;
 }
 
-/** Only allowlisted categories leave the facade. Never copy free-form exception text. */
-function failureCategory(error: unknown): string {
+// Keep native call logs in the attachment only. Never serialize the thrown object.
+function failureMessage(error: unknown): string | undefined {
+  try {
+    const message = typeof error === 'string' ? error : (error as { message?: unknown } | null)?.message;
+    return typeof message === 'string' ? message : undefined;
+  } catch { return undefined; }
+}
+
+function failureCategory(error: unknown, message?: string): string {
   if (!(error instanceof Error)) return 'unknown';
   const name = error.name;
   if (name === 'AbortError' || name === 'TimeoutError') return name;
   const code = (error as NodeJS.ErrnoException).code;
   if (code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
-  const message = error.message;
   if (typeof message !== 'string') return 'unknown';
   if (message.startsWith('apiRequestContext.fetch: socket hang up')) return 'ECONNRESET';
   return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1] ?? 'unknown';

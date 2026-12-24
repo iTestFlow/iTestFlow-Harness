@@ -38,7 +38,7 @@ uses repository-relative paths, never local account, machine or temporary paths.
 
 The starter API helper includes [business payloads and headers](docs/reference/api-replay.md#evidence).
 Recognized credentials are masked by default. Free text, custom keys, personal and
-financial data can remain visible. Disabling redaction can expose tokens. Restrict
+financial data can remain visible. Disabling redaction can expose tokens. Request error includes the original message and any inline call log, subject to maxBodyLength. Structured masking does not sanitize exception strings, which may include credentials, headers or business data. Full stacks remain in native reports when available. Restrict
 access and retention even for successful test runs. DB utilities redact selected keys.
 They do not comprehensively sanitize URLs, arbitrary strings, copied errors, native
 action/assertion data, traces, screenshots, videos or underlying Allure artifacts.

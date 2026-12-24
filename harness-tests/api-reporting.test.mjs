@@ -168,7 +168,10 @@ test('Playwright and Allure correlate safe API previews with the correct busines
         expect((await relative.post('/denied')).status()).toBe(401);
       });
       await allure.step('Check lost payment reply', async () => {
-        await expect(api.post(base + '/payments')).rejects.toThrow();
+        const failure = await api.post(base + '/payments').catch(error => error);
+        expect(failure).toBeInstanceOf(Error);
+        const attachment = test.info().attachments.find(a => a.name === 'Request error');
+        expect(JSON.parse(attachment!.body!.toString()).message).toBe(failure.message);
       });
     });
     test('Confirm order approval', async ({request}) => {
@@ -210,7 +213,12 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     const files = Object.fromEntries(attachments.map(a => {
       const text = readFileSync(join(dir,a.source),'utf8');
 
-      assert(!text.includes(marker));
+      if (a.name === 'Request error') {
+        const {message, ...metadata} = JSON.parse(text);
+        assert.match(message, /socket hang up/);
+        assert(!JSON.stringify(metadata).includes(marker));
+        assert(!('stack' in metadata));
+      } else assert(!text.includes(marker));
       return [a.name, a.type === 'text/plain' ? text : JSON.parse(text)];
     }));
     const req = files['Request details'], result = files['Response details'] ?? files['Request error'];

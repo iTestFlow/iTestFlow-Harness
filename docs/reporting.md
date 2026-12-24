@@ -487,7 +487,7 @@ the limitation and does not rewrite config or verdicts.
 The [API attachments](reference/api-replay.md#evidence) pair Request details with
 Response details or Request error by operation ID. Response body includes business fields, messages and readable text even for relative
 and parameterized calls. Recognized credentials are masked by default. Protect
-confidential payloads, paths and native artifacts separately.
+confidential payloads, paths and native artifacts separately. Request error includes the original message and any inline call log, subject to maxBodyLength. Structured masking does not sanitize exception strings, which may include credentials, headers or business data. Full stacks remain in native reports when available.
 Other utilities redact selected headers/structured keys only. Arbitrary URLs/strings/errors,
 native actions, screenshots, traces, video and Allure artifacts are not comprehensively
 sanitized. Value-free titles protect titles only. Restrict access/retention, avoid

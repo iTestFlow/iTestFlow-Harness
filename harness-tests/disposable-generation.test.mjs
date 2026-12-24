@@ -206,7 +206,12 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     assert.equal(evidence.length, calls.length, 'One transmission per operation.');
     assert.equal(new Set(evidence.map(entry => entry.operationId)).size, calls.length);
     for (const entry of entries) {
-      assert.doesNotMatch(JSON.stringify(entry), /https?:|Bearer /i);
+      const {message, ...metadata} = entry;
+      if (message !== undefined) {
+        assert.equal(entry.outcome, 'uncertain');
+        assert.match(message, /^apiRequestContext\.fetch: /);
+      }
+      assert.doesNotMatch(JSON.stringify(metadata), /https?:|Bearer /i);
       for (const [key,value] of Object.entries({...entry.headers,...entry.body})) {
         if (/^(password|authorization|cookie|set-cookie)$/i.test(key)) assert.equal(value,'***');
       }

@@ -113,6 +113,30 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(calls[1].maxRedirects, 3);
   });
 
+  await t.test('caught provider failures retain messages without serializing arbitrary throws or stacks', async t => {
+    const errors = [];
+    t.mock.method(runner, 'info', () => ({attach: async (name, o) => {
+      if (name === 'Request error') errors.push(o.body);
+    }}));
+    t.mock.method(runner, 'step', (_, body) => body());
+    for (const thrown of [new Error('Account disabled'), 'Unavailable', null, {}, {message: 42},
+      {get message() { throw new Error('unreadable'); }}, new Error('x'.repeat(1000))]) {
+      let acquisitions = 0;
+      const {api, calls} = sequence([], {maxBodyLength: 400, bearerTokenProvider: async () => {
+        acquisitions++;
+        throw thrown;
+      }});
+      await assert.rejects(api.get('https://example.test/claims'), e => e === thrown);
+      assert.equal(acquisitions, 1);
+      assert.equal(calls.length, 0);
+    }
+    assert.equal(errors.length, 7);
+    assert.match(errors.pop(), /^.{400}\n…\[truncated /s);
+    const details = errors.map(body => JSON.parse(body));
+    assert.deepEqual(details.map(e => e.message), ['Account disabled', 'Unavailable', undefined, undefined, undefined, undefined]);
+    assert(details.every(e => e.outcome === 'not-sent' && !('stack' in e)));
+  });
+
   await t.test('report faults cannot cause extra sends, expose secrets or rewrite outcomes', async t => {
     const marker = 'private-fixture-marker', evidence = [], titles = [];
     const info = {attach: async (_, o) => { evidence.push(o.body); throw new Error(marker); }};
@@ -123,12 +147,16 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       if (++created > 1) { await body().catch(() => {}); await body().catch(() => {}); }
       throw new Error(marker);
     });
-    const original = response(200), error = new Error(marker);
+    const original = response(200), error = new Error('Failure\nCall log:\n  - POST /claims');
     const {api, calls} = sequence([original, error, original, error], {consoleLogs: true});
     const input = {method: marker, headers: {Authorization: marker}, data: {password: marker}};
     assert.equal(await api.fetch('/resource?secret=' + marker, input), original);
     await assert.rejects(api.fetch('/resource?secret=' + marker, input), e => e === error);
-    assert.equal(evidence.map(e=>JSON.parse(e)).find(e=>e.category).outcome, 'uncertain');
+    const detail = evidence.map(e=>JSON.parse(e)).find(e=>e.category);
+    assert.equal(detail.outcome, 'uncertain');
+    assert.equal(detail.message, error.message);
+    assert(!('stack' in detail));
+    assert(![...logs, ...titles].join('').includes(error.message));
     assert(![...logs, ...titles, ...evidence].join('').includes(marker));
     for (const level of ['warn','info','error']) t.mock.method(Logger, level, () => { throw error; });
     const stringify = JSON.stringify;
