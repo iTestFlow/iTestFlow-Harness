@@ -356,7 +356,11 @@ function requestBody(options: FetchOptions, redact: boolean) {
     if (typeof data === 'string' && redact) {
       const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
       const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
-      // Context defaults are opaque. Only reinterpret untyped form strings containing credential keys.
+      // A URL inside JSON can resemble form data. Try masked JSON before guessing an inherited form type.
+      if (!type && /^\s*[\[{]/.test(data)) {
+        const masked = structured(data, true);
+        if (typeof masked !== 'string') return masked;
+      }
       if (encoded || (!type && /^[^&=\s]+=/.test(data))) {
         const fields = new URLSearchParams(data);
         if (encoded || Array.from(fields.keys()).some(sensitive)) return reportValue(fields, true);

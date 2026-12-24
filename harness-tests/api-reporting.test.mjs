@@ -39,7 +39,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
         Link:'</claims?'+next+'>; rel="next", <'+base+'/claims/previous?'+prev+'>; rel=prev'});
       return res.end(Buffer.concat(chunks));
     }
-    if (path === '/quote-echo') {
+    if (path === '/quote-echo' || path === '/json-object' || path === '/json-array') {
       res.setHeader('content-type','application/json');
       return res.end(Buffer.concat(chunks));
     }
@@ -111,6 +111,16 @@ test('Playwright and Allure correlate safe API previews with the correct busines
             expect(result.headers()['x-request-id']).toBe('trace-8');
           }
         } finally { await ctx.dispose(); }
+        const json = await playwright.request.newContext({extraHTTPHeaders:{'Content-Type':'application/json'}});
+        try {
+          const client = new ApiActions(json);
+          const quote = {password:marker,returnUrl:'/quote?plan=Gold&token=placeholder',businessCode:'QUOTE'};
+          for (const [path, value] of [['/json-object',quote],['/json-array',[quote]]] as const) {
+            const data = JSON.stringify(value);
+            const echo = await client.post(base+path,{data});
+            expect(await echo.text()).toBe(data);
+          }
+        } finally { await json.dispose(); }
         const person = {name:'Ahmed',password:marker};
         const payload = {date:new Date('2026-12-24'),insured:person,beneficiaries:[person,person]};
         const result = await api.post('/quote-echo',{data:payload});
@@ -182,7 +192,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   assert.match(stripVTControlCharacters(results[1].error.message), /rejected/);
   assert(!JSON.stringify(results.map(r => [r.stdout,r.stderr])).includes(marker));
   assert.deepEqual(types, Array(3).fill('application/x-www-form-urlencoded; charset=UTF-8'));
-  assert.deepEqual(sent.sort(), ['/offers','/offers','/offers','/quote-echo','/api/quotations','/api/quotations','/api/quotations','/api/policies/issuance','/xml','/plain','/chunked','/compressed','/form','/multipart','/customers','/login','/busy','/large','/binary','/broken','/text','/same',
+  assert.deepEqual(sent.sort(), ['/json-object','/json-array','/offers','/offers','/offers','/quote-echo','/api/quotations','/api/quotations','/api/quotations','/api/policies/issuance','/xml','/plain','/chunked','/compressed','/form','/multipart','/customers','/login','/busy','/large','/binary','/broken','/text','/same',
     '/final','/cross','foreign','/managed-local','/managed','/redirected','/denied','/charge','/charge','/denied','/denied','/denied','/payments','/orders'].sort());
 
   assert.deepEqual(authenticated, ['/login', '/managed-local', '/managed', '/redirected', '/denied', '/charge', '/charge', '/denied', '/denied', '/denied']);
@@ -191,7 +201,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   const reports = readdirSync(dir).filter(f => f.endsWith('-result.json')).map(f => JSON.parse(readFileSync(join(dir,f),'utf8')));
   const steps = reports.flatMap(r => r.steps).flatMap(s => s.steps ?? []).flatMap(s => [s, ...s.steps ?? []]);
   const operations = steps.filter(s => / API [a-f0-9-]{36}/.test(s.name));
-  assert.equal(operations.length, 33);
+  assert.equal(operations.length, 35);
   const mask = '***', ids = new Set(), recovery = [], endpoints = [];
   for (const step of operations) {
     const attachments = [...step.attachments, ...step.steps.flatMap(child => child.attachments)];
@@ -227,6 +237,11 @@ test('Playwright and Allure correlate safe API previews with the correct busines
       assert.deepEqual(body,req.body);
       assert.equal(result.headers.link,'</claims>; rel="next", </claims/previous>; rel="prev"');
       assert.equal(result.headers['x-request-id'],'trace-8');
+    }
+    if (req.endpoint === '/json-object' || req.endpoint === '/json-array') {
+      const quote = {password:mask,returnUrl:'/quote?plan=Gold&token=placeholder',businessCode:'QUOTE'};
+      assert.deepEqual(req.body,req.endpoint === '/json-array' ? [quote] : quote);
+      assert.deepEqual(req.body,body);
     }
     if (req.endpoint === '/quote-echo') {
       assert.deepEqual(req.body,body);
@@ -268,9 +283,9 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (req.endpoint === '/login') assert.equal(result.status,401);
     if (req.endpoint === '/payments') assert.equal(result.outcome,'uncertain');
   }
-  assert.equal(ids.size, 31);
+  assert.equal(ids.size, 33);
   assert.equal(endpoints.filter(path=>path==='/api/quotations').length,3);
-  for (const path of ['/offers','/quote-echo','/orders','/api/policies/issuance','/redirected','/denied','/compressed','/chunked','/form','/multipart']) {
+  for (const path of ['/offers','/quote-echo','/json-object','/json-array','/orders','/api/policies/issuance','/redirected','/denied','/compressed','/chunked','/form','/multipart']) {
     assert(endpoints.includes(path),path);
   }
   assert.deepEqual(recovery, [200,401]);
