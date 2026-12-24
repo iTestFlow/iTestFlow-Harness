@@ -125,10 +125,10 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     });
     const original = response(200), error = new Error(marker);
     const {api, calls} = sequence([original, error, original, error], {consoleLogs: true});
-    const input = {method: marker, headers: {Authorization: marker}, data: marker};
-    assert.equal(await api.fetch('/' + marker, input), original);
-    await assert.rejects(api.fetch('/' + marker, input), e => e === error);
-    assert.equal(JSON.parse(evidence[3]).outcome, 'uncertain');
+    const input = {method: marker, headers: {Authorization: marker}, data: {password: marker}};
+    assert.equal(await api.fetch('/resource?secret=' + marker, input), original);
+    await assert.rejects(api.fetch('/resource?secret=' + marker, input), e => e === error);
+    assert.equal(evidence.map(e=>JSON.parse(e)).find(e=>e.category).outcome, 'uncertain');
     assert(![...logs, ...titles, ...evidence].join('').includes(marker));
     for (const level of ['warn','info','error']) t.mock.method(Logger, level, () => { throw error; });
     const stringify = JSON.stringify;
@@ -207,37 +207,42 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.deepEqual([acquisitions,sends],[3,3]);
   });
 
-  await t.test('preview eligibility is checked before reading, and report copies stay bounded', async t => {
+  await t.test('report copies avoid getters, proxies and stream reads and honor published options', async t => {
     const entries = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
-      assert(Buffer.byteLength(body) <= 4096);
-      entries.push([name, JSON.parse(body)]);
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body,contentType}) => {
+      entries.push([name, contentType === 'application/json' ? JSON.parse(body) : body,contentType]);
     }}));
     t.mock.method(runner, 'step', (_, body) => body());
     const url = 'https://service.test/orders';
     let reads = 0, getters = 0;
-    const data = Object.freeze({status: 'approved', get quantity() { getters++; return 4; },
-      items: Array(100).fill({quantity: 2, state: 'private-marker'}), get toJSON() { getters++; return null; }});
-    for (const [headers, final, input] of [
-      [{}, url], [{'content-length': '999999'}, url], [{'content-length': '2', 'content-encoding': 'gzip'}, url],
-      [{'content-length': '2', 'transfer-encoding': 'chunked'}, url], [{'content-length': '2', 'content-type': 'text/plain'}, url],
-      [{'content-length': '2'}, url + '/other'], [{'content-length': '2'}, 'https://other.test/orders'],
-      [{'content-length': '2'}, url, '/orders'],
-    ]) {
-      const original = {...response(200), url: () => final, headers: () => ({'content-type':'application/json', ...headers}),
-        body: async () => { reads++; return Buffer.from('{}'); }};
-      const {api} = sequence([original]);
-      assert.equal(await api.post(input ?? url, {data}), original);
-      assert(entries.at(-1)[1].bodyOmitted);
-      assert.equal(entries.at(-2)[1].body.items.length, 5);
-    }
-    const {api} = sequence([response(200), response(200)]);
-    await api.post(url, {data: Object.defineProperty({success:true}, 'quantity', {value:1234})});
-    assert.deepEqual(entries.at(-2)[1].body, {success:true});
-    await api.post(url, {data: new Proxy({}, {getPrototypeOf() { getters++; return null; }})});
-    assert.equal(getters, 0);
-    assert.equal(reads, 0);
+    const marker = 'private-marker', mask = '***', exposed = 'test-only';
+    const data = Object.freeze({status:'approved', get quantity() { getters++; return 4; },
+      items:Array.from({length:100},()=>({quantity:2, password:marker})), get toJSON() { getters++; return null; }});
+    const original = {...response(200), url:()=>url, headers:()=>({'content-type':'application/json'}),
+      body:async()=>{reads++;return Buffer.from(JSON.stringify({access_token:marker,code:7}))}};
+    const {api} = sequence([original,original,original]);
+    assert.equal(await api.post(url,{data}),original);
+    assert.equal(entries[0][1].body.items.length,100);
+    assert.deepEqual(entries.at(-1)[1],{access_token:mask,code:7});
+    await api.post(url,{data:Object.defineProperty({success:true},'quantity',{value:1234})});
+    assert.deepEqual(entries.at(-3)[1].body,{success:true});
+    await api.post(url,{data:new Proxy({}, {getPrototypeOf(){getters++;return null;}})});
+    assert.equal(getters,0);
+    assert.equal(reads,3);
     assert(!JSON.stringify(entries).includes('private-marker'));
+    await sequence([original],{redactResponseBody:true}).api.get(url);
+    assert.equal(entries.at(-1)[1],'***');
+    assert.equal(reads,3);
+    await sequence([original],{redact:false}).api.post(url,{headers:{Authorization:exposed},form:{password:exposed}});
+    assert.equal(entries.at(-3)[1].headers.Authorization,'test-only');
+    assert.equal(entries.at(-3)[1].body.password,'test-only');
+    assert.equal(entries.at(-1)[1].access_token,'private-marker');
+    await sequence([original],{maxBodyLength:10}).api.get(url);
+    assert.equal(entries.at(-1)[2],'text/plain');
+    assert.match(entries.at(-1)[1],/^.{10}\n…\[truncated /s);
+    const unreadable = {...original,body:async()=>{throw new Error('private-marker')}};
+    assert.equal(await sequence([unreadable]).api.get(url),unreadable);
+    assert.equal(entries.at(-1)[1],'<response body unavailable>');
   });
 
   await t.test('separate params can redirect back to the positional URL without proving the submitted destination', async t => {
@@ -271,12 +276,8 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       assert.equal(result.status(), 200);
       if (params) assert.match(paths.shift(), /^\/orders\?(?:view=detail&)?view=summary$/);
       assert.deepEqual(paths.splice(0), ['/orders?view=detail']);
-      assert.equal(reads.mock.callCount(), params ? 0 : 1);
-      if (params) {
-        assert.deepEqual(evidence.map(([name]) => name), ['Request details','Response details']);
-        assert.match(evidence.at(-1)[1].bodyOmitted, /separate params/);
-        assert.equal(evidence.at(-1)[1].destination, undefined);
-      } else assert.deepEqual(evidence.at(-1), ['Response body', {status:'approved'}]);
+      assert.equal(reads.mock.callCount(), 1);
+      assert.deepEqual(evidence.at(-1), ['Response body', {status:'approved'}]);
       assert.deepEqual(await result.json(), {status:'approved'});
       evidence.length = 0;
     }

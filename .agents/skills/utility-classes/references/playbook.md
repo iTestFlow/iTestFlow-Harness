@@ -38,7 +38,7 @@ class, and make it the only place that driver is touched. Business classes recei
 facade via their constructor and never call the raw API.
 
 **Why:** the facade implements observability, redaction, and resilience once — a single
-bypass call produces an invisible, unredacted operation. The API facade reports outcomes and timing with bounded, approved JSON previews.
+bypass call produces an invisible, unredacted operation. The API facade reports outcomes and timing with readable business attachments.
 
 ✅ `src/dbs/DbsUserManagement.ts` receives config, wires the facade, delegates everything:
 `constructor(dbConfig: DBConnectionConfig) { this.dbActions = new DbActions(dbConfig); }`
@@ -105,8 +105,8 @@ Practice 15 extends this contract to process level in the lifecycle scripts.
 
 ## 6. Redact secrets before anything leaves the facade
 
-Limit API evidence to approved metadata and constrained JSON fields. Never attach or
-log raw URLs, headers, credentials, payloads or errors, even when old callers set `redact: false`.
+Mask recognized API credential headers and structured keys by default. Keep payloads
+out of console logs. Respect caller redaction options and protect confidential reports.
 Keep the DB facade’s selected key masking. Console tags name the subsystem
 (`UI`, `API`, `DB`, `Expect`). Use fixed transport categories or driver codes.
 
@@ -137,8 +137,8 @@ and `shouldConsoleLog` branch on it.
 
 **Rule:** every routine logging toggle lives in a `<Facade>Options` interface; resolve it as
 explicit constructor option, then env var, then `test.info().project.metadata` — and
-default every knob. DB reporting defaults to 50,000 characters for `maxBodyLength`
-and `redact: true`. API previews have a separate 16 KiB ceiling.
+default every knob. API and DB reporting default to 50,000 characters for `maxBodyLength`
+and `redact: true`.
 
 **Why:** callers get per-instance control, CI gets env-level control,
 `playwright.config.ts` projects get per-project control — no layer hardcodes anything.
@@ -176,8 +176,8 @@ readable as plain business prose. ✅ `DbActions.redactDeep()` (recursion, depth
 
 ## 10. Bound every attached payload
 
-Bound API previews by size, depth and entry count. Verify the final destination,
-JSON type, encoding and length before reading response bodies. Clip DB attachments at `maxBodyLength` with a truncation
+Read completed textual responses once, independently of recovery eligibility.
+Never read upload streams for evidence. Clip API and DB attachments at `maxBodyLength` with a truncation
 notice. Avoid re-transferring or serializing large driver results.
 
 ## 11. Own the resource lifecycle: lazy open, idempotent close
@@ -430,8 +430,8 @@ distinct shape worth pattern-matching:
 
 ## 20. Report protection boundaries
 
-The updated API facade omits raw content. Older helpers and other facades may only
-mask selected credential headers and structured body/parameter keys.
+API attachments include business content. Facades mask selected credential
+headers and structured keys by default.
 They do not sanitize every payload: arbitrary strings, nested values beyond the depth
 limit, URLs/query strings and copied errors may remain visible. Secret assertion
 variants omit a value from the custom title only; the native matcher still receives it.
@@ -468,9 +468,9 @@ sourcing of env config, secrets, and JSON test data →
 - [ ] Every operation routed through a named `test.step` via `dispatch` with the in-test guard
 - [ ] Attachments via `test.info().attach()` inside the step body — never `step.attach()`; established attachment names preserved
 - [ ] Reporting catches use `Logger.warn` and the operation rethrows its original failure after reporting
-- [ ] API metadata and bounded approved previews, other payloads redacted by default; practice 20's native artifact, URL and error limitations accurately documented; no private telemetry interception
+- [ ] Credential fields masked by default; practice 20's native artifact, URL and error limitations accurately documented; no private telemetry interception
 - [ ] Works (minus attachments) outside a running test — `test.info()` probed in try/catch, never assumed
-- [ ] Options resolve constructor → env var → project metadata, every knob defaulted; bound API previews and clip any DB payloads
+- [ ] Options resolve constructor → env var → project metadata, every knob defaulted; clip API and DB attachments
 - [ ] Stateful resources: lazy single-flight open, idempotent `close()`, lifecycle steps reported
 - [ ] No per-run state on facades: no log buffers, no `getLogs()`, no `fs` persistence — the Allure report is the log
 - [ ] Class and methods carry JSDoc; rewrites preserve the facade surface (step-title format, attachment names/order, verb signatures) — verified by diffing old vs new Allure reports

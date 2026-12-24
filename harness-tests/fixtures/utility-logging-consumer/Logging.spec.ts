@@ -69,7 +69,7 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
       return {
         status: () => status,
         statusText: () => marker,
-        headers: () => ({ 'x-fixture': marker }),
+        headers: () => ({ 'x-api-key': marker }),
         text: async () => { throw new Error(marker); },
         dispose: async () => { throw new Error(marker); },
       };
@@ -80,7 +80,7 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
     consoleLogs: test.info().project.metadata.fixtureConsoleOption,
   });
   const url = 'https://example.test/resource?fixture=' + marker;
-  assert.equal((await api.post(url, { data: { fixture: marker } })).status(), 401);
+  assert.equal((await api.post(url, { data: { password: marker } })).status(), 401);
   assert.equal(tokens, 1);
   assert.equal((await api.get(url)).status(), 200);
   assert.equal(tokens, 2); // The unverified 401 expires the token without repeating the POST.

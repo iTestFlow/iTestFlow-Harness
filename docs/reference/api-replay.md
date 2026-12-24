@@ -63,7 +63,11 @@ single transmission omit the provider, use a plain context without challenge cre
 wrappers and set `maxRetries: 0, maxRedirects: 0`. If explicitly authorized, use
 preemptive Basic only for its exact origin. Never enable it globally.
 
-Provider requests reject per-call Host overrides. Choose a trusted first destination.
+For multiple origins, reuse service-specific clients. Share an existing token
+service only where authorized for those origins. Provider requests reject per-call
+Host overrides. For a gateway requiring a custom Host, inspect the trusted routing
+and credential configuration with its owner. Keep an established caller-owned
+native client for specialized authentication. Do not bypass provider checks.
 Use either relative URLs on the context base or absolute URLs on one origin per
 provider instance. Native request contexts expose no public getter for effective
 credentials or default headers. Check inherited Host and Authorization headers
@@ -78,30 +82,38 @@ payloads or explicit redirect tests. Assert the documented status.
 
 ## Evidence
 
-Open the API step inside the business step in Playwright or Allure. Match
-**Request details** to **Response details** or **Request error** by operation ID.
-The request shows the method, a fixed route label where recognized, auth source
-and a projection of submitted data. Context defaults and native serialization can
-change what reaches the server. Response details show available status, duration,
-outcome and selected media types or length. A returned 200 can still fail a business
-assertion. Check **Response body** for an unexpected state such as rejected.
-An uncertain write needs reconciliation even if the error category is unknown.
+Open the business step, then the API step. Match **Request details** to
+**Response details** or **Request error** by operation ID and attempt. Request
+details show the submitted path, per-call headers, authentication source and
+body. Response details show the returned path, headers, HTTP status, standard
+reason, duration and any recovery decision. Paths omit authority, query and
+fragment. Context defaults may change what reaches the server.
 
-Previews include only boolean success, known status/state labels and integer
-quantity/count/page values from 0 to 9999, including under data, items and result.
-They sample up to five array entries, three levels and 48 selected entries.
-Review those defaults against your confidentiality rules. Set `maxBodyLength: 0`
-to disable both previews or `redactResponseBody: true` to skip response collection.
-No setting enables raw payloads. Each JSON attachment is capped at 4 KiB.
+Check **Response body** for the documented result, including error codes,
+messages and validation details when HTTP 200 hides a business rejection.
+Assert against the original response. A transport failure includes a category
+when recognized. Reconcile uncertain writes before taking further action.
 
-The helper only reads recognized JSON with a positive Content-Length up to
-16 KiB (lower with maxBodyLength), without transfer or content encoding, when
-the returned URL matches the absolute submitted URL. Relative URLs and separate `params` always skip response previews, even if
-a redirect returns to the positional URL. A changed destination also skips the preview.
-Response details explain omitted bodies. No redirect history is inferred.
-Playwright can already have buffered the entire response. These limits apply
-to custom evidence only. Restrict access to native errors, traces, screenshots
-and third-party artifacts separately. See [reporting](../reporting.md).
+Reporting uses the same rules for relative, parameterized and redirected calls.
+It reads a completed textual body once from Playwright, including decoded or
+chunked JSON, XML and plain text. Binary or unreadable content gets a placeholder.
+Request evidence includes forms and multipart summaries without reading files.
+Playwright may already buffer the whole response. Truncation limits report size,
+not the memory required to read and format it.
+
+| Existing option | Behavior |
+| --- | --- |
+| `maxBodyLength` | Defaults to 50,000 characters per formatted attachment. Longer values become plain text with a truncation notice. |
+| `redact` | Defaults to true. Masks recognized headers and structured keys such as Authorization, cookies, API keys, passwords and tokens. False can expose credentials. |
+| `redactResponseBody` | Set true to replace the entire body with `***` without reading it, including when the endpoint returns a bare token. |
+| `consoleLogs` | Enables routine status and duration summaries without dumping payloads. |
+
+Treat reports as confidential. Personal and financial information, identifiers,
+path segments, custom headers, unknown fields, malformed content and free text
+can contain secrets even with masking enabled. Use synthetic test data and
+restrict report access, sharing and retention. Native assertion messages,
+errors, traces, screenshots and third-party artifacts have separate exposure.
+See [reporting](../reporting.md).
 
 ## Upgrade or roll back
 

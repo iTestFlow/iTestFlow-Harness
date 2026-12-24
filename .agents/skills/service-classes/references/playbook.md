@@ -117,6 +117,8 @@ Follow the [consumer API guide](../../../../docs/reference/api-replay.md).
 For new starter-style services prefer absolute URLs built from the existing
 authoritative API base, following ApisUserManagement. Never hardcode or duplicate
 configuration. Respect established consumer conventions, including relative URLs.
+Reuse service clients per trusted origin and existing authorized token services.
+Inspect gateway and Host requirements before migration. Never bypass provider checks.
 Use native request options. Preserve expected negative responses with
 `failOnStatusCode: false` and verify the exact status and business result.
 Use native `maxRedirects: 0` for explicit redirect tests. Use it also for sensitive payloads

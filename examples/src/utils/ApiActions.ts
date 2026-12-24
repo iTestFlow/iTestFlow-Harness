@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { STATUS_CODES } from 'node:http';
 import { ReadStream } from 'node:fs';
 import { types } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -13,11 +14,11 @@ export interface ApiActionsOptions {
   consoleLogs?: boolean;
   /** One instance per identity, environment and origin. Use another client for the token endpoint. */
   bearerTokenProvider?: () => Promise<string>;
-  /** Lower the 16 KiB body collection limit. Zero disables previews. */
+  /** Maximum characters per serialized attachment before truncation. Default 50000. */
   maxBodyLength?: number;
-  /** @deprecated Raw API content is always omitted. */
+  /** Set false to disable credential masking in attachments. */
   redact?: boolean;
-  /** Skip response body collection entirely. */
+  /** Replace the response body with *** without reading it. */
   redactResponseBody?: boolean;
 }
 
@@ -107,9 +108,13 @@ export class ApiActions {
     const attempt = async (number: 1 | 2) => {
       const title = label + ' API ' + operationId + (number === 2 ? ' (401 recovery)' : '');
       const run = async () => {
-        let limit = 0;
-        try { limit = Math.min(this.options.maxBodyLength ?? 16384, 16384); } catch { /* Omit previews. */ }
-        const submitted = info ? requestPreview(options, limit) : undefined;
+        let submitted, timestamp;
+        if (info) {
+          try {
+            timestamp = new Date().toISOString();
+            submitted = requestBody(options, this.options.redact !== false);
+          } catch { reportWarning(); }
+        }
         let started: number | undefined;
         try { started = performance.now(); } catch { /* Timing is optional. */ }
         let status: number | undefined;
@@ -166,16 +171,23 @@ export class ApiActions {
             } catch { /* Still attempt the attachment. */ }
             if (info) {
               const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-              await attach(info, 'Request details', { operationId, attempt: number, method: label, endpoint: endpoint(url), auth,
-                headers: safeHeaders(options.headers), body: submitted });
+              const redact = this.options.redact !== false;
+              const limit = this.options.maxBodyLength ?? 50_000;
+              await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
+                endpoint: endpoint(url), auth, headers: reportHeaders(options.headers, redact), body: submitted }, limit);
               const result = { operationId, attempt: number, status, durationMs, outcome, authentication };
               if (response) {
-                const details = await responsePreview(response, options.params === undefined ? url : undefined,
-                  this.options.redactResponseBody ? 0 : limit);
-                await attach(info, 'Response details', { ...result, ...details.metadata });
-                if (details.preview) await attach(info, 'Response body', details.preview);
+                let headers = {}, returnedEndpoint;
+                try {
+                  headers = response.headers();
+                  returnedEndpoint = endpoint(response.url());
+                } catch { /* Partial native metadata. */ }
+                const statusText = status && STATUS_CODES[status];
+                await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
+                  headers: reportHeaders(headers, redact) }, limit);
+                await attach(info, 'Response body', await responseBody(response, headers, this.options), limit);
               } else {
-                await attach(info, 'Request error', { ...result, category });
+                await attach(info, 'Request error', { ...result, category }, limit);
               }
             }
           } catch {
@@ -261,116 +273,85 @@ function reportWarning(): void {
   try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
 }
 
-async function attach(info: TestInfo, name: string, value: unknown): Promise<void> {
+async function attach(info: TestInfo, name: string, value: unknown, limit: number): Promise<void> {
   try {
     const text = JSON.stringify(value, null, 2);
-    const body = Buffer.byteLength(text) <= 4096 ? text : '{"omitted":"Attachment exceeds 4 KiB"}';
-    await info.attach(name, { body, contentType: 'application/json' });
+    const truncated = text.length > limit;
+    const body = truncated ? text.slice(0, limit) + '\n…[truncated ' + (text.length - limit) + ' of ' + text.length + ' chars]' : text;
+    await info.attach(name, { body, contentType: truncated ? 'text/plain' : 'application/json' });
   } catch { reportWarning(); }
 }
 
-// Only fixed route names and media types can reach the report. Never echo a URL or header value.
 function endpoint(url: string): string {
-  try {
-    if (url.length > 4096) return 'unlisted route';
-    const path = new URL(url, 'https://example.invalid').pathname;
-    const route = /^\/(?:api\/)?(orders|users|accounts|customers|payments|login)(\/[^/]+)?\/?$/.exec(path);
-    if (route) return route[1] + (route[2] ? ' / item' : '');
-  } catch { /* Unknown route. */ }
-  return 'unlisted route';
+  try { return new URL(url, 'https://example.invalid').pathname; }
+  catch { return '(invalid URL)'; }
 }
 
-function safeHeaders(headers: Record<string, string>) {
-  const safe: Record<string, string> = {};
-  const media = ['application/json', 'application/problem+json', 'application/merge-patch+json',
-    'application/octet-stream', 'text/plain', 'text/html', 'text/event-stream', '*/*'];
-  let left = 32;
-  for (const key in headers) {
-    if (--left < 0) break;
-    if (key.length > 32) continue;
-    const name = key.toLowerCase();
-    if (name !== 'content-type' && name !== 'accept') continue;
-    const value = headers[key];
-    if (typeof value !== 'string' || value.length > 128) continue;
-    const type = value.split(';', 1)[0].trim().toLowerCase();
-    if (media.includes(type)) safe[name] = type;
+const credentials = new Set([
+  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'xapikey', 'apikey', 'xauthtoken',
+  'password', 'token', 'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret', 'secret',
+]);
+
+function sensitive(key: string): boolean {
+  return credentials.has(key.toLowerCase().replace(/[-_]/g, ''));
+}
+
+function reportHeaders(headers: Record<string, string>, redact: boolean) {
+  return Object.fromEntries(Object.entries(headers).map(([name, value]) =>
+    [name, /^(location|content-location|referer)$/i.test(name) ? endpoint(value) :
+      redact && sensitive(name) ? '***' : value]));
+}
+
+// Copy enumerable data without invoking caller getters, toJSON or stream readers.
+function reportValue(value: unknown, redact: boolean, seen = new WeakSet<object>(), depth = 0): unknown {
+  if (typeof value === 'bigint') return String(value);
+  if (value === null || typeof value !== 'object') return typeof value === 'function' ? undefined : value;
+  if (depth > 64 || types.isProxy(value)) return '<unsupported or deeply nested value>';
+  if (Buffer.isBuffer(value)) return '<Buffer ' + value.length + ' bytes>';
+  if (value instanceof ReadStream) return '<file stream>';
+  if (value instanceof Blob) return '<file ' + value.size + ' bytes>';
+  if (seen.has(value)) return '<circular>';
+  seen.add(value);
+  if (value instanceof FormData || value instanceof URLSearchParams) value = Object.fromEntries(value.entries());
+  const copy = Array.isArray(value) ? [] : Object.create(null);
+  for (const key of Object.keys(value as object)) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!field || !('value' in field)) continue;
+    copy[key] = redact && sensitive(key) ? '***' : reportValue(field.value, redact, seen, depth + 1);
   }
-  return safe;
+  return copy;
 }
 
-/** Project only approved data properties. Do not invoke getters, serializers or walk unknown keys. */
-function preview(input: unknown): unknown {
-  let remaining = 48;
-  function visit(value: unknown, depth: number): unknown {
-    if (!value || typeof value !== 'object' || depth > 3 || types.isProxy(value)) return;
-    const read = (key: string) => {
-      const field = Object.getOwnPropertyDescriptor(value, key);
-      return field?.enumerable ? field.value : undefined;
-    };
-    if (Array.isArray(value)) {
-      const items = [];
-      for (let i = 0; i < Math.min(value.length, 5) && remaining > 0; i++) {
-        remaining--;
-        const item = visit(read(String(i)), depth + 1);
-        if (item !== undefined) items.push(item);
-      }
-      return items.length ? items : undefined;
-    }
-    const fields: Record<string, unknown> = {};
-    for (const key of ['success', 'status', 'state', 'quantity', 'count', 'page', 'data', 'items', 'result']) {
-      const item = read(key);
-      if (item === undefined) continue;
-      if (--remaining < 0) break;
-      if (key === 'success' && typeof item === 'boolean') fields[key] = item;
-      if ((key === 'status' || key === 'state') && typeof item === 'string' && item.length <= 16 &&
-          /^(pending|processing|active|inactive|draft|submitted|approved|rejected|completed|failed|cancelled|success|error)$/i.test(item)) {
-        fields[key] = item;
-      }
-      if (['quantity', 'count', 'page'].includes(key) && Number.isInteger(item) && item >= 0 && item <= 9999) fields[key] = item;
-      if (['data', 'items', 'result'].includes(key)) {
-        const child = visit(item, depth + 1);
-        if (child !== undefined) fields[key] = child;
-      }
-    }
-    return Object.keys(fields).length ? fields : undefined;
-  }
-  return visit(input, 0);
+function structured(text: string, redact: boolean): unknown {
+  try { return JSON.parse(text, redact ? (key, item) => sensitive(key) ? '***' : item : undefined); }
+  catch (error) { return error instanceof SyntaxError ? text : '<response body unavailable>'; }
 }
 
-function requestPreview(options: FetchOptions, limit: number) {
+function requestBody(options: FetchOptions, redact: boolean) {
   try {
-    if (options.multipart || options.form) return 'Omitted: form or multipart';
-    if (options.data === undefined) return undefined;
-    if (!(limit > 0)) return 'Omitted: previews disabled';
-    if (types.isUint8Array(options.data) || typeof options.data !== 'object') return 'Omitted: unstructured or binary';
-    const safe = preview(options.data);
-    if (!safe) return 'Omitted: no approved fields';
-    return Buffer.byteLength(JSON.stringify(safe)) <= limit ? safe : 'Omitted: preview too large';
-  } catch { return 'Omitted: preview unavailable'; }
+    const data = options.data ?? options.form ?? options.multipart;
+    if (typeof data === 'string' && redact && Object.entries(options.headers ?? {}).some(([key, type]) =>
+      key.toLowerCase() === 'content-type' && /^application\/x-www-form-urlencoded/i.test(type))) {
+      return reportValue(new URLSearchParams(data), true);
+    }
+    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact);
+    return reportValue(data, redact);
+  } catch { return '<request body unavailable>'; }
 }
 
-async function responsePreview(response: APIResponse, url: string | undefined, limit: number) {
-  const metadata: { headers?: Record<string, string>; destination?: string; bodyOmitted?: string } = {};
-  const omit = (bodyOmitted: string) => ({ metadata: { ...metadata, bodyOmitted }, preview: undefined });
+const textual = /json|text|xml|html|x-www-form-urlencoded|csv|javascript/i;
+
+async function responseBody(response: APIResponse, headers: Record<string, string>, options: ApiActionsOptions) {
+  if (options.redactResponseBody) return '***';
+  const type = headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+  if (type && !textual.test(type)) return '<binary body omitted: ' + type + '>';
   try {
-    const headers = response.headers();
-    metadata.headers = safeHeaders(headers);
-    if (url === undefined) return omit('Cannot verify submitted destination with separate params');
-    const submitted = url.length <= 4096 && URL.canParse(url) ? new URL(url) : undefined;
-    if (!submitted || !/^https?:$/.test(submitted.protocol)) return omit('Cannot verify submitted destination');
-    const final = response.url();
-    if (submitted.href !== final) return omit('Returned destination differs from submitted URL');
-    metadata.destination = 'Matches submitted URL';
-    if (!(limit > 0)) return omit('Response previews disabled');
-    if (!metadata.headers['content-type']?.endsWith('json')) return omit('Unsupported or non-JSON content');
-    if (headers['content-encoding'] || headers['transfer-encoding']) return omit('Encoded or streaming body');
-    const length = headers['content-length'];
-    if (!length || !/^[1-9]\d{0,8}$/.test(length)) return omit('Empty or unknown body length');
-    metadata.headers['content-length'] = length;
-    if (Number(length) > limit) return omit('Body exceeds collection limit');
     const bytes = await response.body();
-    if (bytes.length !== Number(length)) return omit('Unexpected body length');
-    const safe = preview(JSON.parse(bytes.toString('utf8')));
-    return safe ? { metadata, preview: safe } : omit('No approved fields');
-  } catch { return omit('Invalid JSON or unavailable evidence'); }
+    if (!type && bytes.includes(0)) return '<binary body omitted>';
+    const text = bytes.toString('utf8');
+    if (type === 'application/x-www-form-urlencoded' && options.redact !== false) {
+      return reportValue(new URLSearchParams(text), true);
+    }
+    return structured(text, options.redact !== false);
+  } catch { return '<response body unavailable>'; }
 }

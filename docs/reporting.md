@@ -485,9 +485,9 @@ in normal Allure but cannot be statically extracted; capture keeps raw IDs, repo
 the limitation and does not rewrite config or verdicts.
 
 The [API attachments](reference/api-replay.md#evidence) pair Request details with
-Response details or Request error by operation ID. Response body shows approved
-JSON fields when eligible. Custom evidence excludes raw URLs, credentials and
-exception text. Review older copies and protect native artifacts separately.
+Response details or Request error by operation ID. Response body includes business fields, messages and readable text even for relative
+and parameterized calls. Recognized credentials are masked by default. Protect
+confidential payloads, paths and native artifacts separately.
 Other utilities redact selected headers/structured keys only. Arbitrary URLs/strings/errors,
 native actions, screenshots, traces, video and Allure artifacts are not comprehensively
 sanitized. Value-free titles protect titles only. Restrict access/retention, avoid
