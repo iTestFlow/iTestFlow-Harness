@@ -296,9 +296,19 @@ function sensitive(key: string): boolean {
   return credentials.has(key.toLowerCase().replace(/[-_]/g, ''));
 }
 
+// Keep navigation paths and relation names, never the original target or its query.
+function reportLinks(value: string): string {
+  const links = [];
+  for (const [, target, params] of value.matchAll(/<([^<>]*)>([^<>]*)/g)) {
+    const rel = /;\s*rel\s*=\s*(?:"([\w. -]+)"|([\w.-]+))/i.exec(params);
+    links.push('<' + endpoint(target) + '>' + (rel ? '; rel="' + (rel[1] ?? rel[2]) + '"' : ''));
+  }
+  return links.join(', ') || '<link omitted>';
+}
+
 function reportHeaders(headers: Record<string, string>, redact: boolean) {
   return Object.fromEntries(Object.entries(headers).map(([name, value]) =>
-    [name, /^(location|content-location|referer)$/i.test(name) ? endpoint(value) :
+    [name, name.toLowerCase() === 'link' ? reportLinks(value) : /^(location|content-location|referer)$/i.test(name) ? endpoint(value) :
       redact && sensitive(name) ? '***' : value]));
 }
 
@@ -310,15 +320,28 @@ function reportValue(value: unknown, redact: boolean, seen = new WeakSet<object>
   if (Buffer.isBuffer(value)) return '<Buffer ' + value.length + ' bytes>';
   if (value instanceof ReadStream) return '<file stream>';
   if (value instanceof Blob) return '<file ' + value.size + ' bytes>';
+  if (types.isDate(value)) {
+    return Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
+  }
+  if (value instanceof FormData || value instanceof URLSearchParams) {
+    const fields = Object.create(null);
+    for (const [key, item] of value.entries()) {
+      const entry = redact && sensitive(key) ? '***' : reportValue(item, redact);
+      if (!(key in fields)) fields[key] = entry;
+      else if (Array.isArray(fields[key])) fields[key].push(entry);
+      else fields[key] = [fields[key], entry];
+    }
+    return fields;
+  }
   if (seen.has(value)) return '<circular>';
   seen.add(value);
-  if (value instanceof FormData || value instanceof URLSearchParams) value = Object.fromEntries(value.entries());
   const copy = Array.isArray(value) ? [] : Object.create(null);
-  for (const key of Object.keys(value as object)) {
+  for (const key of Object.keys(value)) {
     const field = Object.getOwnPropertyDescriptor(value, key);
     if (!field || !('value' in field)) continue;
     copy[key] = redact && sensitive(key) ? '***' : reportValue(field.value, redact, seen, depth + 1);
   }
+  seen.delete(value);
   return copy;
 }
 
@@ -330,9 +353,14 @@ function structured(text: string, redact: boolean): unknown {
 function requestBody(options: FetchOptions, redact: boolean) {
   try {
     const data = options.data ?? options.form ?? options.multipart;
-    if (typeof data === 'string' && redact && Object.entries(options.headers ?? {}).some(([key, type]) =>
-      key.toLowerCase() === 'content-type' && /^application\/x-www-form-urlencoded/i.test(type))) {
-      return reportValue(new URLSearchParams(data), true);
+    if (typeof data === 'string' && redact) {
+      const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
+      const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
+      // Context defaults are opaque. Only reinterpret untyped form strings containing credential keys.
+      if (encoded || (!type && /^[^&=\s]+=/.test(data))) {
+        const fields = new URLSearchParams(data);
+        if (encoded || Array.from(fields.keys()).some(sensitive)) return reportValue(fields, true);
+      }
     }
     if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact);
     return reportValue(data, redact);

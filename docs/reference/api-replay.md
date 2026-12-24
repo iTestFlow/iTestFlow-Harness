@@ -98,6 +98,10 @@ Reporting uses the same rules for relative, parameterized and redirected calls.
 It reads a completed textual body once from Playwright, including decoded or
 chunked JSON, XML and plain text. Binary or unreadable content gets a placeholder.
 Request evidence includes forms and multipart summaries without reading files.
+Repeated form values appear in order under their field name. Recognized credential
+keys are masked in URL-encoded forms by default, including clear key/value strings
+when the context supplies the media type. Pagination Link targets show paths and
+relation names without query strings or credentials.
 Playwright may already buffer the whole response. Truncation limits report size,
 not the memory required to read and format it.
 

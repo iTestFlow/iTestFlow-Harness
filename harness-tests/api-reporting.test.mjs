@@ -14,7 +14,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   symlinkSync(deps, join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   cpSync(join(packageRoot, 'examples/src'), join(root, 'src'), {recursive: true});
   const marker = 'confidential-fixture-marker';
-  const sent = [], authenticated = [];
+  const sent = [], authenticated = [], types = [];
   let applied = 0;
   async function listen(handler) {
     const server = createServer(handler);
@@ -28,9 +28,22 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     res.end('{"state":"cancelled"}');
   });
   const base = await listen(async (req, res) => {
-    for await (const chunk of req) void chunk;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
     const path = new URL(req.url, 'http://localhost').pathname;
     sent.push(path);
+    if (path === '/offers') {
+      types.push(req.headers['content-type']);
+      const next = new URLSearchParams({access_token:marker}), prev = new URLSearchParams({token:marker});
+      res.writeHead(200,{'content-type':'application/x-www-form-urlencoded','x-request-id':'trace-8',
+        Link:'</claims?'+next+'>; rel="next", <'+base+'/claims/previous?'+prev+'>; rel=prev'});
+      return res.end(Buffer.concat(chunks));
+    }
+    if (path === '/quote-echo') {
+      res.setHeader('content-type','application/json');
+      return res.end(Buffer.concat(chunks));
+    }
+
     if (req.headers.authorization === 'Bearer ' + marker) authenticated.push(path);
     if (path === '/redirected') {
       res.writeHead(307, {location:'/denied?' + marker});
@@ -83,8 +96,26 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     import * as allure from 'allure-js-commons';
     import {ApiActions} from './src/utils/ApiActions';
     const base = process.env.PROOF_URL!, marker = process.env.PROOF_SECRET!;
-    test('Inspect API outcomes', async ({request}) => {
+    test('Inspect API outcomes', async ({request, playwright}) => {
       const api = new ApiActions(request, {consoleLogs:true});
+      await allure.step('Verify form and quotation evidence', async () => {
+        const type = 'application/x-www-form-urlencoded; charset=UTF-8';
+        const data = 'client_id=tester&plan=Basic&client_secret='+marker+'&plan=Premium&client_secret='+marker;
+        const ctx = await playwright.request.newContext({extraHTTPHeaders:{'Content-Type':type}});
+        try {
+          for (const prefix of ['', ' ', undefined]) {
+            const client = prefix === undefined ? new ApiActions(ctx) : api;
+            const result = await client.post(base+'/offers',{data,headers:prefix===undefined ? {} : {'Content-Type':prefix+type}});
+            expect(await result.text()).toBe(data);
+            expect(result.headers().link).toContain(marker);
+            expect(result.headers()['x-request-id']).toBe('trace-8');
+          }
+        } finally { await ctx.dispose(); }
+        const person = {name:'Ahmed',password:marker};
+        const payload = {date:new Date('2026-12-24'),insured:person,beneficiaries:[person,person]};
+        const result = await api.post('/quote-echo',{data:payload});
+        expect(await result.json()).toEqual(JSON.parse(JSON.stringify(payload)));
+      });
       await allure.step('Verify customer access', async () => {
         const [customer, denied] = await Promise.all([api.get(base + '/customers?' + marker),
           api.post(base + '/login', {headers:{aUtHoRiZaTiOn:'Bearer ' + marker}, failOnStatusCode:false})]);
@@ -150,7 +181,8 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   const results = native.suites[0].specs.map(s => s.tests[0].results[0]);
   assert.match(stripVTControlCharacters(results[1].error.message), /rejected/);
   assert(!JSON.stringify(results.map(r => [r.stdout,r.stderr])).includes(marker));
-  assert.deepEqual(sent.sort(), ['/api/quotations','/api/quotations','/api/quotations','/api/policies/issuance','/xml','/plain','/chunked','/compressed','/form','/multipart','/customers','/login','/busy','/large','/binary','/broken','/text','/same',
+  assert.deepEqual(types, Array(3).fill('application/x-www-form-urlencoded; charset=UTF-8'));
+  assert.deepEqual(sent.sort(), ['/offers','/offers','/offers','/quote-echo','/api/quotations','/api/quotations','/api/quotations','/api/policies/issuance','/xml','/plain','/chunked','/compressed','/form','/multipart','/customers','/login','/busy','/large','/binary','/broken','/text','/same',
     '/final','/cross','foreign','/managed-local','/managed','/redirected','/denied','/charge','/charge','/denied','/denied','/denied','/payments','/orders'].sort());
 
   assert.deepEqual(authenticated, ['/login', '/managed-local', '/managed', '/redirected', '/denied', '/charge', '/charge', '/denied', '/denied', '/denied']);
@@ -159,7 +191,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   const reports = readdirSync(dir).filter(f => f.endsWith('-result.json')).map(f => JSON.parse(readFileSync(join(dir,f),'utf8')));
   const steps = reports.flatMap(r => r.steps).flatMap(s => s.steps ?? []).flatMap(s => [s, ...s.steps ?? []]);
   const operations = steps.filter(s => / API [a-f0-9-]{36}/.test(s.name));
-  assert.equal(operations.length, 29);
+  assert.equal(operations.length, 33);
   const mask = '***', ids = new Set(), recovery = [], endpoints = [];
   for (const step of operations) {
     const attachments = [...step.attachments, ...step.steps.flatMap(child => child.attachments)];
@@ -189,6 +221,17 @@ test('Playwright and Allure correlate safe API previews with the correct busines
       if (req.endpoint === '/redirected') assert.match(result.authentication,/skipped.*differs/);
       else if (req.method === 'POST' && req.endpoint === '/denied') assert.match(result.authentication,/could not be verified.*matching token was invalidated/);
       else assert.match(result.authentication,result.attempt === 1 ? /recovery once/ : /exhausted/);
+    }
+    if (req.endpoint === '/offers') {
+      assert.deepEqual(req.body,{client_id:'tester',plan:['Basic','Premium'],client_secret:[mask,mask]});
+      assert.deepEqual(body,req.body);
+      assert.equal(result.headers.link,'</claims>; rel="next", </claims/previous>; rel="prev"');
+      assert.equal(result.headers['x-request-id'],'trace-8');
+    }
+    if (req.endpoint === '/quote-echo') {
+      assert.deepEqual(req.body,body);
+      assert.equal(body.date,'2026-12-24T00:00:00.000Z');
+      assert.deepEqual(body.beneficiaries,[body.insured,body.insured]);
     }
     if (req.endpoint === '/orders') {
       assert.equal(result.status,200);
@@ -225,9 +268,9 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (req.endpoint === '/login') assert.equal(result.status,401);
     if (req.endpoint === '/payments') assert.equal(result.outcome,'uncertain');
   }
-  assert.equal(ids.size, 27);
+  assert.equal(ids.size, 31);
   assert.equal(endpoints.filter(path=>path==='/api/quotations').length,3);
-  for (const path of ['/orders','/api/policies/issuance','/redirected','/denied','/compressed','/chunked','/form','/multipart']) {
+  for (const path of ['/offers','/quote-echo','/orders','/api/policies/issuance','/redirected','/denied','/compressed','/chunked','/form','/multipart']) {
     assert(endpoints.includes(path),path);
   }
   assert.deepEqual(recovery, [200,401]);

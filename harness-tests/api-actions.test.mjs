@@ -227,16 +227,36 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     await api.post(url,{data:Object.defineProperty({success:true},'quantity',{value:1234})});
     assert.deepEqual(entries.at(-3)[1].body,{success:true});
     await api.post(url,{data:new Proxy({}, {getPrototypeOf(){getters++;return null;}})});
+    const date = new Date('2026-12-24');
+    date.toJSON = () => { getters++; return marker; };
+    const cyclic = {date};
+    cyclic.self = cyclic;
+    await sequence([original]).api.post(url,{data:cyclic});
+    assert.deepEqual(entries.at(-3)[1].body,{date:'2026-12-24T00:00:00.000Z',self:'<circular>'});
+    const form = new FormData();
+    for (const plan of ['Basic','Premium']) {
+      form.append('plan',plan);
+      form.append('password',marker);
+    }
+    await sequence([original]).api.post(url,{multipart:form});
+    assert.deepEqual(entries.at(-3)[1].body,{plan:['Basic','Premium'],password:[mask,mask]});
     assert.equal(getters,0);
-    assert.equal(reads,3);
+    assert.equal(reads,5);
     assert(!JSON.stringify(entries).includes('private-marker'));
     await sequence([original],{redactResponseBody:true}).api.get(url);
     assert.equal(entries.at(-1)[1],'***');
-    assert.equal(reads,3);
+    assert.equal(reads,5);
     await sequence([original],{redact:false}).api.post(url,{headers:{Authorization:exposed},form:{password:exposed}});
     assert.equal(entries.at(-3)[1].headers.Authorization,'test-only');
     assert.equal(entries.at(-3)[1].body.password,'test-only');
     assert.equal(entries.at(-1)[1].access_token,'private-marker');
+    for (const text of ['An ordinary business message', 'status=approved']) {
+      await sequence([original]).api.post(url,{data:text});
+      assert.equal(entries.at(-3)[1].body,text);
+    }
+    const encoded = new URLSearchParams({client_secret:marker}).toString();
+    await sequence([original],{redact:false}).api.post(url,{data:encoded});
+    assert.equal(entries.at(-3)[1].body,encoded);
     await sequence([original],{maxBodyLength:10}).api.get(url);
     assert.equal(entries.at(-1)[2],'text/plain');
     assert.match(entries.at(-1)[1],/^.{10}\n…\[truncated /s);
