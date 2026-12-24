@@ -110,8 +110,9 @@ test('Playwright and Allure correlate safe API previews with the correct busines
             expect(result.headers().link).toContain(marker);
             expect(result.headers()['x-request-id']).toBe('trace-8');
           }
-          for (const prefix of ['flag&','&']) {
-            const value = prefix + new URLSearchParams([['client_secret',marker+'A'],['client_secret',marker+'B']]);
+          const secrets = new URLSearchParams([['client_secret',marker+'A'],['client_secret',marker+'B']]).toString();
+          for (const value of ['flag&'+secrets, '&'+secrets, '=meta&'+secrets,
+            '&&flag&=meta&'+secrets.replaceAll('_','%5F')]) {
             const result = await new ApiActions(ctx).post(base+'/offers',{data:value});
             expect(await result.text()).toBe(value);
           }
@@ -199,8 +200,8 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   const results = native.suites[0].specs.map(s => s.tests[0].results[0]);
   assert.match(stripVTControlCharacters(results[1].error.message), /rejected/);
   assert(!JSON.stringify(results.map(r => [r.stdout,r.stderr])).includes(marker));
-  assert.deepEqual(types, Array(5).fill('application/x-www-form-urlencoded; charset=UTF-8'));
-  assert.deepEqual(sent.sort(), ['/json-object','/json-array','/offers','/offers','/offers','/offers','/offers','/quote-echo','/api/quotations','/api/quotations','/api/quotations','/api/policies/issuance','/xml','/plain','/chunked','/compressed','/form','/multipart','/customers','/login','/busy','/large','/binary','/broken','/text','/same',
+  assert.deepEqual(types, Array(7).fill('application/x-www-form-urlencoded; charset=UTF-8'));
+  assert.deepEqual(sent.sort(), ['/json-object','/json-array','/offers','/offers','/offers','/offers','/offers','/offers','/offers','/quote-echo','/api/quotations','/api/quotations','/api/quotations','/api/policies/issuance','/xml','/plain','/chunked','/compressed','/form','/multipart','/customers','/login','/busy','/large','/binary','/broken','/text','/same',
     '/final','/cross','foreign','/managed-local','/managed','/redirected','/denied','/charge','/charge','/denied','/denied','/denied','/payments','/orders'].sort());
 
   assert.deepEqual(authenticated, ['/login', '/managed-local', '/managed', '/redirected', '/denied', '/charge', '/charge', '/denied', '/denied', '/denied']);
@@ -209,7 +210,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   const reports = readdirSync(dir).filter(f => f.endsWith('-result.json')).map(f => JSON.parse(readFileSync(join(dir,f),'utf8')));
   const steps = reports.flatMap(r => r.steps).flatMap(s => s.steps ?? []).flatMap(s => [s, ...s.steps ?? []]);
   const operations = steps.filter(s => / API [a-f0-9-]{36}/.test(s.name));
-  assert.equal(operations.length, 37);
+  assert.equal(operations.length, 39);
   const mask = '***', ids = new Set(), recovery = [], endpoints = [];
   let offersSeen = 0;
   for (const step of operations) {
@@ -249,7 +250,10 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (req.endpoint === '/offers') {
       const form = offersSeen++;
       if (form < 3) assert.deepEqual(req.body,{client_id:'tester',plan:['Basic','Premium'],client_secret:[mask,mask]});
-      else assert.deepEqual(req.body,form === 3 ? {flag:'',client_secret:[mask,mask]} : {client_secret:[mask,mask]});
+      else {
+        const prefixes = [{flag:''},{},{'':'meta'},{flag:'','':'meta'}];
+        assert.deepEqual(req.body,{...prefixes[form-3],client_secret:[mask,mask]});
+      }
       assert.deepEqual(body,req.body);
       assert.equal(result.headers.link,'</claims>; rel="next", </claims/previous>; rel="prev"');
       assert.equal(result.headers['x-request-id'],'trace-8');
@@ -303,8 +307,8 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (req.endpoint === '/payments') assert.equal(result.category, 'ECONNRESET');
     else assert(!('category' in result));
   }
-  assert.equal(offersSeen, 5);
-  assert.equal(ids.size, 35);
+  assert.equal(offersSeen, 7);
+  assert.equal(ids.size, 37);
   assert.equal(endpoints.filter(path=>path==='/api/quotations').length,3);
   for (const path of ['/offers','/quote-echo','/json-object','/json-array','/orders','/api/policies/issuance','/redirected','/denied','/compressed','/chunked','/form','/multipart']) {
     assert(endpoints.includes(path),path);

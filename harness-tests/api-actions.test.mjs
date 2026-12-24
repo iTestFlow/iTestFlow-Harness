@@ -328,6 +328,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.deepEqual(entries.at(-3)[1].body,{plan:['Basic','Premium'],password:[mask,mask]});
     assert.equal(getters,0);
     assert.equal(reads,5);
+    const text = 'Plan = Basic & amount = 50';
+    await sequence([response(200)]).api.post(url,{data:text});
+    assert.equal(entries.at(-3)[1].body,text);
     assert(!JSON.stringify(entries).includes('private-marker'));
     await sequence([original],{redactResponseBody:true}).api.get(url);
     assert.equal(entries.at(-1)[1],'***');

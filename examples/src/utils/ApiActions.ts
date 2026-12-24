@@ -381,7 +381,7 @@ function requestBody(options: FetchOptions, redact: boolean) {
         const masked = structured(data, true);
         if (typeof masked !== 'string') return masked;
       }
-      if (encoded || (!type && /^(?:[^&=\s]*&)*[^&=\s]+=/.test(data))) {
+      if (encoded || (!type && data.includes('='))) {
         const fields = new URLSearchParams(data);
         if (encoded || Array.from(fields.keys()).some(sensitive)) return reportValue(fields, true);
       }
