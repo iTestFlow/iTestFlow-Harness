@@ -200,15 +200,16 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     const artifacts = texts(join(directory, 'allure-results'));
     const entries = artifacts.filter(text => /^\{\s*"operationId":/.test(text)).map(text => JSON.parse(text));
     const methods = new Map(entries.filter(e => e.method).map(e => [e.operationId, e.method]));
-    const evidence = entries.filter(e => e.outcome).map(e => ({...e, method: methods.get(e.operationId)}));
+    const evidence = entries.filter(e => !('method' in e)).map(e => ({...e, method: methods.get(e.operationId)}));
     assert(evidence.every(e => e.method));
     assert.equal(entries.length, 2 * calls.length);
     assert.equal(evidence.length, calls.length, 'One transmission per operation.');
     assert.equal(new Set(evidence.map(entry => entry.operationId)).size, calls.length);
     for (const entry of entries) {
+      assert(!('outcome' in entry));
       const {message, ...metadata} = entry;
       if (message !== undefined) {
-        assert.equal(entry.outcome, 'uncertain');
+        assert(!('status' in entry));
         assert.match(message, /^apiRequestContext\.fetch: /);
       }
       assert.doesNotMatch(JSON.stringify(metadata), /https?:|Bearer /i);
@@ -220,7 +221,7 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
       assert(evidence.some(entry => entry.method === 'POST' && entry.status === 401));
       assert(evidence.some(entry => entry.method === 'GET' && entry.status === 404));
     }
-    if (fault === 'lost-response') assert(evidence.some(entry => entry.method === 'POST' && entry.outcome === 'uncertain'));
+    if (fault === 'lost-response') assert(evidence.some(entry => entry.method === 'POST' && entry.category === 'ECONNRESET'));
     for (const [path, data] of originalData) assert.equal(readFileSync(path, 'utf8'), data);
     assert(!existsSync(join(root, '.env')));
   }

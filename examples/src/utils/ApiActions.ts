@@ -118,7 +118,7 @@ export class ApiActions {
         let started: number | undefined;
         try { started = performance.now(); } catch { /* Timing is optional. */ }
         let status: number | undefined;
-        let outcome = 'not-sent';
+        let dispatched = false;
         let failure: unknown;
         let authentication: string | undefined;
         let response: APIResponse | undefined;
@@ -134,9 +134,8 @@ export class ApiActions {
             }
           }
           options.signal?.throwIfAborted();
-          outcome = 'uncertain';
+          dispatched = true;
           response = await this.request.fetch(url, { ...options, method });
-          outcome = 'returned';
           try {
             const code = response.status();
             if (Number.isInteger(code) && code >= 100 && code <= 599) status = code;
@@ -164,11 +163,11 @@ export class ApiActions {
         } finally {
           try {
             const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
-            const message = outcome === 'returned' ? undefined : failureMessage(failure);
-            const category = outcome === 'returned' ? undefined : failureCategory(failure, message);
+            const message = response ? undefined : failureMessage(failure);
+            const category = response ? undefined : failureCategory(failure, message);
             try {
-              if (category) Logger.error('API', title + ' ' + outcome + ' ' + category + ' (' + durationMs + ' ms)');
-              else if (this.shouldConsoleLog()) Logger.info('API', title + ' returned HTTP ' + (status ?? 'unknown') + ' (' + durationMs + ' ms)');
+              if (!response) Logger.error('API', title + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
+              else if (this.shouldConsoleLog()) Logger.info('API', title + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
             } catch { /* Still attempt the attachment. */ }
             if (info) {
               const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
@@ -176,7 +175,7 @@ export class ApiActions {
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
                 endpoint: endpoint(url), auth, headers: reportHeaders(options.headers, redact), body: submitted }, limit);
-              const result = { operationId, attempt: number, status, durationMs, outcome, authentication };
+              const result = { operationId, attempt: number, status, durationMs, authentication };
               if (response) {
                 let headers = {}, returnedEndpoint;
                 try {
@@ -188,7 +187,9 @@ export class ApiActions {
                   headers: reportHeaders(headers, redact) }, limit);
                 await attach(info, 'Response body', await responseBody(response, headers, this.options), limit);
               } else {
-                await attach(info, 'Request error', { ...result, category, message }, limit);
+                const diagnostic = dispatched ? undefined : number === 1
+                  ? 'The business request was not sent.' : 'This attempt was not sent.';
+                await attach(info, 'Request error', { ...result, category, message, diagnostic }, limit);
               }
             }
           } catch {
@@ -265,15 +266,15 @@ function failureMessage(error: unknown): string | undefined {
   } catch { return undefined; }
 }
 
-function failureCategory(error: unknown, message?: string): string {
-  if (!(error instanceof Error)) return 'unknown';
+function failureCategory(error: unknown, message?: string): string | undefined {
+  if (!(error instanceof Error)) return undefined;
   const name = error.name;
   if (name === 'AbortError' || name === 'TimeoutError') return name;
   const code = (error as NodeJS.ErrnoException).code;
   if (code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
-  if (typeof message !== 'string') return 'unknown';
+  if (typeof message !== 'string') return undefined;
   if (message.startsWith('apiRequestContext.fetch: socket hang up')) return 'ECONNRESET';
-  return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1] ?? 'unknown';
+  return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1];
 }
 
 function reportWarning(): void {

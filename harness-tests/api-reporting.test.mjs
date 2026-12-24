@@ -61,7 +61,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
       return res.end();
     }
     const status = path === '/login' ? 401 : path === '/busy' ? 503 : 200;
-    const quotation = {customerName:'Ahmed',quotationId:'Q-2026-001234',transactionId:'TX-902',
+    const quotation = {outcome:'approved',category:'auto',customerName:'Ahmed',quotationId:'Q-2026-001234',transactionId:'TX-902',
       amount:1500,currency:'SAR',success:path !== '/orders',responseCode:200,
       businessCode:'QUOTE',custom:{region:'Central'},access_token:marker};
     if (path === '/xml' || path === '/plain') {
@@ -274,6 +274,8 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (['/api/quotations','/api/policies/issuance','/compressed','/same'].includes(req.endpoint)) {
       assert.equal(body.quotationId,'Q-2026-001234');
       assert.equal(body.customerName,'Ahmed');
+      assert.equal(body.outcome,'approved');
+      assert.equal(body.category,'auto');
       assert.equal(body.amount,1500);
       assert.equal(body.custom.region,'Central');
       assert.equal(body.access_token,'***');
@@ -289,7 +291,9 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (req.endpoint === '/multipart') assert.equal(req.body.file.buffer,'<Buffer '+marker.length+' bytes>');
     if (req.endpoint === '/customers') assert.equal(body.status,'active');
     if (req.endpoint === '/login') assert.equal(result.status,401);
-    if (req.endpoint === '/payments') assert.equal(result.outcome,'uncertain');
+    assert(!('outcome' in req || 'outcome' in result));
+    if (req.endpoint === '/payments') assert.equal(result.category, 'ECONNRESET');
+    else assert(!('category' in result));
   }
   assert.equal(ids.size, 33);
   assert.equal(endpoints.filter(path=>path==='/api/quotations').length,3);

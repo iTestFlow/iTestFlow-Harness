@@ -92,7 +92,7 @@ fragment. Context defaults may change what reaches the server.
 Check **Response body** for the documented result, including error codes,
 messages and validation details when HTTP 200 hides a business rejection.
 Assert against the original response. A transport failure includes a category
-when recognized. Request error includes the original message and any inline call log, subject to maxBodyLength. Structured masking does not sanitize exception strings, which may include credentials, headers or business data. Full stacks remain in native reports when available. Reconcile uncertain writes before taking further action.
+when recognized. If dispatch never started, the diagnostic identifies the unsent request or recovery attempt. A missing response does not establish whether the server applied a write. Request error includes the original message and any inline call log, subject to maxBodyLength. Structured masking does not sanitize exception strings, which may include credentials, headers or business data. Full stacks remain in native reports when available. Reconcile uncertain writes before taking further action.
 
 Reporting uses the same rules for relative, parameterized and redirected calls.
 It reads a completed textual body once from Playwright, including decoded or

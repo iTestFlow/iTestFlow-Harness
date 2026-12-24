@@ -134,7 +134,21 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.match(errors.pop(), /^.{400}\n…\[truncated /s);
     const details = errors.map(body => JSON.parse(body));
     assert.deepEqual(details.map(e => e.message), ['Account disabled', 'Unavailable', undefined, undefined, undefined, undefined]);
-    assert(details.every(e => e.outcome === 'not-sent' && !('stack' in e)));
+    assert(details.every(e => e.diagnostic === 'The business request was not sent.' &&
+      !('outcome' in e || 'stack' in e || 'category' in e)));
+    let acquisitions = 0;
+    const failure = new Error('Refresh denied');
+    const {api, calls} = sequence([response(401)], {bearerTokenProvider: async () => {
+      if (++acquisitions === 1) return 'expired';
+      throw failure;
+    }});
+    await assert.rejects(api.post('https://example.test/payments', {maxRedirects: 0}), e => e === failure);
+    const refresh = JSON.parse(errors.at(-1));
+    assert.equal(refresh.attempt, 2);
+    assert.equal(refresh.diagnostic, 'This attempt was not sent.');
+    assert.equal(refresh.message, failure.message);
+    assert.equal(acquisitions, 2);
+    assert.equal(calls.length, 1);
   });
 
   await t.test('report faults cannot cause extra sends, expose secrets or rewrite outcomes', async t => {
@@ -152,8 +166,8 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     const input = {method: marker, headers: {Authorization: marker}, data: {password: marker}};
     assert.equal(await api.fetch('/resource?secret=' + marker, input), original);
     await assert.rejects(api.fetch('/resource?secret=' + marker, input), e => e === error);
-    const detail = evidence.map(e=>JSON.parse(e)).find(e=>e.category);
-    assert.equal(detail.outcome, 'uncertain');
+    const detail = evidence.map(e=>JSON.parse(e)).find(e=>e.message);
+    assert(!('outcome' in detail || 'category' in detail || 'diagnostic' in detail));
     assert.equal(detail.message, error.message);
     assert(!('stack' in detail));
     assert(![...logs, ...titles].join('').includes(error.message));
