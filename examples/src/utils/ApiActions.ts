@@ -108,6 +108,7 @@ export class ApiActions {
     const names = Object.keys(options.headers).map(name => name.toLowerCase());
     const explicit = names.includes('authorization');
     const provider = !explicit && !!this.options.bearerTokenProvider;
+    let customParams = false;
     if (provider) {
       if (names.includes('host')) return rejectPreparation(new Error('Provider auth requires no Host override'));
       let origin: string;
@@ -115,7 +116,9 @@ export class ApiActions {
       // Leave custom serializers to Playwright. Their entries may differ from the wire.
       try {
         if (options.params instanceof URLSearchParams) {
-          if (standardParams(options.params)) options.params = new URLSearchParams(options.params);
+          // Native serialization can remove its own toString override.
+          customParams = !standardParams(options.params);
+          if (!customParams) options.params = new URLSearchParams(options.params);
         } else if (options.params && typeof options.params === 'object') options.params = { ...options.params };
       } catch (error) { return rejectPreparation(error); }
       this.tokenOrigin ??= origin;
@@ -132,7 +135,7 @@ export class ApiActions {
           try {
             timestamp = new Date().toISOString();
             const redact = this.options.redact !== false;
-            query = requestQuery(url, options.params, redact);
+            if (!customParams) query = requestQuery(url, options.params, redact);
             submitted = requestBody(options, redact);
           } catch { reportWarning(); }
         }
@@ -170,7 +173,7 @@ export class ApiActions {
             if (Number.isInteger(code) && code >= 100 && code <= 599) status = code;
           } catch { /* An unreadable status cannot change the native result. */ }
           if (status === 401 && generation) {
-            const destination = recoveryDestination(url, options, response);
+            const destination = recoveryDestination(url, options, response, customParams);
             const current = this.token === generation;
             if (current && destination !== 'different') this.token = undefined;
             if (destination === 'different') {
@@ -276,13 +279,13 @@ function standardParams(params: URLSearchParams): boolean {
 }
 
 /** Compare only observable endpoints. Playwright exposes no context base URL or redirect chain. */
-function recoveryDestination(url: string, options: FetchOptions, response: APIResponse) {
+function recoveryDestination(url: string, options: FetchOptions, response: APIResponse, customParams: boolean) {
   if (options.maxRedirects === 0) return 'verified';
+  if (customParams) return 'unknown';
   try {
     const submitted = new URL(url);
     const params = options.params;
     if (typeof params === 'string' || params instanceof URLSearchParams) {
-      if (typeof params !== 'string' && !standardParams(params)) return 'unknown';
       const query = String(params);
       if (query) submitted.search = query;
     } else if (params) {

@@ -470,6 +470,63 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     ]);
   });
 
+  await t.test('a self-removing params serializer cannot authorize a second payment', async t => {
+    const wire = [], evidence = [];
+    let effects = 0;
+    const server = createServer((req,res)=>{
+      wire.push([req.method,req.url,req.headers.authorization]);
+      if (req.method === 'POST') {
+        effects++;
+        if (req.url.includes('tenant=42')) res.writeHead(303,{location:'/pay?view=current'});
+      } else if (req.url.startsWith('/pay')) res.statusCode=401;
+      res.end();
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>server.close());
+    const base='http://127.0.0.1:'+server.address().port;
+    const ctx=await request.newContext();
+    t.after(()=>ctx.dispose());
+    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+      if (name !== 'Response body') evidence.push(JSON.parse(body));
+    }}));
+    t.mock.method(runner,'step',(_,body)=>body());
+    for (const kind of ['ordinary','stable','deleting method','deleting getter']) {
+      const params=new URLSearchParams('view=current'), responses=[];
+      let tokens=0, reads=0, serializations=0;
+      const serialize=()=>{
+        serializations++;
+        if (kind==='deleting method') delete params.toString;
+        return 'tenant=42&view=current';
+      };
+      if (kind==='ordinary') params.append('tenant','42');
+      else Object.defineProperty(params,'toString',{configurable:true,...(kind==='deleting getter'
+        ? {get(){reads++; delete params.toString; return serialize;}} : {value:serialize})});
+      const api=new ApiActions({async fetch(...args){
+        const result=await ctx.fetch(...args);
+        responses.push(result);
+        return result;
+      }},{bearerTokenProvider:async()=>String(++tokens)});
+      const before=effects;
+      const result=await api.post(base+'/pay',{params,maxRetries:0,data:{amount:42}});
+      assert.equal(effects-before,1,kind);
+      assert.equal(result,responses[0]);
+      assert.equal(result.status(),401);
+      assert.deepEqual([responses.length,tokens,evidence.length],[1,1,2]);
+      const ordinary=kind==='ordinary';
+      assert.equal(reads,kind==='deleting getter'?1:0);
+      assert.equal(serializations,ordinary?0:1);
+      assert.deepEqual(evidence[0].query,ordinary?{view:'current',tenant:'42'}:undefined);
+      assert.match(evidence[1].authentication,ordinary?/differs/:/could not be verified/);
+      assert.equal((await api.get(base+'/next')).status(),200);
+      assert.equal(tokens,ordinary?1:2);
+      assert.deepEqual(wire.splice(0),[
+        ['POST',ordinary?'/pay?view=current&tenant=42':'/pay?tenant=42&view=current','Bearer 1'],
+        ['GET','/pay?view=current','Bearer 1'],['GET','/next','Bearer '+tokens],
+      ]);
+      evidence.length=0;
+    }
+  });
+
   await t.test('native option accessors preserve caller auth, serialization and preparation failures', async t => {
     const wire = [], evidence = [], lines = [];
     const server = createServer((req,res)=>{
