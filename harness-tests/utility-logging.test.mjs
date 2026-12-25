@@ -77,11 +77,11 @@ test('utility logging works with only the list reporter', {timeout: 180000}, asy
     assert(logs.includes('[ERROR] [Expect] Failed: Expect the empty field to have the confidential expected value'));
     if (enabled.includes('Expect')) assert(logs.includes('[INFO] [Expect] Passed: Expect the synchronous result to be 1'));
     assert.equal(count('ERROR', 'API'), 5);
-    assert(logs.some(line => /^\[ERROR\] \[API\] GET API [a-f0-9-]{36} ECONNREFUSED \(\d+ ms\)$/.test(line)));
-    assert.equal(logs.filter(line => /^\[ERROR\] \[API\] GET API [a-f0-9-]{36} \(\d+ ms\)$/.test(line)).length, 4);
+    assert(logs.some(line => /^\[ERROR\] \[API\] GET \/resource ECONNREFUSED \(\d+ ms\)$/.test(line)));
+    assert.equal(logs.filter(line => /^\[ERROR\] \[API\] GET \/[a-z-]+ \(\d+ ms\)$/.test(line)).length, 4);
     if (enabled.includes('API')) {
-      assert(logs.some(line => /^\[INFO\] \[API\] POST API [a-f0-9-]{36} HTTP 401 \(\d+ ms\)$/.test(line)));
-      assert(logs.some(line => /^\[INFO\] \[API\] GET API [a-f0-9-]{36} HTTP 200 \(\d+ ms\)$/.test(line)));
+      assert(logs.some(line => /^\[INFO\] \[API\] POST \/resource HTTP 401 \(\d+ ms\)$/.test(line)));
+      assert(logs.some(line => /^\[INFO\] \[API\] GET \/resource HTTP 200 \(\d+ ms\)$/.test(line)));
     }
     assert.equal(count('WARN', 'API'), 2);
     assert(logs.includes('[WARN] [API] Could not attach API operation'));

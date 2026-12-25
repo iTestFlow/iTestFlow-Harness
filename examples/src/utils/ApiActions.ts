@@ -116,13 +116,15 @@ export class ApiActions {
     }
 
     let rejected: Promise<string> | undefined;
+    const path = endpoint(url);
     const attempt = async (number: 1 | 2) => {
-      const title = label + ' API ' + operationId + (number === 2 ? ' (401 recovery)' : '');
+      const title = label + ' ' + path + (number === 2 ? ' (401 recovery)' : '');
       const run = async () => {
-        let submitted, timestamp;
+        let submitted, timestamp, query;
         if (info) {
           try {
             timestamp = new Date().toISOString();
+            query = requestQuery(url, options.params, this.options.redact !== false);
             submitted = requestBody(options, this.options.redact !== false);
           } catch { reportWarning(); }
         }
@@ -194,7 +196,7 @@ export class ApiActions {
               const redact = this.options.redact !== false;
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
-                endpoint: endpoint(url), auth, headers: reportHeaders(options.headers, redact), body: submitted }, limit);
+                endpoint: path, query, auth, headers: reportHeaders(options.headers, redact), body: submitted }, limit);
               const result = { operationId, attempt: number, status, durationMs, authentication };
               if (response) {
                 let headers = {}, returnedEndpoint;
@@ -319,7 +321,29 @@ async function attach(info: TestInfo, name: string, value: unknown, limit: numbe
   } catch { reportWarning(); }
 }
 
+// Mirror Playwright 1.63: encoded params replace the search, object entries append.
+function requestQuery(url: string, params: FetchOptions['params'], redact: boolean) {
+  try {
+    if (typeof url !== 'string' || types.isProxy(params)) return;
+    const submitted = new URL(url, 'https://example.invalid');
+    if (typeof params === 'string' || params instanceof URLSearchParams) {
+      const encoded = typeof params === 'string' ? params : URLSearchParams.prototype.toString.call(params);
+      if (encoded) submitted.search = encoded;
+    } else if (params) {
+      for (const key of Object.keys(params)) {
+        const field = Object.getOwnPropertyDescriptor(params, key);
+        if (!field || !('value' in field)) return;
+        if (field.value === undefined) continue;
+        if (!['string', 'boolean', 'number'].includes(typeof field.value)) return;
+        submitted.searchParams.append(key, String(field.value));
+      }
+    }
+    if (submitted.search) return reportValue(submitted.searchParams, redact);
+  } catch { /* Omit unverifiable query evidence. */ }
+}
+
 function endpoint(url: string): string {
+  if (typeof url !== 'string') return '(invalid URL)';
   try { return new URL(url, 'https://example.invalid').pathname; }
   catch { return '(invalid URL)'; }
 }

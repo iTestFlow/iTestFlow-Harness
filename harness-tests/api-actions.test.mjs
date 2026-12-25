@@ -191,7 +191,8 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     await assert.rejects(api.post('/claims'), e => e === failure);
     assert.deepEqual([calls.length, errors.length, lines.length], [1,1,1]);
     assert.equal(errors[0].message, failure.message);
-    assert(lines[0].includes(errors[0].operationId));
+    assert.match(lines[0], /^POST \/claims /);
+    assert(errors[0].operationId);
     assert(!('category' in errors[0] || 'diagnostic' in errors[0]));
   });
 
@@ -354,6 +355,27 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(entries.at(-1)[1],'<response body unavailable>');
   });
 
+  await t.test('submitted query preserves ordered values, masks credentials and avoids getters', async t => {
+    const entries = [], titles = [];
+    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+      if (name === 'Request details') entries.push(JSON.parse(body));
+    }}));
+    t.mock.method(runner,'step',(title,body)=>{ titles.push(title); return body(); });
+    const url = '/gateway/users?filter=one&access%5Ftoken=demo&filter=two&access_token=sample&empty=#section';
+    const params = Object.freeze({nationalId:'ID 42',page:2,active:true});
+    for (const redact of [true,false]) {
+      const {api}=sequence([response(200)],{redact});
+      await api.get(url,{params});
+      assert.deepEqual(entries.at(-1).query,{filter:['one','two'],access_token:redact?['***','***']:['demo','sample'],
+        empty:'',nationalId:'ID 42',page:'2',active:'true'});
+    }
+    let reads=0;
+    await sequence([response(200)]).api.get(url,{params:{get page(){reads++;return 1;}}});
+    assert.equal(reads,0);
+    assert(!('query' in entries.at(-1)));
+    assert.deepEqual(titles,Array(3).fill('GET /gateway/users'));
+  });
+
   await t.test('separate params can redirect back to the positional URL without proving the submitted destination', async t => {
     const paths = [], evidence = [];
     const server = createServer((req, res) => {
@@ -383,6 +405,8 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       assert.equal(result, original);
       assert.equal(result.url(), url);
       assert.equal(result.status(), 200);
+      const submitted = new URL(paths[0],url).searchParams.getAll('view');
+      assert.deepEqual(evidence[0][1].query,{view:submitted.length === 1 ? submitted[0] : submitted});
       if (params) assert.match(paths.shift(), /^\/orders\?(?:view=detail&)?view=summary$/);
       assert.deepEqual(paths.splice(0), ['/orders?view=detail']);
       assert.equal(reads.mock.callCount(), 1);

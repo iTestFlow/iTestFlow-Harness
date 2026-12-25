@@ -11,9 +11,8 @@ export class ApisUserManagement {
 
   // Endpoints — real projects derive these from the team API-collection library
   // resources/apisCollections/ (2026-08-26 ruling); the base URL comes from config, never a literal here.
-  private readonly apiBase = applications.app.url.replace(/\/+$/, '');
-  readonly createUser_serviceName = `${this.apiBase}/api/users`;
-  readonly deleteUser_serviceName = `${this.apiBase}/api/users/delete`;
+  readonly createUser_serviceName = `${applications.app.url}/api/users`;
+  readonly deleteUser_serviceName = `${applications.app.url}/api/users/delete`;
 
   constructor(request: APIRequestContext) {
     this.request = request;

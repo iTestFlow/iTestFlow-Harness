@@ -79,7 +79,7 @@ test('API summaries handle returned statuses, failures and reporting warnings', 
     bearerTokenProvider: async () => { tokens++; return marker; },
     consoleLogs: test.info().project.metadata.fixtureConsoleOption,
   });
-  const url = 'https://example.test/resource?fixture=' + marker;
+  const url = 'https://example.test/resource?access_token=' + marker;
   assert.equal((await api.post(url, { data: { password: marker } })).status(), 401);
   assert.equal(tokens, 1);
   assert.equal((await api.get(url)).status(), 200);

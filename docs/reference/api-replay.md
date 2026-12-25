@@ -99,12 +99,18 @@ payloads or explicit redirect tests. Assert the documented status.
 
 ## Evidence
 
-Open the business step, then the API step. Match **Request details** to
+Open the business step, then the method and submitted path. A repeated step
+ends in `(401 recovery)`. Relative paths cannot show an inherited base prefix. Match **Request details** to
 **Response details** or **Request error** by operation ID and attempt. Request
 details show the submitted path, per-call headers, authentication source and
 body. Response details show the returned path, headers, HTTP status, standard
 reason, duration and any recovery decision. Paths omit authority, query and
-fragment. Context defaults may change what reaches the server.
+fragment. Request details show the submitted query separately, before redirects.
+Playwright 1.63 appends object params but replaces inline search with nonempty
+string or URLSearchParams input. Repeated keys retain ordered values. Recheck
+combined queries on other versions (1.65 can append encoded params). Opaque
+params may omit query evidence. Recognized credentials are masked by default.
+Business IDs and filters remain visible. Protect reports and console paths.
 
 Check **Response body** for the documented result, including error codes,
 messages and validation details when HTTP 200 hides a business rejection.
@@ -142,8 +148,16 @@ See [reporting](../reporting.md).
    Compare the installed `examples/src/utils/ApiActions.ts` with your local helper.
    Merge the helper, preserving customizations. Ordinary specs, service
    constructors and configuration stay unchanged.
-2. Review callers that relied on implicit 401 recovery, native redirects, retries
-   or old payload attachments. Preserve the original business assertions.
+2. Identify provider calls using relative URLs. With redirects enabled, the
+   original destination cannot be verified. The first 401 is preserved, only
+   the matching generation expires and the next independent call reacquires.
+   If recovery is needed, offer an authorized migration to configured absolute
+   endpoints. Check the effective Playwright baseURL and existing joiner first.
+   Against a base ending in `/gateway/`, `/users` resolves at the root while
+   `users` retains the prefix. A base without the final slash replaces the last
+   segment. Preserve encoding, query, headers, options, redirect tests and
+   assertions. Inspect copied config before relying on normalized route bases.
+   Review native retries and consumers of the old report format.
 3. Review generated changes independently and verify twice with `--retries=0`.
    The starter's CI setting can rerun a whole test, including setup and writes.
 4. For interrupted setup, rerun or use `setup --restore`. Revert manual merges

@@ -133,7 +133,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
         expect(await result.json()).toEqual(JSON.parse(JSON.stringify(payload)));
       });
       await allure.step('Verify customer access', async () => {
-        const [customer, denied] = await Promise.all([api.get(base + '/customers?' + marker),
+        const [customer, denied] = await Promise.all([api.get(base + '/customers?access_token=' + marker),
           api.post(base + '/login', {headers:{aUtHoRiZaTiOn:'Bearer ' + marker}, failOnStatusCode:false})]);
         expect((await customer.json()).token).toBe(marker);
         expect(denied.status()).toBe(401);
@@ -184,7 +184,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
       await allure.step('Submit order and verify approval', async () => {
         const api = new ApiActions(request);
         const data = {state:'draft', items:[{quantity:2, password:marker}], customerName:'Ahmed', custom:'Quote'};
-        const result = await api.post(base + '/orders?' + marker, {data, headers:{
+        const result = await api.post(base + '/orders?access_token=' + marker, {data, headers:{
           'Content-Type':'application/json', Accept:'application/json', 'X-API-Key':marker, Cookie:'session=' + marker}});
         expect(result.status()).toBe(200);
         expect((await result.json()).status).toBe('approved');
@@ -209,7 +209,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
   const dir = join(root,'allure-results');
   const reports = readdirSync(dir).filter(f => f.endsWith('-result.json')).map(f => JSON.parse(readFileSync(join(dir,f),'utf8')));
   const steps = reports.flatMap(r => r.steps).flatMap(s => s.steps ?? []).flatMap(s => [s, ...s.steps ?? []]);
-  const operations = steps.filter(s => / API [a-f0-9-]{36}/.test(s.name));
+  const operations = steps.filter(s => /^(GET|POST|PATCH|PUT|DELETE) \//.test(s.name));
   assert.equal(operations.length, 39);
   const mask = '***', ids = new Set(), recovery = [], endpoints = [];
   let offersSeen = 0;
@@ -233,7 +233,10 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     assert.equal(req.operationId, result.operationId);
     assert.equal(req.endpoint.startsWith('/'),true);
     assert(!req.endpoint.includes('?'));
-    assert(step.name.includes(req.operationId));
+    assert.match(req.operationId,/^[a-f0-9-]{36}$/);
+    assert.equal(step.name, req.method+' '+req.endpoint+(req.attempt===2?' (401 recovery)':''));
+    if (['/customers','/orders'].includes(req.endpoint)) assert.deepEqual(req.query,{access_token:mask});
+    if (req.endpoint==='/api/quotations') assert.deepEqual(req.query,{page:'1',limit:'20'});
     assert.equal(req.attempt, result.attempt);
     if (result.attempt === 2) {
       assert(ids.has(req.operationId));

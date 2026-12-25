@@ -368,17 +368,25 @@ test('the starter config reads destinations from .harness/targets.json, with per
  put(root,'package.json','{"type":"commonjs"}');symlinkSync(join(packageRoot,'examples/node_modules'),join(root,'node_modules'),process.platform==='win32'?'junction':'dir');
  // Type-only imports (DBConnectionConfig) are erased, so DbActions is not needed.
  put(root,'config.spec.ts',["import {writeFileSync} from 'node:fs';","import {test} from '@playwright/test';","import {databases} from './src/config/databases';",
-  "import {applications} from './src/config/applications';","writeFileSync(process.env.CONFIG_OUT ?? '', JSON.stringify({databases, applications}));","test('loads', () => {});",""].join('\n'));
+  "import {applications} from './src/config/applications';","import {appUrl} from './src/config/targets';","writeFileSync(process.env.CONFIG_OUT ?? '', JSON.stringify({databases, applications, exact:appUrl('app')}));","test('loads', () => {});",""].join('\n'));
  const load=environment=>{
   const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^(APP_|OTHER_|DB_)/.test(name)));
   const result=spawnSync(process.execPath,[cli,'test','--list'],{cwd:root,encoding:'utf8',env:{...env,CONFIG_OUT:out,...environment}});
   assert.equal(result.status,0,result.stdout+result.stderr);return JSON.parse(readFileSync(out,'utf8'));
  };
+ assert.equal(load({}).applications.app.url,'');
  assert.deepEqual(load({DB_USER:'<shared-user>',DB_PASSWORD:'<shared>'}).databases.appDb,{name:'appDb',server:'',database:'',user:'<shared-user>',password:'<shared>'},'Without targets the shared keys apply.');
  put(root,'.harness/targets.json',JSON.stringify({api:{},databases:{appDb:{engine:'sqlserver',connectionRef:'env:APP_DB',server:'db.example.test',port:1433,database:'App',encrypt:false}},browser:{app:{origins:['https://app.example.test']}}}));
  const configured=load({APP_DB:JSON.stringify({user:'<user>',password:'<synthetic>'}),APP_DB_PORT:'',DB_USER:'<shared-user>'});
  assert.deepEqual(configured.databases.appDb,{name:'appDb',server:'db.example.test',port:1433,database:'App',user:'<user>',password:'<synthetic>',encrypt:false});
  assert.equal(configured.databases.otherDb.user,'<shared-user>');assert.equal(configured.applications.app.url,'https://app.example.test');
+ const base='https://staging.example.test/gateway/v1';
+ for(const suffix of ['', '/', '///', '?next=/', '#section/']){
+  const {applications,exact}=load({APP_URL:base+suffix,OTHER_APP_URL:base+'///'});
+  assert.equal(exact,base+suffix);
+  assert.equal(applications.app.url,/[?#]/.test(suffix)?exact:base);
+  assert.equal(applications.otherApp.url,base+'/login');
+ }
  const overridden=load({APP_DB_SERVER:'override.example.test',APP_URL:'https://staging.example.test'});
  assert.equal(overridden.databases.appDb.server,'override.example.test');assert.equal(overridden.databases.appDb.user,'');assert.equal(overridden.applications.app.url,'https://staging.example.test');
 });

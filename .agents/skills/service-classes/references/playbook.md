@@ -116,7 +116,8 @@ UI-specific checks and owned cleanup retain their existing criteria.
 Follow the [consumer API guide](../../../../docs/reference/api-replay.md).
 For new starter-style services prefer absolute URLs built from the existing
 authoritative API base, following ApisUserManagement. Never hardcode or duplicate
-configuration. Reuse the service base or builder, preserving base paths, slash joining,
+configuration. Inspect how the existing config normalizes bases. Reuse its builder or
+normalized base without repeating normalization in each service. Preserve base paths, slash joining,
 encoding and native params. Never use arbitrary input or response URLs as provider destinations.
 Respect established consumer conventions, including relative URLs.
 Look for a compatible test-scoped ApiActions before creating one. Follow the consumer API
