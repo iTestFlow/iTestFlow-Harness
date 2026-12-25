@@ -28,8 +28,8 @@ const providers = new AsyncLocalStorage<Set<ApiActions>>();
 export class ApiActions {
   private token?: Promise<string>;
   private tokenOrigin?: string;
-  // Late 401s from the same generation share its failed refresh, even after a new login.
-  private readonly failedRefresh = new WeakMap<Promise<string>, Promise<string>>();
+  // Associate before awaiting so late 401s share even a refresh that just failed.
+  private readonly refreshByGeneration = new WeakMap<Promise<string>, Promise<string>>();
 
   constructor(private readonly request: APIRequestContext, private readonly options: ApiActionsOptions = {}) {}
 
@@ -101,7 +101,10 @@ export class ApiActions {
     let options: FetchOptions & { headers: Record<string, string> };
     try {
       const { headers, ...rest } = input;
-      options = { ...rest, headers: { ...headers } };
+      // Match Playwright's inherited enumerable headers, reading each value only once.
+      const entries: [string, string][] = [];
+      for (const name in headers) entries.push([name, headers[name]]);
+      options = { ...rest, headers: Object.fromEntries(entries) };
     } catch (error) { return rejectPreparation(error); }
     // Playwright can apply a descriptor's URL after the positional URL.
     if ('url' in options && options.url !== url) return rejectPreparation(new Error('Conflicting options.url and positional URL'));
@@ -115,7 +118,8 @@ export class ApiActions {
       try { origin = providerOrigin(url); } catch (error) { return rejectPreparation(error); }
       // Leave custom serializers to Playwright. Their entries may differ from the wire.
       try {
-        if (options.params instanceof URLSearchParams) {
+        if (types.isProxy(options.params)) customParams = true;
+        else if (options.params instanceof URLSearchParams) {
           // Native serialization can remove its own toString override.
           customParams = !standardParams(options.params);
           if (!customParams) options.params = new URLSearchParams(options.params);
@@ -148,14 +152,12 @@ export class ApiActions {
         let response: APIResponse | undefined;
         try {
           options.signal?.throwIfAborted();
-          const generation = provider ? (rejected && this.failedRefresh.get(rejected)) ?? this.acquire() : undefined;
+          const generation = provider ? (rejected && this.refreshByGeneration.get(rejected)) ?? this.acquire() : undefined;
           if (generation) {
-            try {
-              options.headers = { ...options.headers, authorization: 'Bearer ' + await generation };
-            } catch (error) {
-              if (rejected) this.failedRefresh.set(rejected, generation);
-              throw error;
-            }
+            if (rejected) this.refreshByGeneration.set(rejected, generation);
+            const token = await generation;
+            if (rejected) this.refreshByGeneration.delete(rejected);
+            options.headers = { ...options.headers, authorization: 'Bearer ' + token };
           }
           options.signal?.throwIfAborted();
           // Native serialization can replace or delete a getter on its first read.
@@ -275,7 +277,9 @@ function nonRepeatableMultipart(fields: NonNullable<FetchOptions['multipart']>):
 }
 
 function standardParams(params: URLSearchParams): boolean {
-  return Object.getPrototypeOf(params) === URLSearchParams.prototype && !Object.prototype.hasOwnProperty.call(params, 'toString');
+  return Object.getPrototypeOf(params) === URLSearchParams.prototype &&
+    !Object.prototype.hasOwnProperty.call(params, 'toString') &&
+    !Object.prototype.hasOwnProperty.call(params, Symbol.iterator);
 }
 
 /** Compare only observable endpoints. Playwright exposes no context base URL or redirect chain. */

@@ -273,6 +273,30 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.deepEqual([tokens,sends],[2,6]);
   });
 
+  await t.test('same-turn 401 and refresh failure share the original rejection', async () => {
+    const slow = Promise.withResolvers(), refresh = Promise.withResolvers(), started = Promise.withResolvers();
+    const error = new Error('refresh failed');
+    const sends = [];
+    let acquisitions = 0;
+    const api = new ApiActions({fetch(url, {headers}) {
+      sends.push([url, headers.authorization]);
+      if (headers.authorization !== 'Bearer 1') return Promise.resolve(response(200));
+      return url === '/slow' ? slow.promise : Promise.resolve(response(401));
+    }}, {bearerTokenProvider() {
+      if (++acquisitions === 2) { started.resolve(); return refresh.promise; }
+      return Promise.resolve(String(acquisitions));
+    }});
+    const results = Promise.allSettled(['/slow', '/fast'].map(url => api.get(url, {maxRedirects: 0})));
+    await started.promise;
+    refresh.reject(error);
+    slow.resolve(response(401));
+    const pair = await results;
+    assert.deepEqual([acquisitions, sends], [2, [['/slow', 'Bearer 1'], ['/fast', 'Bearer 1']]]);
+    for (const result of pair) assert.equal(result.reason, error);
+    assert.equal((await api.get('/next')).status(), 200);
+    assert.deepEqual([acquisitions, sends.length, sends.at(-1)], [3, 3, ['/next', 'Bearer 3']]);
+  });
+
   await t.test('late rejection shares a failed refresh even after an independent login', async () => {
     const delayed = Promise.withResolvers(), entered = Promise.withResolvers();
     const error = new Error('refresh failed');
@@ -505,7 +529,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     ]);
   });
 
-  await t.test('a self-removing params serializer cannot authorize a second payment', async t => {
+  await t.test('custom params including self-removing serializers cannot authorize a second payment', async t => {
     const wire = [], evidence = [];
     let effects = 0;
     const server = createServer((req,res)=>{
@@ -513,6 +537,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
       if (req.method === 'POST') {
         effects++;
         if (req.url.includes('tenant=42')) res.writeHead(303,{location:'/pay?view=current'});
+        else res.statusCode=401;
       } else if (req.url.startsWith('/pay')) res.statusCode=401;
       res.end();
     });
@@ -525,8 +550,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
       if (name !== 'Response body') evidence.push(JSON.parse(body));
     }}));
     t.mock.method(runner,'step',(_,body)=>body());
-    for (const kind of ['ordinary','stable','deleting method','deleting getter']) {
-      const params=new URLSearchParams('view=current'), responses=[];
+    for (const kind of ['ordinary','stable','deleting method','deleting getter','proxy','iterator']) {
+      let params=new URLSearchParams('view=current');
+      const responses=[];
       let tokens=0, reads=0, serializations=0;
       const serialize=()=>{
         serializations++;
@@ -534,8 +560,30 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
         return 'tenant=42&view=current';
       };
       if (kind==='ordinary') params.append('tenant','42');
+      else if (kind==='proxy') params=new Proxy(params,{get(target,key){
+        if (key==='toString') return serialize;
+        if (key===Symbol.iterator) { reads++; return target.entries.bind(target); }
+        return Reflect.get(target,key,target);
+      }});
+      else if (kind==='iterator') {
+        params.set('tenant','42');
+        params.sort();
+        Object.defineProperty(params,Symbol.iterator,{get(){
+          reads++;
+          return function*(){yield ['view','current'];};
+        }});
+      }
       else Object.defineProperty(params,'toString',{configurable:true,...(kind==='deleting getter'
         ? {get(){reads++; delete params.toString; return serialize;}} : {value:serialize})});
+      if (kind==='proxy' || kind==='iterator') {
+        const initial=effects;
+        const native=await ctx.post(base+'/pay',{params,maxRetries:0,data:{amount:42}});
+        assert.deepEqual([native.status(),effects-initial,reads,serializations],[401,1,0,kind==='proxy'?1:0]);
+        assert.deepEqual(wire.splice(0),[
+          ['POST','/pay?tenant=42&view=current',undefined],['GET','/pay?view=current',undefined],
+        ]);
+        serializations=0;
+      }
       const api=new ApiActions({async fetch(...args){
         const result=await ctx.fetch(...args);
         responses.push(result);
@@ -549,7 +597,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
       assert.deepEqual([responses.length,tokens,evidence.length],[1,1,2]);
       const ordinary=kind==='ordinary';
       assert.equal(reads,kind==='deleting getter'?1:0);
-      assert.equal(serializations,ordinary?0:1);
+      assert.equal(serializations,ordinary || kind==='iterator'?0:1);
       assert.deepEqual(evidence[0].query,ordinary?{view:'current',tenant:'42'}:undefined);
       assert.match(evidence[1].authentication,ordinary?/differs/:/could not be verified/);
       assert.equal((await api.get(base+'/next')).status(),200);
@@ -560,6 +608,33 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
       ]);
       evidence.length=0;
     }
+  });
+
+  await t.test('inherited enumerable headers override context credentials exactly as native POST does', async t => {
+    const wire = [];
+    let effects = 0, acquired = 0;
+    const server = createServer((req, res) => {
+      wire.push([req.method, req.headers.authorization, req.headers['x-test']]);
+      if (req.headers.authorization === 'Bearer valid') effects++;
+      else res.statusCode = 401;
+      res.end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const url = 'http://127.0.0.1:' + server.address().port + '/orders';
+    const ctx = await request.newContext({extraHTTPHeaders: {Authorization: 'Bearer valid'}});
+    t.after(() => ctx.dispose());
+    const managed = new ApiActions(ctx, {bearerTokenProvider: async () => { acquired++; return 'valid'; }});
+    for (const client of [ctx, new ApiActions(ctx), managed]) {
+      let reads = 0;
+      const headers = Object.create({get aUtHoRiZaTiOn() { reads++; return 'negative'; }, 'X-Test': 'order'});
+      Object.defineProperty(headers, 'hidden', {get() { throw new Error('non-enumerable'); }});
+      const result = await client.post(url, {headers});
+      assert.deepEqual([result.status(), reads, acquired, effects, wire.splice(0)],
+        [401, 1, 0, 0, [['POST', 'negative', 'order']]]);
+    }
+    await assert.rejects(managed.post(url, {headers: Object.create({hOsT: 'other.test'})}), /Host override/);
+    assert.deepEqual([acquired, effects, wire.length], [0, 0, 0]);
   });
 
   await t.test('native option accessors preserve caller auth, serialization and preparation failures', async t => {
