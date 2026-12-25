@@ -416,10 +416,10 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     }
   });
 
-  await nativeChecks(t, ApiActions, request, root, runner);
+  await nativeChecks(t, ApiActions, request, root, runner, Logger);
 });
 
-async function nativeChecks(t, ApiActions, request, root, runner) {
+async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
   await t.test('multipart stream 401 returns promptly while buffered files recover with identical bytes', {timeout: 5000}, async t => {
     const bytes = Buffer.from([0,255,10,0,42,128]);
     const file = join(root,'private-upload.bin');
@@ -470,6 +470,68 @@ async function nativeChecks(t, ApiActions, request, root, runner) {
     ]);
   });
 
+  await t.test('native option accessors preserve caller auth, serialization and preparation failures', async t => {
+    const wire = [], evidence = [], lines = [];
+    const server = createServer((req,res)=>{
+      wire.push([req.url,req.headers.authorization]);
+      res.statusCode = req.headers.authorization === 'Bearer approved' && req.url === '/negative' ? 200 : 401;
+      res.end();
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>server.close());
+    const base='http://127.0.0.1:'+server.address().port;
+    const ctx=await request.newContext();
+    t.after(()=>ctx.dispose());
+    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+      if (name !== 'Response body') evidence.push([name,JSON.parse(body)]);
+    }}));
+    t.mock.method(runner,'step',(_,body)=>body());
+    t.mock.method(Logger,'error',(_,line)=>lines.push(line));
+    let acquired=0;
+    const api=new ApiActions(ctx,{bearerTokenProvider:async()=>{acquired++;return 'approved';}});
+    for(const once of [false,true]){
+      let reads=0;
+      const result=await api.get(base+'/negative',{get headers(){
+        if (++reads===1) return {aUtHoRiZaTiOn:'negative'};
+        if (once) throw new Error('already read');
+        return {};
+      }});
+      assert.deepEqual([reads,result.status(),acquired],[1,401,0]);
+      assert.deepEqual(wire.pop(),['/negative','negative']);
+    }
+    class NegativeOptions {
+      get headers(){return {Authorization:'negative'};}
+    }
+    assert.equal((await api.get(base+'/negative',new NegativeOptions())).status(),401);
+    assert.deepEqual(wire.pop(),['/negative','negative']);
+    const failure=new Error('parameter unavailable');
+    await assert.rejects(api.get(base+'/fault',{params:{get filter(){throw failure;}}}),e=>e===failure);
+    assert.equal(acquired,0);
+    assert.equal(wire.length,0);
+    const [name,error]=evidence.at(-1);
+    assert.equal(name,'Request error');
+    assert.equal(error.message,failure.message);
+    assert.equal(error.diagnostic,'The business request was not sent.');
+    assert(lines.at(-1).includes(error.operationId));
+    let serializations=0;
+    class Custom extends URLSearchParams {
+      toString(){serializations++;return 'page=2';}
+    }
+    for(const client of [ctx,new ApiActions(ctx),api]){
+      const result=await client.get(base+'/orders',{params:new Custom('page=1')});
+      assert.equal(result.status(),401);
+      assert.equal(wire.at(-1)[0],'/orders?page=2');
+      if(client!==ctx)assert(!('query' in evidence.at(-2)[1]));
+    }
+    assert.deepEqual([wire.length,serializations,acquired],[3,3,1]);
+    assert.match(evidence.at(-1)[1].authentication,/could not be verified/);
+    await api.get(base+'/negative');
+    assert.equal(acquired,2);
+    let redactReads=0;
+    await new ApiActions(ctx,{get redact(){redactReads++;return true;}}).post(base+'/plain',{data:{plan:'basic'}});
+    assert.equal(redactReads,3);
+  });
+
   await t.test('multipart accessors run only in native fetch and FormData retains recovery', async t => {
     const file = join(root,'getter.bin'), bytes = Buffer.from('synthetic upload');
     writeFileSync(file, bytes);
@@ -490,7 +552,7 @@ async function nativeChecks(t, ApiActions, request, root, runner) {
       if (name === 'Response details') details.push(JSON.parse(body));
     }}));
     t.mock.method(runner,'step',(_,body)=>body());
-    for (const kind of ['fresh','single-use','buffered','cached','deleted','form']) {
+    for (const kind of ['fresh','single-use','buffered','cached','deleted','nested','form']) {
       const start = wire.length, opened = streams.length, responses = [];
       let tokens = 0, reads = 0;
       const makeMultipart = () => {
@@ -499,6 +561,8 @@ async function nativeChecks(t, ApiActions, request, root, runner) {
           form.append('file',new Blob([bytes]),'upload.bin');
           return form;
         }
+        if (kind === 'nested') return {file:{name:'upload.bin',mimeType:'application/octet-stream',
+          get buffer(){return Buffer.concat([bytes,Buffer.from('chunk'+(++reads))]);}}};
         return {get file() {
           if (++reads > 1 && kind === 'single-use') throw new Error('already opened');
           if (kind === 'buffered' || kind === 'cached') {
@@ -523,7 +587,7 @@ async function nativeChecks(t, ApiActions, request, root, runner) {
       }}, {bearerTokenProvider:async()=>String(++tokens)});
       const result = await api.post(url,{multipart:makeMultipart()});
       assert.equal(reads,nativeReads);
-      assert.equal(nativeReads,kind === 'form' ? 0 : 1);
+      assert.equal(nativeReads,kind === 'form' ? 0 : kind === 'nested' ? 3 : 1);
       assert.equal(streams.length-opened,2*nativeStreams);
       assert(streams.slice(opened).every(stream=>stream.readableEnded));
       if (kind === 'form') {

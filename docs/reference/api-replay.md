@@ -108,9 +108,18 @@ reason, duration and any recovery decision. Paths omit authority, query and
 fragment. Request details show the submitted query separately, before redirects.
 Playwright 1.63 appends object params but replaces inline search with nonempty
 string or URLSearchParams input. Repeated keys retain ordered values. Recheck
-combined queries on other versions (1.65 can append encoded params). Opaque
+combined queries on other versions. Custom URLSearchParams serializers run only
+in Playwright. Their query is omitted and the destination cannot be verified
+from entries alone. Opaque
 params may omit query evidence. Recognized credentials are masked by default.
 Business IDs and filters remain visible. Protect reports and console paths.
+
+**Payment risk on Playwright 1.65.** Avoid mixing inline queries with string
+or URLSearchParams input on independently versioned clients until verified.
+1.65 appended an encoded query where 1.63 replaced it. A payment with inline
+`tenant=42` and encoded `view=current` was applied twice when a 303 led to a
+401 at the view-only URL. That URL matched the 1.63 comparison and triggered
+recovery. Use one query source and prevent redirects for sensitive writes.
 
 Check **Response body** for the documented result, including error codes,
 messages and validation details when HTTP 200 hides a business rejection.

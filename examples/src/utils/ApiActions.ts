@@ -89,7 +89,7 @@ export class ApiActions {
     let operationId = 'unavailable';
     try { operationId = randomUUID(); } catch { /* Reporting is optional. */ }
     // A rejected destination must never reach request-detail collection.
-    const rejectDestination = async (error: unknown): Promise<never> => {
+    const rejectPreparation = async (error: unknown): Promise<never> => {
       try { Logger.error('API', label + ' API ' + operationId); } catch { /* Still attach. */ }
       try {
         if (info) await attach(info, 'Request error', {
@@ -98,21 +98,28 @@ export class ApiActions {
       } catch { reportWarning(); }
       throw error;
     };
-    const options = { ...input, headers: { ...input.headers } };
+    let options: FetchOptions & { headers: Record<string, string> };
+    try {
+      const { headers, ...rest } = input;
+      options = { ...rest, headers: { ...headers } };
+    } catch (error) { return rejectPreparation(error); }
     // Playwright can apply a descriptor's URL after the positional URL.
-    if ('url' in options && options.url !== url) return rejectDestination(new Error('Conflicting options.url and positional URL'));
+    if ('url' in options && options.url !== url) return rejectPreparation(new Error('Conflicting options.url and positional URL'));
     const names = Object.keys(options.headers).map(name => name.toLowerCase());
     const explicit = names.includes('authorization');
     const provider = !explicit && !!this.options.bearerTokenProvider;
     if (provider) {
-      if (names.includes('host')) return rejectDestination(new Error('Provider auth requires no Host override'));
+      if (names.includes('host')) return rejectPreparation(new Error('Provider auth requires no Host override'));
       let origin: string;
-      try { origin = providerOrigin(url); } catch (error) { return rejectDestination(error); }
-      // Verify the same parameters Playwright receives, even if the caller later mutates them.
-      if (options.params instanceof URLSearchParams) options.params = new URLSearchParams(options.params);
-      else if (options.params && typeof options.params === 'object') options.params = { ...options.params };
+      try { origin = providerOrigin(url); } catch (error) { return rejectPreparation(error); }
+      // Leave custom serializers to Playwright. Their entries may differ from the wire.
+      try {
+        if (options.params instanceof URLSearchParams) {
+          if (standardParams(options.params)) options.params = new URLSearchParams(options.params);
+        } else if (options.params && typeof options.params === 'object') options.params = { ...options.params };
+      } catch (error) { return rejectPreparation(error); }
       this.tokenOrigin ??= origin;
-      if (origin !== this.tokenOrigin) return rejectDestination(new Error('Use a separate bearer provider instance per origin'));
+      if (origin !== this.tokenOrigin) return rejectPreparation(new Error('Use a separate bearer provider instance per origin'));
     }
 
     let rejected: Promise<string> | undefined;
@@ -124,8 +131,9 @@ export class ApiActions {
         if (info) {
           try {
             timestamp = new Date().toISOString();
-            query = requestQuery(url, options.params, this.options.redact !== false);
-            submitted = requestBody(options, this.options.redact !== false);
+            const redact = this.options.redact !== false;
+            query = requestQuery(url, options.params, redact);
+            submitted = requestBody(options, redact);
           } catch { reportWarning(); }
         }
         let started: number | undefined;
@@ -253,8 +261,18 @@ function nonRepeatableMultipart(fields: NonNullable<FetchOptions['multipart']>):
   if (fields instanceof FormData) return false;
   return Object.keys(fields).some(key => {
     const field = Object.getOwnPropertyDescriptor(fields, key);
-    return !field || !('value' in field) || field.value instanceof ReadStream;
+    if (!field || !('value' in field) || field.value instanceof ReadStream) return true;
+    const file = field.value;
+    if (!file || typeof file !== 'object') return false;
+    return ['name', 'mimeType', 'buffer'].some(key => {
+      const part = Object.getOwnPropertyDescriptor(file, key);
+      return !part || !('value' in part);
+    });
   });
+}
+
+function standardParams(params: URLSearchParams): boolean {
+  return Object.getPrototypeOf(params) === URLSearchParams.prototype && !Object.prototype.hasOwnProperty.call(params, 'toString');
 }
 
 /** Compare only observable endpoints. Playwright exposes no context base URL or redirect chain. */
@@ -264,6 +282,7 @@ function recoveryDestination(url: string, options: FetchOptions, response: APIRe
     const submitted = new URL(url);
     const params = options.params;
     if (typeof params === 'string' || params instanceof URLSearchParams) {
+      if (typeof params !== 'string' && !standardParams(params)) return 'unknown';
       const query = String(params);
       if (query) submitted.search = query;
     } else if (params) {
@@ -327,6 +346,7 @@ function requestQuery(url: string, params: FetchOptions['params'], redact: boole
     if (typeof url !== 'string' || types.isProxy(params)) return;
     const submitted = new URL(url, 'https://example.invalid');
     if (typeof params === 'string' || params instanceof URLSearchParams) {
+      if (typeof params !== 'string' && !standardParams(params)) return;
       const encoded = typeof params === 'string' ? params : URLSearchParams.prototype.toString.call(params);
       if (encoded) submitted.search = encoded;
     } else if (params) {

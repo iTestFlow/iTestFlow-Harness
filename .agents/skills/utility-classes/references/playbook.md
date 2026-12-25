@@ -49,14 +49,14 @@ or spec — it works, but leaves no step, no attachments, no redaction.
 ## 3. Make every operation a named step — with an in-test guard
 
 **Rule:** route each facade operation through one `test.step()` with a *technical*
-title (`GET API <operation ID>`, `DB QUERY …`), skipped entirely when no test is running.
+title (`GET /customers`, `DB QUERY …`), skipped entirely when no test is running.
 Centralize the routing in a private `dispatch`.
 
 **Why:** iron law 6 makes every operation a report step; the guard keeps the facade
 usable in global setup where `test.step()` would fail.
 
-Use an opaque operation ID and a fixed verb label for API titles. Never include
-the target URL or raw method extension. Guard both step creation and completion
+Use the verb label and submitted path, adding `(401 recovery)` on attempt two.
+Keep IDs in attachments. Omit authority, query, fragment and raw method extensions from titles. Guard both step creation and completion
 so a reporting failure cannot trigger a second send.
 
 Utils steps use `test.step` from `@playwright/test`; business layers use `allure.step`
@@ -241,7 +241,7 @@ types from the driver itself, as `ApiActions` does
 (`type FetchOptions = NonNullable<Parameters<APIRequestContext['fetch']>[1]>`).
 
 **Refine, don't rewrite (iron law 10):** a facade's versioned surface is its
-report-facing behavior — (1) step-title format (`POST API <operation ID>`, `DB QUERY …`),
+report-facing behavior — (1) step-title format (`POST /payments`, `DB QUERY …`),
 (2) attachment names and order, (3) public verb signatures and return types. Internals
 (step library, error handling, redaction, buffering) may be rebuilt freely as long as
 that surface is preserved; validate by diffing an old vs new Allure report. The API migration deliberately changes titles and attachments
