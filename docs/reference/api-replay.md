@@ -53,7 +53,8 @@ URL getter. Relative calls with redirects enabled therefore return the first
 redirect can cost one unnecessary token acquisition.
 
 For new starter-style services, build absolute endpoints from the existing
-authoritative API base as in ApisUserManagement. Keep established relative
+authoritative API base as in ApisUserManagement. Preserve configured base paths,
+join with one slash and pass query parameters through native options. Keep established relative
 conventions in existing projects. Never duplicate configuration or infer the
 original origin from a returned URL.
 
