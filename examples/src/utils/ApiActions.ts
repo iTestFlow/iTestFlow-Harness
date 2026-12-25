@@ -145,6 +145,14 @@ export class ApiActions {
             }
           }
           options.signal?.throwIfAborted();
+          // Native serialization can replace or delete a getter on its first read.
+          let multipartReason: string | undefined;
+          if (generation && number === 1 && options.multipart) {
+            try {
+              if (nonRepeatableMultipart(options.multipart))
+                multipartReason = 'A multipart stream or accessor cannot be safely repeated.';
+            } catch { multipartReason = 'Multipart repeatability could not be verified.'; }
+          }
           dispatched = true;
           response = await this.request.fetch(url, { ...options, method });
           try {
@@ -160,8 +168,8 @@ export class ApiActions {
             } else if (destination === 'unknown') {
               authentication = 'Bearer recovery skipped. Original destination could not be verified. ' +
                 (current ? 'The matching token was invalidated for subsequent requests.' : 'The token was no longer current.');
-            } else if (options.multipart && nonRepeatableMultipart(options.multipart)) {
-              authentication = 'Bearer recovery skipped. A multipart stream or accessor cannot be safely repeated.';
+            } else if (multipartReason) {
+              authentication = 'Bearer recovery skipped. ' + multipartReason;
             } else {
               if (number === 1) rejected = generation;
               authentication = number === 1 ? 'Bearer rejected. Attempting recovery once.' : 'Replacement bearer rejected. Recovery exhausted.';

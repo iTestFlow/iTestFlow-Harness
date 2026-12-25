@@ -466,19 +466,30 @@ async function nativeChecks(t, ApiActions, request, root, runner) {
       if (name === 'Response details') details.push(JSON.parse(body));
     }}));
     t.mock.method(runner,'step',(_,body)=>body());
-    for (const kind of ['fresh','single-use','buffered','form']) {
+    for (const kind of ['fresh','single-use','buffered','cached','deleted','form']) {
       const start = wire.length, opened = streams.length, responses = [];
       let tokens = 0, reads = 0;
-      const multipart = kind === 'form' ? new FormData() : {get file() {
-        if (++reads > 1 && kind === 'single-use') throw new Error('already opened');
-        if (kind === 'buffered') return {name:'upload.bin',mimeType:'application/octet-stream',buffer:bytes};
-        const stream = createReadStream(file);
-        streams.push(stream);
-        return stream;
-      }};
-      if (kind === 'form') multipart.append('file',new Blob([bytes]),'upload.bin');
+      const makeMultipart = () => {
+        if (kind === 'form') {
+          const form = new FormData();
+          form.append('file',new Blob([bytes]),'upload.bin');
+          return form;
+        }
+        return {get file() {
+          if (++reads > 1 && kind === 'single-use') throw new Error('already opened');
+          if (kind === 'buffered' || kind === 'cached') {
+            const upload = {name:'upload.bin',mimeType:'application/octet-stream',buffer:bytes};
+            if (kind === 'cached') Object.defineProperty(this,'file',{value:upload,enumerable:true});
+            return upload;
+          }
+          if (kind === 'deleted') delete this.file;
+          const stream = createReadStream(file);
+          streams.push(stream);
+          return stream;
+        }};
+      };
       const url = base+'/'+kind;
-      assert.equal((await ctx.post(url,{multipart})).status(),401);
+      assert.equal((await ctx.post(url,{multipart:makeMultipart()})).status(),401);
       const nativeReads = reads, nativeStreams = streams.length-opened;
       reads = 0;
       const api = new ApiActions({async fetch(...args) {
@@ -486,7 +497,7 @@ async function nativeChecks(t, ApiActions, request, root, runner) {
         responses.push(response);
         return response;
       }}, {bearerTokenProvider:async()=>String(++tokens)});
-      const result = await api.post(url,{multipart});
+      const result = await api.post(url,{multipart:makeMultipart()});
       assert.equal(reads,nativeReads);
       assert.equal(nativeReads,kind === 'form' ? 0 : 1);
       assert.equal(streams.length-opened,2*nativeStreams);
