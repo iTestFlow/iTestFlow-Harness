@@ -446,6 +446,71 @@ async function nativeChecks(t, ApiActions, request, root, runner) {
     ]);
   });
 
+  await t.test('multipart accessors run only in native fetch and FormData retains recovery', async t => {
+    const file = join(root,'getter.bin'), bytes = Buffer.from('synthetic upload');
+    writeFileSync(file, bytes);
+    const wire = [], details = [], streams = [];
+    const server = createServer(async (req,res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      wire.push([req.url,req.headers.authorization,Buffer.concat(chunks).includes(bytes)]);
+      res.statusCode = req.url === '/next' || req.headers.authorization === 'Bearer 2' ? 200 : 401;
+      res.end();
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>{ for (const stream of streams) stream.destroy(); server.close(); });
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const ctx = await request.newContext();
+    t.after(()=>ctx.dispose());
+    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+      if (name === 'Response details') details.push(JSON.parse(body));
+    }}));
+    t.mock.method(runner,'step',(_,body)=>body());
+    for (const kind of ['fresh','single-use','buffered','form']) {
+      const start = wire.length, opened = streams.length, responses = [];
+      let tokens = 0, reads = 0;
+      const multipart = kind === 'form' ? new FormData() : {get file() {
+        if (++reads > 1 && kind === 'single-use') throw new Error('already opened');
+        if (kind === 'buffered') return {name:'upload.bin',mimeType:'application/octet-stream',buffer:bytes};
+        const stream = createReadStream(file);
+        streams.push(stream);
+        return stream;
+      }};
+      if (kind === 'form') multipart.append('file',new Blob([bytes]),'upload.bin');
+      const url = base+'/'+kind;
+      assert.equal((await ctx.post(url,{multipart})).status(),401);
+      const nativeReads = reads, nativeStreams = streams.length-opened;
+      reads = 0;
+      const api = new ApiActions({async fetch(...args) {
+        const response = await ctx.fetch(...args);
+        responses.push(response);
+        return response;
+      }}, {bearerTokenProvider:async()=>String(++tokens)});
+      const result = await api.post(url,{multipart});
+      assert.equal(reads,nativeReads);
+      assert.equal(nativeReads,kind === 'form' ? 0 : 1);
+      assert.equal(streams.length-opened,2*nativeStreams);
+      assert(streams.slice(opened).every(stream=>stream.readableEnded));
+      if (kind === 'form') {
+        assert.equal(result.status(),200);
+        assert.equal(result,responses[1]);
+      } else {
+        assert.equal(result,responses[0]);
+        assert.equal(result.status(),401);
+        assert.equal(tokens,1);
+        assert.equal(responses.length,1);
+        assert.match(details.at(-1).authentication,/multipart.*accessor/);
+        assert.equal((await api.get(base+'/next')).status(),200);
+      }
+      assert.equal(tokens,2);
+      assert.equal(responses.length,2);
+      assert.deepEqual(wire.slice(start),[
+        ['/'+kind,undefined,true], ['/'+kind,'Bearer 1',true],
+        [kind === 'form' ? '/form' : '/next','Bearer 2',kind === 'form'],
+      ]);
+    }
+  });
+
   await t.test('native redirect destinations, payment effects and verified bearer recovery', async t => {
     const sent = [], targets = [];
     let effects = 0, tokens = 0, fetches = 0;

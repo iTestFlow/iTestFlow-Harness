@@ -38,8 +38,11 @@ A gateway that rejects after a write can cause duplicate effects. A redirected
 A multipart upload containing an `fs.ReadStream` is sent once. The stream is
 consumed by the first fetch. On a verified 401 the helper returns that response,
 expires only the matching token and explains the omission in Response details.
-A caller-provided buffered file supports normal recovery. The helper never
-buffers or reopens a file to repeat a request.
+The same rule applies to multipart fields defined by accessors, even when a
+getter returns a buffer. Reading a getter again could open another stream or
+produce different bytes. Use an ordinary buffered file property or native
+`FormData` for normal recovery. The helper never buffers or reopens a file to
+repeat a request.
 
 Explicit per-call `maxRedirects: 0` establishes that Playwright did not follow a
 redirect. Otherwise the helper compares the final URL with the submitted absolute

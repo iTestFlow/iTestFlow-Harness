@@ -160,8 +160,8 @@ export class ApiActions {
             } else if (destination === 'unknown') {
               authentication = 'Bearer recovery skipped. Original destination could not be verified. ' +
                 (current ? 'The matching token was invalidated for subsequent requests.' : 'The token was no longer current.');
-            } else if (options.multipart && Object.values(options.multipart).some(value => value instanceof ReadStream)) {
-              authentication = 'Bearer recovery skipped. A multipart file stream cannot be sent again.';
+            } else if (options.multipart && nonRepeatableMultipart(options.multipart)) {
+              authentication = 'Bearer recovery skipped. A multipart stream or accessor cannot be safely repeated.';
             } else {
               if (number === 1) rejected = generation;
               authentication = number === 1 ? 'Bearer rejected. Attempting recovery once.' : 'Replacement bearer rejected. Recovery exhausted.';
@@ -236,6 +236,15 @@ export class ApiActions {
   private currentTestInfo(): TestInfo | undefined {
     try { return test.info(); } catch { return undefined; }
   }
+}
+
+// Playwright reads own enumerable fields. Reading them again can open another file.
+function nonRepeatableMultipart(fields: NonNullable<FetchOptions['multipart']>): boolean {
+  if (fields instanceof FormData) return false;
+  return Object.keys(fields).some(key => {
+    const field = Object.getOwnPropertyDescriptor(fields, key);
+    return !field || !('value' in field) || field.value instanceof ReadStream;
+  });
 }
 
 /** Compare only observable endpoints. Playwright exposes no context base URL or redirect chain. */
