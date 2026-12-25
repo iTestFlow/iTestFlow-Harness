@@ -8,7 +8,20 @@ The [direct execution runtime](api.md) is separate.
 
 ## Authentication and assertions
 
-Use one instance per trusted origin, identity and environment. A bearer provider
+Look for an existing test-scoped `ApiActions` before creating one. Customers,
+payments and policies can share it when origin, user and role, environment and
+request context are compatible. Separate clients for different origins, identities
+or incompatible contexts, even at the same host. Reusing an authorized provider
+function does not share the helper's token cache across instances. Preserve the
+project's constructors and fixture ownership. No global singleton, extra hook
+or dependency injection framework is needed.
+
+The first provider destination establishes the origin lock. It cannot validate
+that first choice. Use trusted configuration only, never response links or test
+input as authenticated destinations. Use a separate appropriately authenticated
+or anonymous client for external services.
+
+A bearer provider
 runs lazily. Concurrent callers share its promise, including failure. A returned
 401 from a verified original destination invalidates only the matching generation.
 The helper repeats the original call once with a replacement or newer cached
@@ -54,7 +67,8 @@ redirect can cost one unnecessary token acquisition.
 
 For new starter-style services, build absolute endpoints from the existing
 authoritative API base as in ApisUserManagement. Preserve configured base paths,
-join with one slash and pass query parameters through native options. Keep established relative
+reuse existing joining and encoding conventions and pass query parameters
+through native options. Keep established relative
 conventions in existing projects. Never duplicate configuration or infer the
 original origin from a returned URL.
 
@@ -67,8 +81,7 @@ single transmission omit the provider, use a plain context without challenge cre
 wrappers and set `maxRetries: 0, maxRedirects: 0`. If explicitly authorized, use
 preemptive Basic only for its exact origin. Never enable it globally.
 
-For multiple origins, reuse service-specific clients. Share an existing token
-service only where authorized for those origins. Provider requests reject per-call
+Provider requests reject per-call
 Host overrides. For a gateway requiring a custom Host, inspect the trusted routing
 and credential configuration with its owner. Keep an established caller-owned
 native client for specialized authentication. Do not bypass provider checks.
