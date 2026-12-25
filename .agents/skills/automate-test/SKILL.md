@@ -73,7 +73,7 @@ Source → refinement → observed execution → durable POM generation
 ```
 
 - For API cases inspect consumer helpers and context overrides first. Follow the
-  [consumer API guide](../../../docs/reference/api-replay.md). Offer relative provider migrations only with authorization. Preserve business
+  [consumer API guide](../../../docs/reference/api-replay.md) and its [query guidance](../../../docs/reference/api-replay.md#query-parameters). Offer relative provider migrations only with authorization. Preserve business
   assertions and negative cases. Never invent retries or acceptable failures.
   Only poll documented asynchronous state with bounded safe checks. Test retry
   behavior explicitly when required by the case.

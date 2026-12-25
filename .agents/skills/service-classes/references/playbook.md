@@ -113,7 +113,7 @@ serialization, not a gate before service authoring. Preserve the consumer's exis
 facade, paired test data and test-local output state. API/DB setup, GUI journeys,
 UI-specific checks and owned cleanup retain their existing criteria.
 
-Follow the [consumer API guide](../../../../docs/reference/api-replay.md).
+Follow the [consumer API guide](../../../../docs/reference/api-replay.md) and its [query guidance](../../../../docs/reference/api-replay.md#query-parameters).
 For new starter-style services prefer absolute URLs built from the existing
 authoritative API base, following ApisUserManagement. Never hardcode or duplicate
 configuration. Inspect how the existing config normalizes bases. Reuse its builder or

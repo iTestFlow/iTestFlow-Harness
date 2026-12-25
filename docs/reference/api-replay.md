@@ -72,6 +72,27 @@ through native options. Keep established relative
 conventions in existing projects. Never duplicate configuration or infer the
 original origin from a returned URL.
 
+## Query parameters
+
+Use one query source by default for new requests. Prefer a native `params`
+object for filters and pagination, including on POST. Keep the body in `data`.
+Use `URLSearchParams` for ordered repeated keys.
+
+```ts
+await api.get(customers, { params: { page: 2, limit: 20 } });
+await api.post(orders, { params: { view: 'summary' }, data: order });
+const filters = new URLSearchParams([['tag', 'A & B'], ['tag', 'C']]);
+await api.get(policies, { params: filters });
+```
+
+An inline query alone or an encoded `params` string alone is also valid.
+Pass a trusted signed URL unchanged, without adding params or re-encoding it.
+
+Never automatically consolidate existing requests. Check the contract and the
+installed Playwright version's effective URL first. Compare repeated keys, order,
+empty values and encoding. Offer migration only with authorization and preserve
+the wire behavior. See the [version-specific payment risk](#evidence).
+
 ## Native transport
 
 Consumer settings control native retries, redirects and HTTP authentication.
@@ -110,8 +131,7 @@ Playwright 1.63 appends object params but replaces inline search with nonempty
 string or URLSearchParams input. Repeated keys retain ordered values. Recheck
 combined queries on other versions. Custom URLSearchParams serializers run only
 in Playwright. Their query is omitted and the destination cannot be verified
-from entries alone. Opaque
-params may omit query evidence. Recognized credentials are masked by default.
+from entries alone. Opaque params may omit query evidence. Recognized credentials are masked by default.
 Business IDs and filters remain visible. Protect reports and console paths.
 
 **Payment risk on Playwright 1.65.** Avoid mixing inline queries with string
@@ -120,6 +140,8 @@ or URLSearchParams input on independently versioned clients until verified.
 `tenant=42` and encoded `view=current` was applied twice when a 303 led to a
 401 at the view-only URL. That URL matched the 1.63 comparison and triggered
 recovery. Use one query source and prevent redirects for sensitive writes.
+[Playwright upgrade verification #223](https://github.com/iTestFlow/iTestFlow-Harness/issues/223)
+is required before #213 implementation and the v6.0.0 release. It does not block #222.
 
 Check **Response body** for the documented result, including error codes,
 messages and validation details when HTTP 200 hides a business rejection.
@@ -164,7 +186,8 @@ See [reporting](../reporting.md).
    endpoints. Check the effective Playwright baseURL and existing joiner first.
    Against a base ending in `/gateway/`, `/users` resolves at the root while
    `users` retains the prefix. A base without the final slash replaces the last
-   segment. Preserve encoding, query, headers, options, redirect tests and
+   segment. Review [query parameters](#query-parameters) before any conversion.
+   Preserve encoding, query, headers, options, redirect tests and
    assertions. Inspect copied config before relying on normalized route bases.
    Review native retries and consumers of the old report format.
 3. Review generated changes independently and verify twice with `--retries=0`.

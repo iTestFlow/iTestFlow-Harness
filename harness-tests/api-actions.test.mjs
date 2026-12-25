@@ -470,6 +470,41 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     ]);
   });
 
+  await t.test('single-source queries preserve configured paths, encoded values and signed URLs', async t => {
+    const wire = [];
+    const server = createServer(async (req,res)=>{
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      wire.push([req.method,req.url,Buffer.concat(chunks).toString()]);
+      res.end('{"success":true}');
+    });
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    t.after(()=>server.close());
+    const base = 'http://127.0.0.1:'+server.address().port+'/gateway/v1';
+    const context = await request.newContext();
+    t.after(()=>context.dispose());
+    const api = new ApiActions(context);
+    const customers = base+'/customers', orders = base+'/orders', policies = base+'/policies';
+    const filters = new URLSearchParams([['tag','A & B'],['tag','C'],['empty','']]);
+    const signed = base+'/download?part=2&part=1&sig=Demo%2B42%3D';
+    for (const result of [
+      await api.get(customers,{params:{page:2,limit:20}}),
+      await api.post(orders,{params:{view:'summary'},data:{quantity:3}}),
+      await api.get(policies,{params:filters}),
+      await api.get(customers+'?name=A%20B'),
+      await api.get(orders,{params:'code=A%2FB&empty='}),
+      await api.get(signed),
+    ]) assert.deepEqual(await result.json(),{success:true});
+    assert.deepEqual(wire,[
+      ['GET','/gateway/v1/customers?page=2&limit=20',''],
+      ['POST','/gateway/v1/orders?view=summary','{"quantity":3}'],
+      ['GET','/gateway/v1/policies?tag=A+%26+B&tag=C&empty=',''],
+      ['GET','/gateway/v1/customers?name=A%20B',''],
+      ['GET','/gateway/v1/orders?code=A%2FB&empty=',''],
+      ['GET','/gateway/v1/download?part=2&part=1&sig=Demo%2B42%3D',''],
+    ]);
+  });
+
   await t.test('a self-removing params serializer cannot authorize a second payment', async t => {
     const wire = [], evidence = [];
     let effects = 0;
