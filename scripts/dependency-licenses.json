@@ -492,11 +492,11 @@
     },
     {
       "path": "node_modules/@playwright/test",
-      "version": "1.63.0",
+      "version": "1.66.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@playwright/test/-/test-1.63.0.tgz",
-      "integrity": "sha512-oxMK4vllB9RK5NQ2l1pq1IfOf2AvnEuj/vYGDj0H2nMtmtZpKtCwt/l00GEO6xjGfpBNAvjovvYdCm50dRQkpQ=="
+      "resolved": "https://registry.npmjs.org/@playwright/test/-/test-1.66.1.tgz",
+      "integrity": "sha512-JDVkFvGJAOGyod8pCw6ts/Xz/IWaL0zo9VFLMRwZhrHocq2jEohmLJo1urZBTISHj2OGodaJX9y+O5Jpi85TgA=="
     },
     {
       "path": "node_modules/@preact/signals",
@@ -1860,11 +1860,11 @@
     },
     {
       "path": "node_modules/playwright",
-      "version": "1.63.0",
+      "version": "1.66.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/playwright/-/playwright-1.63.0.tgz",
-      "integrity": "sha512-+7ziBLidS4NaNCdt57SUDT+wYmmd5fmiQejUic/kb+YsYSCPyOOE9sebzMjNmQrsnNpDJqd4WHvV/8lfKfUDUg=="
+      "resolved": "https://registry.npmjs.org/playwright/-/playwright-1.66.1.tgz",
+      "integrity": "sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw=="
     },
     {
       "path": "node_modules/playwright-core",
@@ -1884,11 +1884,11 @@
     },
     {
       "path": "node_modules/playwright/node_modules/playwright-core",
-      "version": "1.63.0",
+      "version": "1.66.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.63.0.tgz",
-      "integrity": "sha512-rYCsBF/M5HjUch52bbtVONEFjv6Xu8sm8h72dNlR5bzIE1fvC/bxgspzkjSfU+MweEMmPM8KJebG6nnyxo5mCg=="
+      "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.1.tgz",
+      "integrity": "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg=="
     },
     {
       "path": "node_modules/pngjs",

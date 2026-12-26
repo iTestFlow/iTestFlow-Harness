@@ -64,7 +64,7 @@ const handoff=({projectRoot,run,starter,download,checksum,warnings,kept})=>confi
 const setup=(root,options={})=>setupFromArchive({projectRoot:root,npm:npmStub(root),handoff,packageRoot,...options});
 
 test('setup freezes the archive before handoff and runs consumer install hooks once',t=>{
- const root=project(t),manifest={name:'app',dependencies:{tslib:'2.9.1','@azure/identity':'4.13.3'},devDependencies:{'@playwright/test':'1.63.0'},
+ const root=project(t),manifest={name:'app',dependencies:{tslib:'2.9.1','@azure/identity':'4.13.3'},devDependencies:{'@playwright/test':'1.66.1'},
   overrides:{tslib:'$tslib',unrelated:{nested:'1.0.0'},'playwright-pom-harness':{'consumer-rule':'1.0.0'}},scripts:{postinstall:'node native-build.js'}};
  const original=JSON.stringify(manifest);put(root,'package.json',original);const file=archive(join(root,archiveName)),stub=npmStub(root);let initial=true;
  const npm=args=>{if(initial){assert.equal(readFileSync(join(root,'package.json'),'utf8'),original);initial=false;}return stub(args);};
@@ -83,7 +83,7 @@ test('setup freezes the archive before handoff and runs consumer install hooks o
 });
 
 test('a dry run preserves the consumer manifest and records no npm phase',t=>{
- const root=project(t),manifest='{\r\n\t"name":"app",\r\n\t"devDependencies":{"@playwright/test":"1.63.0"},\r\n\t"overrides":{"tslib":"$tslib"}\r\n}\r\n',npm=npmStub(root);
+ const root=project(t),manifest='{\r\n\t"name":"app",\r\n\t"devDependencies":{"@playwright/test":"1.66.1"},\r\n\t"overrides":{"tslib":"$tslib"}\r\n}\r\n',npm=npmStub(root);
  put(root,'package.json',manifest);archive(join(root,archiveName));const preview=setup(root,{npm,dryRun:true});
  assert.equal(preview.status,'PLANNED');assert.deepEqual(npm.calls,[]);assert.equal(readFileSync(join(root,'package.json'),'utf8'),manifest);
  assert(!existsSync(join(root,'.harness')));assert(!existsSync(join(root,'package-lock.json')));assert(!existsSync(join(root,'node_modules')));
@@ -91,7 +91,7 @@ test('a dry run preserves the consumer manifest and records no npm phase',t=>{
 
 for(const modules of [false,true])test(`an update freezes the new archive before handoff with ${modules?'an installed':'a clean-checkout'} consumer graph`,t=>{
  const root=project(t),oldVersion='4.0.0',oldSpec=`file:.harness/vendor/playwright-pom-harness-${oldVersion}.tgz`,manifest={name:'app',dependencies:{tslib:'2.9.1'},
-  devDependencies:{'@playwright/test':'1.63.0','playwright-pom-harness':oldSpec},overrides:{tslib:'$tslib','playwright-pom-harness':{'consumer-rule':'1.0.0'}}};
+  devDependencies:{'@playwright/test':'1.66.1','playwright-pom-harness':oldSpec},overrides:{tslib:'$tslib','playwright-pom-harness':{'consumer-rule':'1.0.0'}}};
  const oldArchive=archive(join(root,oldSpec.slice(5)),{name:'playwright-pom-harness',version:oldVersion}),original=JSON.stringify(manifest);
  put(root,'package.json',original);put(root,'package-lock.json',JSON.stringify({lockfileVersion:3,packages:{'node_modules/playwright-pom-harness':{version:oldVersion,resolved:oldSpec,integrity:integrity(oldArchive)}}}));
  if(modules)put(root,'node_modules/playwright-pom-harness/package.json',JSON.stringify({name:'playwright-pom-harness',version:oldVersion}));
@@ -102,7 +102,7 @@ for(const modules of [false,true])test(`an update freezes the new archive before
   assert.equal(openJournal(consumerRoots(root,packageRoot),run).record.previousVersion,oldVersion);assert.equal(stub.calls.at(-1)[0],'ci');return {status:'DONE'};
  }});
  assert.equal(result.status,'DONE');const after=JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
- assert.deepEqual(after.overrides,manifest.overrides);assert.deepEqual(after.dependencies,manifest.dependencies);assert.equal(after.devDependencies['@playwright/test'],'1.63.0');
+ assert.deepEqual(after.overrides,manifest.overrides);assert.deepEqual(after.dependencies,manifest.dependencies);assert.equal(after.devDependencies['@playwright/test'],'1.66.1');
  assert.equal(after.devDependencies['playwright-pom-harness'],`file:.harness/vendor/${archiveName}`);
 });
 
@@ -140,7 +140,7 @@ test('preconditions stop under a parent package, a workspace or another package 
 test('the starter is planned only where no Playwright framework exists',t=>{
  const plan=files=>{const root=project(t);archive(join(root,archiveName));for(const [file,text] of Object.entries(files))put(root,file,text);return setup(root,{dryRun:true}).starter;};
  assert.equal(plan({}),true);assert.equal(plan({'package.json':'{"name":"app","devDependencies":{"vite":"1.0.0"}}'}),true);
- assert.equal(plan({'package.json':'{"name":"app","devDependencies":{"@playwright/test":"1.63.0"}}'}),false);
+ assert.equal(plan({'package.json':'{"name":"app","devDependencies":{"@playwright/test":"1.66.1"}}'}),false);
  assert.equal(plan({'playwright.config.ts':'export default {};'}),false);
 });
 for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package.json, the lockfile and the archive copy byte for byte`,t=>{
@@ -166,7 +166,7 @@ for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package
  assert(!existsSync(join(fresh,'package.json')));assert(!existsSync(join(fresh,'package-lock.json')));assert(!existsSync(join(fresh,`.harness/vendor/${archiveName}`)));
 });
 test('setup adopts, vendors the archive, chains an existing postinstall and reruns without changes',t=>{
- const root=project(t);put(root,'package.json','{\n  "name": "app",\n  "scripts": {"postinstall": "node prepare.js"},\n  "devDependencies": {"@playwright/test": "1.63.0"}\n}\n');archive(join(root,archiveName));
+ const root=project(t);put(root,'package.json','{\n  "name": "app",\n  "scripts": {"postinstall": "node prepare.js"},\n  "devDependencies": {"@playwright/test": "1.66.1"}\n}\n');archive(join(root,archiveName));
  const npm=npmStub(root),result=setup(root,{npm});
  assert.equal(result.status,'DONE',JSON.stringify(result.stops));assert.deepEqual(npm.calls[0].slice(0,2),['install','--save-dev']);assert(npm.calls[0].includes(`file:.harness/vendor/${archiveName}`));
  assert(existsSync(join(root,`.harness/vendor/${archiveName}`)));assert(!existsSync(join(root,archiveName)),'The downloaded copy moves into the journal.');
@@ -183,7 +183,7 @@ test('setup adopts, vendors the archive, chains an existing postinstall and reru
 for(const ignoredParent of [false,true])test(`setup preserves team rules and ${ignoredParent?'diagnoses a blanket harness ignore':'repairs a broad archive ignore'} on rerun`,t=>{
  const root=project(t),git=(...args)=>spawnSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true});
  const ignore=`# Team rule\n/team-cache/\n${ignoredParent?'/.harness/':'*.tgz'}\n`,vendored=`.harness/vendor/${archiveName}`;
- put(root,'package.json',JSON.stringify({name:'app',devDependencies:{'@playwright/test':'1.63.0','playwright-pom-harness':`file:${vendored}`}}));put(root,'.gitignore',ignore);archive(join(root,archiveName));
+ put(root,'package.json',JSON.stringify({name:'app',devDependencies:{'@playwright/test':'1.66.1','playwright-pom-harness':`file:${vendored}`}}));put(root,'.gitignore',ignore);archive(join(root,archiveName));
  assert.equal(git('init','-q').status,0);const result=setup(root);assert.equal(result.status,ignoredParent?'INCOMPLETE':'DONE',JSON.stringify(result));
  assert(readFileSync(join(root,'.gitignore'),'utf8').startsWith(ignore));assert.equal(git('check-ignore','--quiet',vendored).status,ignoredParent?0:1);
  if(ignoredParent)assert.match(result.notes.join(' '),/still git-ignored.*folder/);
@@ -191,14 +191,14 @@ for(const ignoredParent of [false,true])test(`setup preserves team rules and ${i
  const rerun=configureInstalled({projectRoot:root,skipBrowsers:true,packageRoot});assert.equal(rerun.status,ignoredParent?'INCOMPLETE':'DONE');assert.deepEqual(rerun.changed,[]);
 });
 test('the installed copy previews a repair or a new environment without writing',t=>{
- const root=project(t);put(root,'package.json','{"name":"app","devDependencies":{"@playwright/test":"1.63.0"}}\n');archive(join(root,archiveName));
+ const root=project(t);put(root,'package.json','{"name":"app","devDependencies":{"@playwright/test":"1.66.1"}}\n');archive(join(root,archiveName));
  assert.equal(setup(root).status,'DONE');assert.deepEqual(planInstalled({projectRoot:root,packageRoot}).changes,[]);
  const preview=planInstalled({projectRoot:root,environment:'qa',mode:'test',packageRoot});
  assert.equal(preview.status,'PLANNED');assert.deepEqual(preview.changes.sort(),['.harness/project.json','.harness/targets.json']);assert(!existsSync(join(root,'.harness/project.json')));
  assert.match(planInstalled({projectRoot:root,environment:'qa',packageRoot}).stops[0],/Choose test, protected or custom/);
 });
 test('restore returns a project with a lockfile to its exact pre-setup bytes, uncommitted changes included, and runs npm ci',t=>{
- const root=project(t),manifest='{\n  "name": "app",\n  "devDependencies": {"@playwright/test": "1.63.0", "uncommitted-change": "1.0.0"}\n}\n',lock='{"lockfileVersion":3,"packages":{}}\n';
+ const root=project(t),manifest='{\n  "name": "app",\n  "devDependencies": {"@playwright/test": "1.66.1", "uncommitted-change": "1.0.0"}\n}\n',lock='{"lockfileVersion":3,"packages":{}}\n';
  put(root,'package.json',manifest);put(root,'package-lock.json',lock);put(root,'AGENTS.md','Team rules\n');archive(join(root,archiveName));
  assert.equal(setup(root).status,'DONE');assert(existsSync(join(root,'.claude/skills/test-data/SKILL.md')));
  const npm=npmStub(root),restored=restoreLastRun(root,{npm,packageRoot});
@@ -208,7 +208,7 @@ test('restore returns a project with a lockfile to its exact pre-setup bytes, un
  for(const path of ['.claude','.agents','.harness','.gitignore'])assert(!existsSync(join(root,path)),path);
 });
 test('restore after a crashed stage 2 brings back a replaced legacy folder and the previous link target',t=>{
- const root=project(t),old=join(project(t),'old-clone'),legacy=join(root,'.claude/skills/test-data'),relinked=join(root,'.agents/skills/test-classes'),manifest='{"name":"app","devDependencies":{"@playwright/test":"1.63.0"}}\n';
+ const root=project(t),old=join(project(t),'old-clone'),legacy=join(root,'.claude/skills/test-data'),relinked=join(root,'.agents/skills/test-classes'),manifest='{"name":"app","devDependencies":{"@playwright/test":"1.66.1"}}\n';
  // An old sibling clone the project's link used to point at, and a legacy redirect folder.
  put(old,'package.json','{"name":"playwright-pom-harness","version":"3.0.0"}');put(old,'.agents/skills/test-classes/SKILL.md','old skill\n');
  mkdirSync(dirname(relinked),{recursive:true});createSkillLink(join(old,'.agents/skills/test-classes'),relinked);
@@ -245,7 +245,7 @@ test('restore on a fresh project removes what setup created instead of running n
 test('API guidance upgrades independently of customized consumer code and survives interrupted setup and rollback',t=>{
  const root=project(t),previous='5.1.0',oldFile='.harness/vendor/previous-'+previous+'.tgz';
  const old=archive(join(root,oldFile),{name:'playwright-pom-harness',version:previous});
- const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.63.0','playwright-pom-harness':'file:'+oldFile}});
+ const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.66.1','playwright-pom-harness':'file:'+oldFile}});
  const lock=JSON.stringify({lockfileVersion:3,packages:{'node_modules/playwright-pom-harness':{version:previous,resolved:'file:'+oldFile,integrity:integrity(old)}}});
  const helper='src/utils/ApiActions.ts',config='src/config/logging.ts';
  const custom="export const customHeader = 'x-fixture';\n",settings='export const loggingDefaults = {api: true};\n';
@@ -309,7 +309,7 @@ test('automate-test rename rollback restores the old folder, link target and pre
  createSkillLink(join(old,'.agents/skills/automate-suite'),join(root,linked));
  for(const[file,content]of Object.entries(legacyAutomationFiles))put(root,file,content);
  put(root,`${legacy}/references/prerequisite-dictionary.md`,knowledge);
- const manifest='{"name":"app","devDependencies":{"@playwright/test":"1.63.0"}}\n';put(root,'package.json',manifest);archive(join(root,archiveName));
+ const manifest='{"name":"app","devDependencies":{"@playwright/test":"1.66.1"}}\n';put(root,'package.json',manifest);archive(join(root,archiveName));
  assert.equal(setup(root).status,'DONE');
  for(const dir of ['.agents/skills','.claude/skills']) {assert.equal(discoveryEntry(join(root,dir,'automate-suite')).kind,'missing');assert.equal(discoveryEntry(join(root,dir,'automate-test')).kind,'link');}
  assert.equal(readFileSync(join(root,'.harness/knowledge/prerequisites.md'),'utf8'),knowledge);

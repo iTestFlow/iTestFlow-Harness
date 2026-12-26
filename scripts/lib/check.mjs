@@ -12,9 +12,10 @@ import {selectTracker} from './integrations/selection.mjs';
 import {allureLinkTemplates} from './convention-source.mjs';
 import {nativeCliInstallation} from './browser/native-cli.mjs';
 import {integrity} from './archive.mjs';
+import {GENERATION_PLAYWRIGHT} from './generation/runner-version.mjs';
 
 export const READY = 'ready', UNAVAILABLE = 'unavailable', WAITING = 'waiting for project data', OPTIONAL = 'not configured';
-const GENERATION_PLAYWRIGHT = '1.63.0', ALLURE = {allure: '3.19.1', 'allure-playwright': '3.13.0', 'allure-js-commons': '3.13.0'};
+const ALLURE = {allure: '3.19.1', 'allure-playwright': '3.13.0', 'allure-js-commons': '3.13.0'};
 // Type declarations follow the project's own @types/node; their versions never change runtime behaviour.
 const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types';
 const installedVersion = (projectRoot, name) => {try {return JSON.parse(readFileSync(join(projectRoot, 'node_modules', name, 'package.json'), 'utf8')).version;} catch {return undefined;}};

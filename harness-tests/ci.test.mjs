@@ -224,7 +224,7 @@ test('JSON process output remains parseable with stderr notices while combined e
 /** A package root holding every file the contracts read, copied from this checkout. */
 function contractRoot(t) {
   const root = temporary(t), source = new URL('../', import.meta.url);
-  for (const file of ['package.json', 'npm-shrinkwrap.json', '.claude-plugin/plugin.json', 'examples/package.json', 'scripts/spikes/playwright-cli/package.json', 'scripts/managed-digests.json']) save(join(root, file), JSON.parse(readFileSync(new URL(file, source), 'utf8')));
+  for (const file of ['package.json', 'npm-shrinkwrap.json', '.claude-plugin/plugin.json', 'examples/package.json', 'examples/package-lock.json', 'scripts/spikes/playwright-cli/package.json', 'scripts/managed-digests.json']) save(join(root, file), JSON.parse(readFileSync(new URL(file, source), 'utf8')));
   for (const file of ['VERSION', 'CHANGELOG.md']) writeFileSync(join(root, file), readFileSync(new URL(file, source)));
   return root;
 }
@@ -237,6 +237,13 @@ test('package contracts reject a native CLI pin that differs between manifests',
   const root = contractRoot(t);
   const examples = JSON.parse(readFileSync(join(root, 'examples/package.json'), 'utf8')); examples.devDependencies['@playwright/cli'] = '^0.1.18'; save(join(root, 'examples/package.json'), examples);
   assert.throws(() => checkContracts(root), /native CLI pin differs/);
+});
+test('package contracts reject drift between the starter lock and the generation runner', t => {
+  const root = contractRoot(t), file = join(root, 'examples/package-lock.json');
+  const lock = JSON.parse(readFileSync(file, 'utf8'));
+  lock.packages['node_modules/playwright'].version = '0.0.0';
+  save(file, lock);
+  assert.throws(() => checkContracts(root), assert.AssertionError);
 });
 test('package contracts require upgrade actions for the newest version and a recorded instruction block', t => {
   const root = contractRoot(t), changelog = readFileSync(join(root, 'CHANGELOG.md'), 'utf8').replaceAll('\r\n', '\n'), version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;

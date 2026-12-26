@@ -4,9 +4,12 @@
 
 ### Upgrade actions
 
+- Review existing query sources and signed requests **before** changing Playwright. Upgrade the consumer's `@playwright/test`, `playwright`, lockfile, browser binaries and copied ApiActions together using the [migration checks](docs/reference/api-replay.md#upgrade-or-roll-back). Setup preserves existing frameworks. Verify generated tests twice with retries off.
 - Merge the [consumer API changes](docs/reference/api-replay.md#upgrade-or-roll-back) into existing copies. Review credential overrides, redirects, implicit 401 recovery and reports that depend on payload attachments. Setup preserves custom files.
 
 ### Changes
+
+- #223 pins the starter and generation verifier to Playwright Test 1.66.1. Request details and bearer recovery now account for native appending of encoded params to an existing query. A redirect that drops the inline tenant and returns 401 no longer causes a second payment in the loopback regression.
 
 - Restore the original message and inline call log in Request error alongside attempt metadata. Omit generic outcome labels and unrecognized categories. Identify attempts that never reached dispatch. Structured redaction does not cover this text. Restrict report access.
 

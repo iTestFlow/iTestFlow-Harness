@@ -75,7 +75,7 @@ is required for round four and every later round on each affected budget.
 - The release dependency supplies the pinned official Playwright CLI. Browser
   binaries and host readiness are checked separately; see the
   [browser runtime](reference/browser.md).
-- For verification, the consumer needs Playwright Test **1.63.0**. TypeScript consumers
+- For verification, the consumer needs Playwright Test **1.66.1**. TypeScript consumers
   enable `allowJs: true`, `checkJs: false` and `maxNodeModuleJsDepth: 1` while keeping
   `strict: true` ([automation workflow](PIPELINE.md#8-verify)).
 - Remote credentials are needed only for selected remote reads or delivery.
@@ -440,7 +440,7 @@ page-map changes are present.
 Run the approved candidate in two fresh, independent Playwright processes. Both must
 pass the same reviewed candidate.
 
-- **Inputs:** the approved candidate and the consumer's Playwright Test 1.63.0.
+- **Inputs:** the approved candidate and the consumer's Playwright Test 1.66.1.
 - **Outputs:** one verification receipt per process (`PASS`, `FAIL`, `BLOCKED` or
   `NEEDS_REVIEW`). Exit code 0 is a pass, 1 an unsuccessful verification and 2 a
   failed precondition.
@@ -571,8 +571,11 @@ See [verification compatibility and integrity](#verification-compatibility-and-i
 
 ### Verification compatibility and integrity
 
-The verifier requires Playwright Test **1.63.0**, separately from the exploration
-CLI's dependency pin. Other versions fail explicitly until validated. TypeScript
+The verifier requires `@playwright/test` and `playwright` **1.66.1** on Node 24,
+separately from the [exploration CLI](reference/browser.md) and its browser.
+Other versions fail verification explicitly. Setup preserves existing frameworks.
+Review [migration and rollback](reference/api-replay.md#upgrade-or-roll-back)
+before changing dependencies, copied helpers or signed requests. TypeScript
 consumers of installed JavaScript runtime libraries use `allowJs: true`,
 `checkJs: false` and `maxNodeModuleJsDepth: 1` with `strict: true`, or reviewed
 consumer declarations. Runtime validation still applies; this does not claim

@@ -287,16 +287,8 @@ function recoveryDestination(url: string, options: FetchOptions, response: APIRe
   if (options.maxRedirects === 0) return 'verified';
   if (customParams) return 'unknown';
   try {
-    const submitted = new URL(url);
-    const params = options.params;
-    if (typeof params === 'string' || params instanceof URLSearchParams) {
-      const query = String(params);
-      if (query) submitted.search = query;
-    } else if (params) {
-      for (const [name, value] of Object.entries(params)) {
-        if (value !== undefined) submitted.searchParams.append(name, String(value));
-      }
-    }
+    const submitted = submittedUrl(url, options.params);
+    if (!submitted) return 'unknown';
     const final = response.url();
     if (!final || !URL.canParse(final)) return 'unknown';
     return submitted.href === final ? 'verified' : 'different';
@@ -347,15 +339,16 @@ async function attach(info: TestInfo, name: string, value: unknown, limit: numbe
   } catch { reportWarning(); }
 }
 
-// Mirror Playwright 1.63: encoded params replace the search, object entries append.
-function requestQuery(url: string, params: FetchOptions['params'], redact: boolean) {
+/** Mirror Playwright 1.66.1 for comparison and evidence only. Never rewrite the request. */
+function submittedUrl(url: string, params: FetchOptions['params'], base?: string) {
   try {
     if (typeof url !== 'string' || types.isProxy(params)) return;
-    const submitted = new URL(url, 'https://example.invalid');
+    const submitted = new URL(url, base);
     if (typeof params === 'string' || params instanceof URLSearchParams) {
       if (typeof params !== 'string' && !standardParams(params)) return;
-      const encoded = typeof params === 'string' ? params : URLSearchParams.prototype.toString.call(params);
-      if (encoded) submitted.search = encoded;
+      // Encoded params keep the original escapes. searchParams.append would re-encode them.
+      const encoded = (typeof params === 'string' ? params : URLSearchParams.prototype.toString.call(params)).replace(/^\?/, '');
+      if (encoded) submitted.search = submitted.search ? submitted.search + '&' + encoded : encoded;
     } else if (params) {
       for (const key of Object.keys(params)) {
         const field = Object.getOwnPropertyDescriptor(params, key);
@@ -365,8 +358,14 @@ function requestQuery(url: string, params: FetchOptions['params'], redact: boole
         submitted.searchParams.append(key, String(field.value));
       }
     }
-    if (submitted.search) return reportValue(submitted.searchParams, redact);
-  } catch { /* Omit unverifiable query evidence. */ }
+    return submitted;
+  } catch { /* Unverifiable destination or query. */ }
+}
+
+function requestQuery(url: string, params: FetchOptions['params'], redact: boolean) {
+  // A placeholder base exposes relative query fields but can never authorize recovery.
+  const submitted = submittedUrl(url, params, 'https://example.invalid');
+  if (submitted?.search) return reportValue(submitted.searchParams, redact);
 }
 
 function endpoint(url: string): string {
