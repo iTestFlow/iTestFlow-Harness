@@ -1,376 +1,477 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { STATUS_CODES } from 'node:http';
+import { ReadStream } from 'node:fs';
+import { types } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import { test, type APIRequestContext, type APIResponse, type TestInfo } from '@playwright/test';
 import { loggingDefaults } from '../config/logging.js';
 import { Logger } from './Logger.js';
 
 type FetchOptions = NonNullable<Parameters<APIRequestContext['fetch']>[1]>;
-
-/** Options accepted by the verb helpers (get/post/...). `method` is set by the helper itself. */
 export type ApiRequestOptions = Omit<FetchOptions, 'method'>;
 
-interface ApiRequestLog {
-  /** ISO timestamp captured when the request started. */
-  timestamp: string;
-  method: string;
-  url: string;
-  requestHeaders: Record<string, string>;
-  requestBody?: unknown;
-  /** null when the request failed before a response was received. */
-  status: number | null;
-  statusText?: string;
-  responseHeaders: Record<string, string>;
-  responseBody?: unknown;
-  /** Time until response headers were received (body read time excluded). */
-  durationMs: number;
-  error?: { message: string; stack?: string };
-}
-
 export interface ApiActionsOptions {
-  /** Override routine HTTP logging for this instance. */
   consoleLogs?: boolean;
-  /** Max characters of any attached body before truncation. Default 50000. */
-  maxBodyLength?: number;
-  /** Set false to disable redaction of credential headers/body keys in report attachments. Default true. */
-  redact?: boolean;
-  /**
-   * Replace the ENTIRE response body with '***' in attachments.
-   * For endpoints whose raw body IS a secret (e.g. a token endpoint returning a bare
-   * JWT) — key-based redaction cannot see inside a raw string. Default false.
-   */
-  redactResponseBody?: boolean;
-  /**
-   * Supplies the bearer token injected as the Authorization header on every call
-   * (a call that sets its own Authorization header wins over the provider). The
-   * token is fetched lazily on first use, cached for the facade's lifetime, and
-   * refreshed exactly once when a response comes back 401 — the request is then
-   * replayed with the fresh token, and any second 401 is the real outcome. The
-   * provider must not route its own request through this instance (use a separate
-   * ApiActions for the token endpoint, or it would recurse on a 401).
-   */
+  /** One instance per identity, environment and origin. Use another client for the token endpoint. */
   bearerTokenProvider?: () => Promise<string>;
+  /** Maximum characters per serialized attachment before truncation. Default 50000. */
+  maxBodyLength?: number;
+  /** Set false to disable credential masking in attachments. */
+  redact?: boolean;
+  /** Replace the response body with *** without reading it. */
+  redactResponseBody?: boolean;
 }
 
-const REDACTED_HEADERS = new Set([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'x-auth-token',
-]);
-const REDACTED_BODY_KEYS = new Set([
-  'password', 'token', 'access_token', 'refresh_token', 'client_secret', 'secret', 'apikey', 'api_key',
-]);
-const TEXTUAL_CONTENT = /json|text|xml|html|x-www-form-urlencoded|csv|javascript/i;
+const providers = new AsyncLocalStorage<Set<ApiActions>>();
 
-/**
- * Logging facade over APIRequestContext.
- *
- * Playwright (as of 1.62) only surfaces API request/response payloads in the
- * Trace Viewer — never in the HTML/Allure reports (microsoft/playwright#35980
- * was declined). This wrapper fills that gap: every call becomes a test step
- * with `Request details` / `Response details` / `Response body` attachments
- * nested inside it, visible in the Allure and HTML reports alike.
- *
- * Attachments must be created via `test.info().attach()` from inside the step
- * body — allure-playwright nests those in the step, whereas `step.attach()`
- * ends up outside the step in the Allure report.
- *
- * Reporting is strictly best-effort: no logging failure can alter the outcome
- * of the request itself, and everything works (minus attachments) outside a
- * running test, e.g. in global setup.
- *
- * Optional bearer auth: configure `bearerTokenProvider` and the facade owns the
- * token lifecycle — lazy single-flight fetch, per-instance cache, one refresh +
- * replay on 401 (see ApiActionsOptions.bearerTokenProvider).
- */
+/** One operation with bounded bearer recovery. The caller owns the context, response and verdict. */
 export class ApiActions {
-  private readonly maxBodyLength: number;
-  /**
-   * The cached bearer-token fetch from `bearerTokenProvider` — the facade's only
-   * auth state, analogous to DbActions' lazy pool: storing the in-flight promise
-   * makes the first fetch single-flight, and clearing the field invalidates the
-   * cache (done on a fetch failure and on a 401 refresh).
-   */
-  private bearerToken?: Promise<string>;
+  private token?: Promise<string>;
+  private tokenOrigin?: string;
+  // Associate before awaiting so late 401s share even a refresh that just failed.
+  private readonly refreshByGeneration = new WeakMap<Promise<string>, Promise<string>>();
 
-  constructor(private readonly request: APIRequestContext, private readonly options: ApiActionsOptions = {}) {
-    this.maxBodyLength = options.maxBodyLength ?? 50_000;
-  }
+  constructor(private readonly request: APIRequestContext, private readonly options: ApiActionsOptions = {}) {}
 
-  /** Sends a GET request and logs it as a report step with attachments. */
+  /** Send a GET. */
   async get(url: string, options?: ApiRequestOptions): Promise<APIResponse> {
     return this.dispatch('GET', url, options);
   }
 
-  /** Sends a POST request and logs it as a report step with attachments. */
+  /** Send a POST. */
   async post(url: string, options?: ApiRequestOptions): Promise<APIResponse> {
     return this.dispatch('POST', url, options);
   }
 
-  /** Sends a PUT request and logs it as a report step with attachments. */
+  /** Send a PUT. */
   async put(url: string, options?: ApiRequestOptions): Promise<APIResponse> {
     return this.dispatch('PUT', url, options);
   }
 
-  /** Sends a PATCH request and logs it as a report step with attachments. */
+  /** Send a PATCH. */
   async patch(url: string, options?: ApiRequestOptions): Promise<APIResponse> {
     return this.dispatch('PATCH', url, options);
   }
 
-  /** Sends a DELETE request and logs it as a report step with attachments. */
+  /** Send a DELETE. */
   async delete(url: string, options?: ApiRequestOptions): Promise<APIResponse> {
     return this.dispatch('DELETE', url, options);
   }
 
-  /** Sends a HEAD request and logs it as a report step with attachments. */
+  /** Send a HEAD. */
   async head(url: string, options?: ApiRequestOptions): Promise<APIResponse> {
     return this.dispatch('HEAD', url, options);
   }
 
-  /** Sends a request with an arbitrary method (defaults to GET, like APIRequestContext.fetch) and logs it. */
+  /** Arbitrary native method, with the same safeguards as named verbs. */
   async fetch(url: string, options?: FetchOptions): Promise<APIResponse> {
     return this.dispatch(options?.method?.toUpperCase() ?? 'GET', url, options);
   }
 
-  /**
-   * Routes a call through a named `test.step` when inside a test; runs it plainly
-   * (no step/attachments) otherwise. With a `bearerTokenProvider` configured, the
-   * cached token is injected first, and a 401 response triggers one token refresh
-   * plus a replay as a sibling step — safe for every verb, since a 401 rejection
-   * happens before the server processes the request.
-   */
-  private async dispatch(method: string, url: string, options?: FetchOptions): Promise<APIResponse> {
-    const run = async (): Promise<APIResponse> => {
-      const authedOptions = await this.withBearerToken(options);
-      const inTest = this.currentTestInfo() !== undefined;
-      if (!inTest) return this.execute(method, url, authedOptions, false);
-      return test.step(`${method} ${url}`, () => this.execute(method, url, authedOptions, true));
-    };
-
-    let response = await run();
-    if (response.status() === 401 && this.options.bearerTokenProvider && !this.hasExplicitAuthorization(options)) {
-      Logger.warn('API', 'Refreshing bearer token after HTTP 401');
-      this.bearerToken = undefined; // drop the stale token; the replay fetches a fresh one
-      response = await run();
-    }
-    return response;
-  }
-
-  /**
-   * Returns the options with the provider's bearer token merged into the headers.
-   * The fetch is lazy and single-flight (concurrent first calls await the same
-   * provider call); a failed fetch clears the cache so the next call can retry.
-   * No-op without a provider, or when the call carries its own Authorization header.
-   */
-  private async withBearerToken(options?: FetchOptions): Promise<FetchOptions | undefined> {
-    const provider = this.options.bearerTokenProvider;
-    if (!provider || this.hasExplicitAuthorization(options)) return options;
-    if (!this.bearerToken) {
-      this.bearerToken = Promise.resolve().then(() => provider()).catch((err) => {
-        this.bearerToken = undefined;
-        Logger.error('API', 'Bearer token provider failed');
-        throw err;
-      });
-    }
-    const token = await this.bearerToken;
-    return { ...options, headers: { ...options?.headers, authorization: `Bearer ${token}` } };
-  }
-
-  /** True when the caller set an Authorization header explicitly (any casing) — the provider then stays out of the call. */
-  private hasExplicitAuthorization(options?: FetchOptions): boolean {
-    return Object.keys(options?.headers ?? {}).some((key) => key.toLowerCase() === 'authorization');
-  }
-
-  /** Fires the request, measures duration, builds the log entry, reports it, then returns the response or rethrows the failure. */
-  private async execute(method: string, url: string, options: FetchOptions | undefined, attach: boolean): Promise<APIResponse> {
-    const timestamp = new Date().toISOString();
-    const start = Date.now();
-    let response: APIResponse | undefined;
-    let failure: { cause: unknown } | undefined;
-
-    try {
-      response = await this.request.fetch(url, { ...options, method });
-    } catch (err) {
-      failure = { cause: err };
-    }
-    const durationMs = Date.now() - start;
-
-    const entry: ApiRequestLog = {
-      timestamp,
-      method,
-      url,
-      requestHeaders: this.redactHeaders(options?.headers ?? {}),
-      requestBody: this.redactDeep(this.extractRequestBody(options)),
-      status: response ? response.status() : null,
-      statusText: response?.statusText(),
-      responseHeaders: response ? this.redactHeaders(response.headers()) : {},
-      durationMs,
-    };
-    if (response) {
-      entry.responseBody = this.options.redactResponseBody
-        ? '***'
-        : this.redactDeep(await this.readBodySafely(response));
-    }
-    if (failure) {
-      const { cause } = failure;
-      entry.error = {
-        message: cause instanceof Error ? cause.message : String(cause),
-        stack: cause instanceof Error ? cause.stack : undefined,
-      };
-    }
-
-    await this.report(entry, attach);
-
-    if (failure) throw failure.cause;
-    if (!response) throw new Error(`${method} ${url} failed without a response`);
-    return response;
-  }
-
-  /** Best-effort reporting — must never throw, so it can never mask the request's own outcome. */
-  private async report(entry: ApiRequestLog, attach: boolean): Promise<void> {
-    const target = `${entry.method} ${this.logPath(entry.url)}`;
-    try {
-      if (entry.status === null) {
-        const message = entry.error?.message;
-        // Playwright wraps transport errors in message text. Emit only a recognized reason at the start.
-        const reason = typeof message === 'string'
-          ? /^(?:apiRequestContext\.\w+: )?(?:(?:connect|read|write|getaddrinfo) )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up)(?=[ \t\r\n]|$)/.exec(message)?.[1]
-          : undefined;
-        Logger.error('API', `${target} failed${reason ? `: ${reason}` : ''} (${entry.durationMs} ms)`);
-      } else if (this.shouldConsoleLog()) {
-        Logger.info('API', `${target} returned HTTP ${entry.status} (${entry.durationMs} ms)`);
-      }
-
-      if (!attach) return;
-      await this.attachJson('Request details', {
-        timestamp: entry.timestamp,
-        method: entry.method,
-        url: entry.url,
-        headers: entry.requestHeaders,
-        body: entry.requestBody,
-      });
-      if (entry.status !== null) {
-        await this.attachJson('Response details', {
-          status: entry.status,
-          statusText: entry.statusText,
-          durationMs: entry.durationMs,
-          headers: entry.responseHeaders,
+  /** The promise itself identifies the generation, even if two tokens have equal text. */
+  private acquire(): Promise<string> {
+    if (!this.token) {
+      const stack = new Set(providers.getStore()).add(this);
+      const generation = Promise.resolve().then(() => providers.run(stack, () => this.options.bearerTokenProvider!()))
+        .catch(error => {
+          if (this.token === generation) this.token = undefined;
+          throw error;
         });
-        await this.attachJson('Response body', entry.responseBody ?? null);
-      } else {
-        await this.attachJson('Request error', {
-          durationMs: entry.durationMs,
-          error: entry.error,
-        });
-      }
-    } catch {
-      Logger.warn('API', `Could not attach ${target} details to the report`);
+      this.token = generation;
     }
+    return this.token;
   }
 
-  /** Use the URL path as the request target, without the host or query string. */
-  private logPath(url: string): string {
-    try {
-      return new URL(url, 'http://localhost').pathname;
-    } catch {
-      return '(invalid URL)';
-    }
-  }
-
-  /** Attaches a payload as pretty-printed JSON to the current step (text/plain when truncated). */
-  private async attachJson(name: string, payload: unknown): Promise<void> {
-    const { text, truncated } = this.clip(this.safeStringify(payload, 2));
-    await test.info().attach(name, {
-      body: text,
-      contentType: truncated ? 'text/plain' : 'application/json',
-    });
-  }
-
-  /**
-   * Reads the body exactly once (each APIResponse body call re-transfers the
-   * payload), skips clearly binary content, and never throws — a body-read
-   * failure must not fail a request that already succeeded.
-   */
-  private async readBodySafely(response: APIResponse): Promise<unknown> {
-    const contentType = response.headers()['content-type'] ?? '';
-    if (contentType && !TEXTUAL_CONTENT.test(contentType)) {
-      const length = response.headers()['content-length'];
-      return `<binary body omitted: ${contentType}${length ? `, ${length} bytes` : ''}>`;
-    }
-    try {
-      const text = await response.text();
+  private async dispatch(method: string, url: string, input: FetchOptions = {}): Promise<APIResponse> {
+    if (providers.getStore()?.has(this)) throw new Error('Recursive bearer token provider');
+    const info = this.currentTestInfo();
+    const label = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(method) ? method : 'FETCH';
+    let operationId = 'unavailable';
+    try { operationId = randomUUID(); } catch { /* Reporting is optional. */ }
+    // A rejected destination must never reach request-detail collection.
+    const rejectPreparation = async (error: unknown): Promise<never> => {
+      try { Logger.error('API', label + ' API ' + operationId); } catch { /* Still attach. */ }
       try {
-        return JSON.parse(text);
-      } catch {
-        return text;
-      }
-    } catch (err) {
-      return `<body could not be read: ${err instanceof Error ? err.message : String(err)}>`;
-    }
-  }
-
-  /** Picks the request body out of the options (`data`, `form`, or `multipart`), summarizing raw Buffers. */
-  private extractRequestBody(options?: FetchOptions): unknown {
-    const body = options?.data ?? options?.form ?? options?.multipart;
-    if (Buffer.isBuffer(body)) return `<Buffer ${body.length} bytes>`;
-    return body;
-  }
-
-  /** Masks credential headers (Authorization, Cookie, API keys, ...) with `***`. */
-  private redactHeaders(headers: Record<string, string>): Record<string, string> {
-    if (this.options.redact === false) return { ...headers };
-    return Object.fromEntries(
-      Object.entries(headers).map(([k, v]) => [k, REDACTED_HEADERS.has(k.toLowerCase()) ? '***' : v]),
-    );
-  }
-
-  /** Recursively masks secret-like keys (password, token, ...) in plain objects/arrays, up to 6 levels deep. */
-  private redactDeep(value: unknown, depth = 0): unknown {
-    if (this.options.redact === false || value === null || typeof value !== 'object' || depth > 6) return value;
-    if (Array.isArray(value)) return value.map(v => this.redactDeep(v, depth + 1));
-    if (Object.getPrototypeOf(value) !== Object.prototype) return value;
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) =>
-        [k, REDACTED_BODY_KEYS.has(k.toLowerCase()) ? '***' : this.redactDeep(v, depth + 1)],
-      ),
-    );
-  }
-
-  /** JSON.stringify that never throws — handles circular references, BigInt, and Buffers. */
-  private safeStringify(value: unknown, indent = 0): string {
-    const seen = new WeakSet<object>();
-    try {
-      return JSON.stringify(value, (_key, val) => {
-        if (typeof val === 'bigint') return val.toString();
-        if (Buffer.isBuffer(val)) return `<Buffer ${val.length} bytes>`;
-        if (typeof val === 'object' && val !== null) {
-          if (seen.has(val)) return '<circular>';
-          seen.add(val);
-        }
-        return val;
-      }, indent) ?? String(value);
-    } catch (err) {
-      return `<unserializable: ${err instanceof Error ? err.message : String(err)}>`;
-    }
-  }
-
-  /** Caps a string at maxBodyLength, appending a note with how much was cut. */
-  private clip(text: string): { text: string; truncated: boolean } {
-    if (text.length <= this.maxBodyLength) return { text, truncated: false };
-    return {
-      text: `${text.slice(0, this.maxBodyLength)}\n…[truncated ${text.length - this.maxBodyLength} of ${text.length} chars]`,
-      truncated: true,
+        if (info) await attach(info, 'Request error', {
+          operationId, attempt: 1, message: failureMessage(error), diagnostic: 'The business request was not sent.',
+        }, this.options.maxBodyLength ?? 50_000);
+      } catch { reportWarning(); }
+      throw error;
     };
+    let options: FetchOptions & { headers: Record<string, string> };
+    try {
+      const { headers, ...rest } = input;
+      // Match Playwright's inherited enumerable headers, reading each value only once.
+      const entries: [string, string][] = [];
+      for (const name in headers) entries.push([name, headers[name]]);
+      options = { ...rest, headers: Object.fromEntries(entries) };
+    } catch (error) { return rejectPreparation(error); }
+    // Playwright can apply a descriptor's URL after the positional URL.
+    if ('url' in options && options.url !== url) return rejectPreparation(new Error('Conflicting options.url and positional URL'));
+    const names = Object.keys(options.headers).map(name => name.toLowerCase());
+    const explicit = names.includes('authorization');
+    const provider = !explicit && !!this.options.bearerTokenProvider;
+    let customParams = false;
+    if (provider) {
+      if (names.includes('host')) return rejectPreparation(new Error('Provider auth requires no Host override'));
+      let origin: string;
+      try { origin = providerOrigin(url); } catch (error) { return rejectPreparation(error); }
+      // Leave custom serializers to Playwright. Their entries may differ from the wire.
+      try {
+        if (types.isProxy(options.params)) customParams = true;
+        else if (options.params instanceof URLSearchParams) {
+          // Native serialization can remove its own toString override.
+          customParams = !standardParams(options.params);
+          if (!customParams) options.params = new URLSearchParams(options.params);
+        } else if (options.params && typeof options.params === 'object') options.params = { ...options.params };
+      } catch (error) { return rejectPreparation(error); }
+      this.tokenOrigin ??= origin;
+      if (origin !== this.tokenOrigin) return rejectPreparation(new Error('Use a separate bearer provider instance per origin'));
+    }
+
+    let rejected: Promise<string> | undefined;
+    const path = endpoint(url);
+    const attempt = async (number: 1 | 2) => {
+      const title = label + ' ' + path + (number === 2 ? ' (401 recovery)' : '');
+      const run = async () => {
+        let submitted, timestamp, query;
+        if (info) {
+          try {
+            timestamp = new Date().toISOString();
+            const redact = this.options.redact !== false;
+            if (!customParams) query = requestQuery(url, options.params, redact);
+            submitted = requestBody(options, redact);
+          } catch { reportWarning(); }
+        }
+        let started: number | undefined;
+        try { started = performance.now(); } catch { /* Timing is optional. */ }
+        let status: number | undefined;
+        let dispatched = false;
+        let failure: unknown;
+        let authentication: string | undefined;
+        let response: APIResponse | undefined;
+        try {
+          options.signal?.throwIfAborted();
+          const generation = provider ? (rejected && this.refreshByGeneration.get(rejected)) ?? this.acquire() : undefined;
+          if (generation) {
+            if (rejected) this.refreshByGeneration.set(rejected, generation);
+            const token = await generation;
+            if (rejected) this.refreshByGeneration.delete(rejected);
+            options.headers = { ...options.headers, authorization: 'Bearer ' + token };
+          }
+          options.signal?.throwIfAborted();
+          // Native serialization can replace or delete a getter on its first read.
+          let multipartReason: string | undefined;
+          if (generation && number === 1 && options.multipart) {
+            try {
+              if (nonRepeatableMultipart(options.multipart))
+                multipartReason = 'A multipart stream or accessor cannot be safely repeated.';
+            } catch { multipartReason = 'Multipart repeatability could not be verified.'; }
+          }
+          dispatched = true;
+          response = await this.request.fetch(url, { ...options, method });
+          try {
+            const code = response.status();
+            if (Number.isInteger(code) && code >= 100 && code <= 599) status = code;
+          } catch { /* An unreadable status cannot change the native result. */ }
+          if (status === 401 && generation) {
+            const destination = recoveryDestination(url, options, response, customParams);
+            const current = this.token === generation;
+            if (current && destination !== 'different') this.token = undefined;
+            if (destination === 'different') {
+              authentication = 'Bearer recovery skipped. Returned destination differs from submitted URL.';
+            } else if (destination === 'unknown') {
+              authentication = 'Bearer recovery skipped. Original destination could not be verified. ' +
+                (current ? 'The matching token was invalidated for subsequent requests.' : 'The token was no longer current.');
+            } else if (multipartReason) {
+              authentication = 'Bearer recovery skipped. ' + multipartReason;
+            } else {
+              if (number === 1) rejected = generation;
+              authentication = number === 1 ? 'Bearer rejected. Attempting recovery once.' : 'Replacement bearer rejected. Recovery exhausted.';
+            }
+          }
+          return response;
+        } catch (error) {
+          failure = error;
+          throw error;
+        } finally {
+          try {
+            const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
+            const message = response ? undefined : failureMessage(failure);
+            let category: string | undefined;
+            try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
+            try {
+              if (!response) Logger.error('API', title + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
+              else if (this.shouldConsoleLog()) Logger.info('API', title + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
+            } catch { /* Still attempt the attachment. */ }
+            if (info) {
+              const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
+              const redact = this.options.redact !== false;
+              const limit = this.options.maxBodyLength ?? 50_000;
+              await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
+                endpoint: path, query, auth, headers: reportHeaders(options.headers, redact), body: submitted }, limit);
+              const result = { operationId, attempt: number, status, durationMs, authentication };
+              if (response) {
+                let headers = {}, returnedEndpoint;
+                try {
+                  headers = response.headers();
+                  returnedEndpoint = endpoint(response.url());
+                } catch { /* Partial native metadata. */ }
+                const statusText = status && STATUS_CODES[status];
+                await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
+                  headers: reportHeaders(headers, redact) }, limit);
+                await attach(info, 'Response body', await responseBody(response, headers, this.options), limit);
+              } else {
+                const diagnostic = dispatched ? undefined : number === 1
+                  ? 'The business request was not sent.' : 'This attempt was not sent.';
+                await attach(info, 'Request error', { ...result, category, message, diagnostic }, limit);
+              }
+            }
+          } catch {
+            reportWarning();
+          }
+        }
+      };
+
+      if (!info) return run();
+      // Reuse the same promise even if the step fails before, during or after its callback.
+      let work: Promise<APIResponse> | undefined;
+      const once = () => work ??= run();
+      try {
+        await test.step(title, async () => {
+          try { await once(); } catch { throw new Error('API operation failed'); }
+        });
+      } catch { /* Return the original native outcome below. */ }
+      return once();
+    };
+    const first = await attempt(1);
+    return rejected ? attempt(2) : first;
   }
 
-  /** The constructor option, environment and project metadata can override the file default, in that order. */
+  /** Constructor, environment, project metadata, then consumer config. */
   private shouldConsoleLog(): boolean {
     if (this.options.consoleLogs !== undefined) return this.options.consoleLogs;
     if (process.env.API_CONSOLE_LOGS) return process.env.API_CONSOLE_LOGS === 'true';
     return Boolean(this.currentTestInfo()?.project.metadata?.apiConsoleLogs ?? loggingDefaults.api);
   }
 
-  /** Returns the active TestInfo, or undefined when not inside a running test (test.info() throws there). */
+  /** Also support global setup and standalone callers. */
   private currentTestInfo(): TestInfo | undefined {
-    try {
-      return test.info();
-    } catch {
-      return undefined;
-    }
+    try { return test.info(); } catch { return undefined; }
   }
+}
+
+// Playwright reads own enumerable fields. Reading them again can open another file.
+function nonRepeatableMultipart(fields: NonNullable<FetchOptions['multipart']>): boolean {
+  if (fields instanceof FormData) return false;
+  return Object.keys(fields).some(key => {
+    const field = Object.getOwnPropertyDescriptor(fields, key);
+    if (!field || !('value' in field) || field.value instanceof ReadStream) return true;
+    const file = field.value;
+    if (!file || typeof file !== 'object') return false;
+    return ['name', 'mimeType', 'buffer'].some(key => {
+      const part = Object.getOwnPropertyDescriptor(file, key);
+      return !part || !('value' in part);
+    });
+  });
+}
+
+function standardParams(params: URLSearchParams): boolean {
+  return Object.getPrototypeOf(params) === URLSearchParams.prototype &&
+    !Object.prototype.hasOwnProperty.call(params, 'toString') &&
+    !Object.prototype.hasOwnProperty.call(params, Symbol.iterator);
+}
+
+/** Compare only observable endpoints. Playwright exposes no context base URL or redirect chain. */
+function recoveryDestination(url: string, options: FetchOptions, response: APIResponse, customParams: boolean) {
+  if (options.maxRedirects === 0) return 'verified';
+  if (customParams) return 'unknown';
+  try {
+    const submitted = new URL(url);
+    const params = options.params;
+    if (typeof params === 'string' || params instanceof URLSearchParams) {
+      const query = String(params);
+      if (query) submitted.search = query;
+    } else if (params) {
+      for (const [name, value] of Object.entries(params)) {
+        if (value !== undefined) submitted.searchParams.append(name, String(value));
+      }
+    }
+    const final = response.url();
+    if (!final || !URL.canParse(final)) return 'unknown';
+    return submitted.href === final ? 'verified' : 'different';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** Relative calls share the trusted context base. Never mix them with absolute destinations. */
+function providerOrigin(url: string): string {
+  if (typeof url !== 'string' || /[\\\x00-\x1f]/.test(url) || /^\s/.test(url) || url.startsWith('//')) throw new Error('Ambiguous API origin');
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) return 'context';
+  if (!/^https?:\/\/[^/]/i.test(url)) throw new Error('Invalid API origin');
+  const target = new URL(url);
+  if (target.username || target.password) throw new Error('Unexpected URL credentials');
+  return target.origin;
+}
+
+// Keep native call logs in the attachment only. Never serialize the thrown object.
+function failureMessage(error: unknown): string | undefined {
+  try {
+    const message = typeof error === 'string' ? error : (error as { message?: unknown } | null)?.message;
+    return typeof message === 'string' ? message : undefined;
+  } catch { return undefined; }
+}
+
+function failureCategory(error: unknown, message?: string): string | undefined {
+  if (!(error instanceof Error)) return undefined;
+  const name = error.name;
+  if (name === 'AbortError' || name === 'TimeoutError') return name;
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
+  if (typeof message !== 'string') return undefined;
+  if (message.startsWith('apiRequestContext.fetch: socket hang up')) return 'ECONNRESET';
+  return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1];
+}
+
+function reportWarning(): void {
+  try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
+}
+
+async function attach(info: TestInfo, name: string, value: unknown, limit: number): Promise<void> {
+  try {
+    const text = JSON.stringify(value, null, 2);
+    const truncated = text.length > limit;
+    const body = truncated ? text.slice(0, limit) + '\n…[truncated ' + (text.length - limit) + ' of ' + text.length + ' chars]' : text;
+    await info.attach(name, { body, contentType: truncated ? 'text/plain' : 'application/json' });
+  } catch { reportWarning(); }
+}
+
+// Mirror Playwright 1.63: encoded params replace the search, object entries append.
+function requestQuery(url: string, params: FetchOptions['params'], redact: boolean) {
+  try {
+    if (typeof url !== 'string' || types.isProxy(params)) return;
+    const submitted = new URL(url, 'https://example.invalid');
+    if (typeof params === 'string' || params instanceof URLSearchParams) {
+      if (typeof params !== 'string' && !standardParams(params)) return;
+      const encoded = typeof params === 'string' ? params : URLSearchParams.prototype.toString.call(params);
+      if (encoded) submitted.search = encoded;
+    } else if (params) {
+      for (const key of Object.keys(params)) {
+        const field = Object.getOwnPropertyDescriptor(params, key);
+        if (!field || !('value' in field)) return;
+        if (field.value === undefined) continue;
+        if (!['string', 'boolean', 'number'].includes(typeof field.value)) return;
+        submitted.searchParams.append(key, String(field.value));
+      }
+    }
+    if (submitted.search) return reportValue(submitted.searchParams, redact);
+  } catch { /* Omit unverifiable query evidence. */ }
+}
+
+function endpoint(url: string): string {
+  if (typeof url !== 'string') return '(invalid URL)';
+  try { return new URL(url, 'https://example.invalid').pathname; }
+  catch { return '(invalid URL)'; }
+}
+
+const credentials = new Set([
+  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'xapikey', 'apikey', 'xauthtoken',
+  'password', 'token', 'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret', 'secret',
+]);
+
+function sensitive(key: string): boolean {
+  return credentials.has(key.toLowerCase().replace(/[-_]/g, ''));
+}
+
+// Keep navigation paths and relation names, never the original target or its query.
+function reportLinks(value: string): string {
+  const links = [];
+  for (const [, target, params] of value.matchAll(/<([^<>]*)>([^<>]*)/g)) {
+    const rel = /;\s*rel\s*=\s*(?:"([\w. -]+)"|([\w.-]+))/i.exec(params);
+    links.push('<' + endpoint(target) + '>' + (rel ? '; rel="' + (rel[1] ?? rel[2]) + '"' : ''));
+  }
+  return links.join(', ') || '<link omitted>';
+}
+
+function reportHeaders(headers: Record<string, string>, redact: boolean) {
+  return Object.fromEntries(Object.entries(headers).map(([name, value]) =>
+    [name, name.toLowerCase() === 'link' ? reportLinks(value) : /^(location|content-location|referer)$/i.test(name) ? endpoint(value) :
+      redact && sensitive(name) ? '***' : value]));
+}
+
+// Copy enumerable data without invoking caller getters, toJSON or stream readers.
+function reportValue(value: unknown, redact: boolean, seen = new WeakSet<object>(), depth = 0): unknown {
+  if (typeof value === 'bigint') return String(value);
+  if (value === null || typeof value !== 'object') return typeof value === 'function' ? undefined : value;
+  if (depth > 64 || types.isProxy(value)) return '<unsupported or deeply nested value>';
+  if (Buffer.isBuffer(value)) return '<Buffer ' + value.length + ' bytes>';
+  if (value instanceof ReadStream) return '<file stream>';
+  if (value instanceof Blob) return '<file ' + value.size + ' bytes>';
+  if (types.isDate(value)) {
+    return Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
+  }
+  if (value instanceof FormData || value instanceof URLSearchParams) {
+    const fields = Object.create(null);
+    for (const [key, item] of value.entries()) {
+      const entry = redact && sensitive(key) ? '***' : reportValue(item, redact);
+      if (!(key in fields)) fields[key] = entry;
+      else if (Array.isArray(fields[key])) fields[key].push(entry);
+      else fields[key] = [fields[key], entry];
+    }
+    return fields;
+  }
+  if (seen.has(value)) return '<circular>';
+  seen.add(value);
+  const copy = Array.isArray(value) ? [] : Object.create(null);
+  for (const key of Object.keys(value)) {
+    const field = Object.getOwnPropertyDescriptor(value, key);
+    if (!field || !('value' in field)) continue;
+    copy[key] = redact && sensitive(key) ? '***' : reportValue(field.value, redact, seen, depth + 1);
+  }
+  seen.delete(value);
+  return copy;
+}
+
+function structured(text: string, redact: boolean): unknown {
+  try { return JSON.parse(text, redact ? (key, item) => sensitive(key) ? '***' : item : undefined); }
+  catch (error) { return error instanceof SyntaxError ? text : '<response body unavailable>'; }
+}
+
+function requestBody(options: FetchOptions, redact: boolean) {
+  try {
+    const data = options.data ?? options.form ?? options.multipart;
+    if (typeof data === 'string' && redact) {
+      const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
+      const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
+      // A URL inside JSON can resemble form data. Try masked JSON before guessing an inherited form type.
+      if (!type && /^\s*[\[{]/.test(data)) {
+        const masked = structured(data, true);
+        if (typeof masked !== 'string') return masked;
+      }
+      if (encoded || (!type && data.includes('='))) {
+        const fields = new URLSearchParams(data);
+        if (encoded || Array.from(fields.keys()).some(sensitive)) return reportValue(fields, true);
+      }
+    }
+    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact);
+    return reportValue(data, redact);
+  } catch { return '<request body unavailable>'; }
+}
+
+const textual = /json|text|xml|html|x-www-form-urlencoded|csv|javascript/i;
+
+async function responseBody(response: APIResponse, headers: Record<string, string>, options: ApiActionsOptions) {
+  if (options.redactResponseBody) return '***';
+  const type = headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+  if (type && !textual.test(type)) return '<binary body omitted: ' + type + '>';
+  try {
+    const bytes = await response.body();
+    if (!type && bytes.includes(0)) return '<binary body omitted>';
+    const text = bytes.toString('utf8');
+    if (type === 'application/x-www-form-urlencoded' && options.redact !== false) {
+      return reportValue(new URLSearchParams(text), true);
+    }
+    return structured(text, options.redact !== false);
+  } catch { return '<response body unavailable>'; }
 }

@@ -25,6 +25,8 @@ scope/environment information that cannot be inferred. A blocked case may have n
 generated test. Investigate selected cases; resume their owning workflow when
 repair or resumption is requested.
 
+For API query changes, check [native query semantics and migration](../../../docs/reference/api-replay.md#query-parameters) before proposing a repair.
+
 ## Choose the requested outcome
 
 Use the request and existing authorized context to choose the stopping point; these

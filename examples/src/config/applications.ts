@@ -15,10 +15,16 @@ import { appUrl } from './targets';
  * fill in the values). Never commit a literal credential here, and never let
  * one surface in a step title, log, or attachment.
  */
+// Normalize reusable route bases only. appUrl also serves exact destinations.
+function routeBase(id: string): string {
+  const url = appUrl(id);
+  return /[?#]/.test(url) || url.endsWith('://') ? url : url.replace(/\/+$/, '');
+}
+
 export const applications = {
   app: {
     name: 'app',
-    url: appUrl('app'),
+    url: routeBase('app'),
     login: {
       username: process.env.APP_LOGIN_USERNAME ?? '',
       password: process.env.APP_LOGIN_PASSWORD ?? '',
@@ -28,7 +34,7 @@ export const applications = {
   },
   otherApp: {
     name: 'otherApp',
-    url: `${appUrl('otherApp')}/login`,
+    url: `${routeBase('otherApp')}/login`,
     login: {
       username: process.env.OTHER_APP_USERNAME ?? '',
       password: process.env.OTHER_APP_PASSWORD ?? '',

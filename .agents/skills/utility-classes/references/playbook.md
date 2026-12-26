@@ -1,8 +1,12 @@
 # Utility Classes Playbook
 
-The contract for everything in `utils/`. Both existing files — `src/utils/ApiActions.ts`
-and `src/utils/DbActions.ts` — are **canonical**; there are no legacy variants in this
-layer. Pattern-match on them. The root-level `global-setup.ts` / `global-teardown.ts`
+Inspect existing consumer helpers and callers first. The installed examples are the
+reference for new work. Consumer copies can differ. For API changes use the
+[consumer API guide](../../../../docs/reference/api-replay.md). Preserve native outcomes and redirects. Only a returned provider 401 at a verified
+original destination permits one repeat with replacement credentials. An unverifiable
+401 expires only its matching generation. A confirmed different destination preserves it.
+
+The root-level `global-setup.ts` / `global-teardown.ts`
 lifecycle scripts are honorary members of this layer — practices 14–17. (Legacy patterns
 you will meet upstream — public locators, `assert*` names, `/////////Assertions`
 banners — belong to their own skills.)
@@ -34,9 +38,7 @@ class, and make it the only place that driver is touched. Business classes recei
 facade via their constructor and never call the raw API.
 
 **Why:** the facade implements observability, redaction, and resilience once — a single
-bypass call produces an invisible, unredacted operation. `src/utils/ApiActions.ts` states
-its own purpose: Playwright "only surfaces API request/response payloads in the Trace
-Viewer — never in the HTML/Allure reports … This wrapper fills that gap."
+bypass call produces an invisible, unredacted operation. The API facade reports outcomes and timing with readable business attachments.
 
 ✅ `src/dbs/DbsUserManagement.ts` receives config, wires the facade, delegates everything:
 `constructor(dbConfig: DBConnectionConfig) { this.dbActions = new DbActions(dbConfig); }`
@@ -47,22 +49,15 @@ or spec — it works, but leaves no step, no attachments, no redaction.
 ## 3. Make every operation a named step — with an in-test guard
 
 **Rule:** route each facade operation through one `test.step()` with a *technical*
-title (`GET ${url}`, `DB QUERY …`), skipped entirely when no test is running.
+title (`GET /customers`, `DB QUERY …`), skipped entirely when no test is running.
 Centralize the routing in a private `dispatch`.
 
 **Why:** iron law 6 makes every operation a report step; the guard keeps the facade
 usable in global setup where `test.step()` would fail.
 
-✅ `src/utils/ApiActions.ts`:
-
-```ts
-/** Routes a call through a named `test.step` when inside a test; runs it plainly (no step/attachments) otherwise. */
-private async dispatch(method: string, url: string, options?: FetchOptions): Promise<APIResponse> {
-  const inTest = this.currentTestInfo() !== undefined;
-  if (!inTest) return this.execute(method, url, options, false);
-  return test.step(`${method} ${url}`, () => this.execute(method, url, options, true));
-}
-```
+Use the verb label and submitted path, adding `(401 recovery)` on attempt two.
+Keep IDs in attachments. Omit authority, query, fragment and raw method extensions from titles. Guard both step creation and completion
+so a reporting failure cannot trigger a second send.
 
 Utils steps use `test.step` from `@playwright/test`; business layers use `allure.step`
 from `allure-js-commons` — the business step wraps the facade's technical step. Compact
@@ -91,9 +86,8 @@ private async attachJson(name: string, payload: unknown): Promise<void> {
 
 ❌ `test.step('GET …', async (step) => { await step.attach('Response body', …); })`
 
-Attachment names are report contract — keep the established vocabulary (`Request
-details` / `Response details` / `Response body`; `Query details` / `Query results`) and
-never rename casually.
+Preserve `Request details`, `Response details`, eligible `Response body` and
+`Request error` under each API step. Keep DB `Query details` and `Query results`.
 
 ## 5. Report best-effort: never throw from reporting, never swallow the real failure
 
@@ -103,52 +97,18 @@ surfaces after the report is written.
 
 **Why:** a logging bug must never change a test's outcome — in either direction.
 
-✅ Both halves, verbatim from `src/utils/ApiActions.ts`:
-
-```ts
-} catch {
-  Logger.warn('API', `Could not attach ${target} details to the report`);
-}
-// …and after reporting, execute() still surfaces the operation's own failure:
-if (failure) throw failure.cause;
-if (!response) throw new Error(`${method} ${url} failed without a response`);
-return response;
-```
-
-Every helper feeding the report holds the same line: `readBodySafely()` returns a
-placeholder instead of throwing; `safeStringify()` "never throws — handles circular
-references, BigInt, and Buffers". ❌ Letting `JSON.stringify` throw on a circular
-payload, or returning `undefined` from a caught request error — both corrupt the verdict.
+Capture the native outcome first. Guard metadata extraction, serialization, logging,
+attachment delivery, and warning fallback separately. Never parse thrown
+HTTP status text to trigger retries. Preserve the terminal response or error.
 
 Practice 15 extends this contract to process level in the lifecycle scripts.
 
 ## 6. Redact secrets before anything leaves the facade
 
-**Rule:** reuse the facade's selected credential-header and structured-key redaction
-before attaching. Console summaries use operation metadata such as HTTP method,
-URL path, status, row count and duration. The API request target is the method and
-path. API failure summaries include a recognized transport reason when available.
-Keep free-form exception text in the existing diagnostic path. DB summaries use the configured display
-name or database name. DB failure summaries include the driver code when available
-and omit the DB error message.
-Console `[source]` tags name the subsystem (`UI`, `API`, `DB`, `Expect`), not the class,
-and messages are sentence-case text, never raw method names. Attachment redaction is depth-capped and does not sanitize arbitrary
-strings, URL/query values, errors or native artifacts. `redact: false` is an explicit
-opt-out. The complete protection boundary is practice 20.
-
-**Why:** iron law 7 requires careful authored reporting; facade redaction covers only
-its documented fields and never licenses credentials in titles.
-
-✅ The deny-lists, verbatim from `src/utils/ApiActions.ts`:
-
-```ts
-const REDACTED_HEADERS = new Set([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'x-api-key', 'api-key', 'x-auth-token',
-]);
-const REDACTED_BODY_KEYS = new Set([
-  'password', 'token', 'access_token', 'refresh_token', 'client_secret', 'secret', 'apikey', 'api_key',
-]);
-```
+Mask recognized API credential headers and structured keys by default. Keep payloads
+out of console logs. Respect caller redaction options and protect confidential reports.
+Keep the DB facade’s selected key masking. Console tags name the subsystem
+(`UI`, `API`, `DB`, `Expect`). Use fixed transport categories or driver codes.
 
 Redaction here does not license carelessness upstream: business step titles must still
 never interpolate secrets (the known `LoginPage.login()` violation is
@@ -171,13 +131,14 @@ and `shouldConsoleLog` branch on it.
 > ❌ **Reporting anti-pattern:** unguarded reporting in `finally` can mask the
 > request outcome; unguarded `test.info()` breaks non-test callers, and reading a
 > response body twice loses the original observation. Keep reporting best-effort,
-> preserve the operation error and capture the body once.
+> preserve the operation error and omit unsafe content.
 
 ## 8. Resolve options constructor → env var → project metadata, with safe defaults
 
-**Rule:** every behavior toggle lives in a `<Facade>Options` interface; resolve it as
+**Rule:** every routine logging toggle lives in a `<Facade>Options` interface; resolve it as
 explicit constructor option, then env var, then `test.info().project.metadata` — and
-default every knob (`maxBodyLength` 50 000, `redact` true).
+default every knob. API and DB reporting default to 50,000 characters for `maxBodyLength`
+and `redact: true`.
 
 **Why:** callers get per-instance control, CI gets env-level control,
 `playwright.config.ts` projects get per-project control — no layer hardcodes anything.
@@ -210,19 +171,14 @@ fixtures may own technical lifecycle handling through existing exceptions.
 
 **Why:** concentrating complexity in one reviewed, JSDoc'd layer keeps every other file
 readable as plain business prose. ✅ `DbActions.redactDeep()` (recursion, depth cap),
-`ApiActions.readBodySafely()` (nested try/catch). ❌ The same constructs in
+`ApiActions.dispatch()` (bounded bearer recovery and token invalidation). ❌ The same constructs in
 `src/pages/LoginPage.ts` or a spec file.
 
 ## 10. Bound every attached payload
 
-**Rule:** clip attachments at `maxBodyLength` (append a
-`…[truncated N of M chars]` note, switch contentType to `text/plain`), summarize
-binaries instead of embedding them, and read response bodies exactly once.
-
-**Why:** unbounded payloads bloat the Allure report and can hang serialization; each
-`APIResponse` body read re-transfers the payload. ✅ `ApiActions.clip()`,
-`readBodySafely()`'s `<binary body omitted: …>`, `extractRequestBody()`'s
-`<Buffer N bytes>`.
+Read completed textual responses once, independently of recovery eligibility.
+Never read upload streams for evidence. Clip API and DB attachments at `maxBodyLength` with a truncation
+notice. Avoid re-transferring or serializing large driver results.
 
 ## 11. Own the resource lifecycle: lazy open, idempotent close
 
@@ -285,14 +241,11 @@ types from the driver itself, as `ApiActions` does
 (`type FetchOptions = NonNullable<Parameters<APIRequestContext['fetch']>[1]>`).
 
 **Refine, don't rewrite (iron law 10):** a facade's versioned surface is its
-report-facing behavior — (1) step-title format (`POST /api/…`, `DB QUERY …`),
+report-facing behavior — (1) step-title format (`POST /payments`, `DB QUERY …`),
 (2) attachment names and order, (3) public verb signatures and return types. Internals
 (step library, error handling, redaction, buffering) may be rebuilt freely as long as
-that surface is preserved; validate by diffing an old vs new Allure report. ✅ The
-demo→current `ApiActions` rewrite swapped allure-js-commons `step()` for guarded
-`test.step()` and added redaction and clipping — yet kept the `${method} ${url}`
-titles, the `Request details` / `Response details` / `Response body` attachment trio,
-and every verb's `(url, options?) => Promise<APIResponse>` shape.
+that surface is preserved; validate by diffing an old vs new Allure report. The API migration deliberately changes titles and attachments
+to protect credentials. Retain the verb signatures and review old report consumers.
 
 ## 14. Global lifecycle scripts (`globalSetup` / `globalTeardown`) are honorary utils
 
@@ -477,7 +430,8 @@ distinct shape worth pattern-matching:
 
 ## 20. Report protection boundaries
 
-Existing facades mask selected credential headers and structured body/parameter keys.
+API attachments include business content. Facades mask selected credential
+headers and structured keys by default.
 They do not sanitize every payload: arbitrary strings, nested values beyond the depth
 limit, URLs/query strings and copied errors may remain visible. Secret assertion
 variants omit a value from the custom title only; the native matcher still receives it.
@@ -514,9 +468,9 @@ sourcing of env config, secrets, and JSON test data →
 - [ ] Every operation routed through a named `test.step` via `dispatch` with the in-test guard
 - [ ] Attachments via `test.info().attach()` inside the step body — never `step.attach()`; established attachment names preserved
 - [ ] Reporting catches use `Logger.warn` and the operation rethrows its original failure after reporting
-- [ ] Selected headers/structured keys redacted by default; practice 20's native artifact, URL and error limitations accurately documented; no private telemetry interception
+- [ ] Credential fields masked by default; practice 20's native artifact, URL and error limitations accurately documented; no private telemetry interception
 - [ ] Works (minus attachments) outside a running test — `test.info()` probed in try/catch, never assumed
-- [ ] Options resolve constructor → env var → project metadata, every knob defaulted; payloads clipped at `maxBodyLength`
+- [ ] Options resolve constructor → env var → project metadata, every knob defaulted; clip API and DB attachments
 - [ ] Stateful resources: lazy single-flight open, idempotent `close()`, lifecycle steps reported
 - [ ] No per-run state on facades: no log buffers, no `getLogs()`, no `fs` persistence — the Allure report is the log
 - [ ] Class and methods carry JSDoc; rewrites preserve the facade surface (step-title format, attachment names/order, verb signatures) — verified by diffing old vs new Allure reports

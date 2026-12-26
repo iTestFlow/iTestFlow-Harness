@@ -20,8 +20,13 @@ The optional Claude Code and Codex hooks are advisory and fail open. Host sandbo
 and permissions govern execution. The harness ships browser, API and database
 runtimes for manual execution and automation exploration. The example API/DB utilities
 serve generated Playwright code and provide no sandbox. Review capture and retry
-behavior before using real systems. The example API facade can resend a request after
-a provider-authenticated 401, including writes.
+behavior before using real systems. ApiActions can repeat a provider-authenticated operation once after a verified 401.
+A changed or unverifiable destination blocks recovery. Only a confirmed different destination preserves the matching token.
+Use `maxRedirects: 0` to prevent forwarding sensitive headers and bodies. Native retries and redirects still apply. Native HTTP Basic
+challenge authentication can resend writes even with retries and redirects off.
+Verify credential options, default headers and origins at context creation.
+Reconcile uncertain writes before any subsequent action. Existing copied
+helpers need a [reviewed migration](docs/reference/api-replay.md#upgrade-or-roll-back).
 
 Keep browser authentication state private. The manual host can save or import it for
 the current execution. `report` and `stop` normally clear the saved copy. `--keep-login`
@@ -31,7 +36,10 @@ Use environment references for credentials. Keep private manual sources, populat
 consumer knowledge and all runtime evidence out of the public package. Public research
 uses repository-relative paths, never local account, machine or temporary paths.
 
-The example API/DB utilities redact selected credential headers and structured keys.
+The starter API helper includes [business payloads and headers](docs/reference/api-replay.md#evidence).
+Recognized credentials are masked by default. Free text, custom keys, personal and
+financial data can remain visible. Disabling redaction can expose tokens. Request error includes the original message and any inline call log, subject to maxBodyLength. Structured masking does not sanitize exception strings, which may include credentials, headers or business data. Full stacks remain in native reports when available. Restrict
+access and retention even for successful test runs. DB utilities redact selected keys.
 They do not comprehensively sanitize URLs, arbitrary strings, copied errors, native
 action/assertion data, traces, screenshots, videos or underlying Allure artifacts.
 Value-free assertion titles protect titles only. Prefer disposable test credentials

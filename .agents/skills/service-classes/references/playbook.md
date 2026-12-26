@@ -113,10 +113,28 @@ serialization, not a gate before service authoring. Preserve the consumer's exis
 facade, paired test data and test-local output state. API/DB setup, GUI journeys,
 UI-specific checks and owned cleanup retain their existing criteria.
 
+Follow the [consumer API guide](../../../../docs/reference/api-replay.md) and its [query guidance](../../../../docs/reference/api-replay.md#query-parameters).
+For new starter-style services prefer absolute URLs built from the existing
+authoritative API base, following ApisUserManagement. Never hardcode or duplicate
+configuration. Inspect how the existing config normalizes bases. Reuse its builder or
+normalized base without repeating normalization in each service. Preserve base paths, slash joining,
+encoding and native params. Never use arbitrary input or response URLs as provider destinations.
+Respect established consumer conventions, including relative URLs.
+Look for a compatible test-scoped ApiActions before creating one. Follow the consumer API
+guide above for sharing across services and separating credentials.
+Inspect gateway and Host requirements before migration. Never bypass provider checks.
+Use native request options. Preserve expected negative responses with
+`failOnStatusCode: false` and verify the exact status and business result.
+Use native `maxRedirects: 0` for explicit redirect tests. Use it also for sensitive payloads
+or credentials. Native redirects apply to provider requests. Check the contract before calling this a defect.
+Verify business results even on HTTP 200. Never silently change endpoints, accept
+extra statuses, weaken assertions or retry a failed operation to make a test pass.
+
 ## 4. The constructor wires the facade — methods never touch the raw client
 
-`Apis<Domain>` accepts Playwright's `APIRequestContext` and immediately builds an
-`ApiActions`; `Dbs<Domain>` accepts a `DBConnectionConfig` and builds a `DbActions`.
+`Apis<Domain>` accepts Playwright's `APIRequestContext` in the starter. Reuse an
+existing facade when the project already supports it, preserving constructors
+and fixture ownership. Otherwise build `ApiActions` as below. `Dbs<Domain>` accepts a `DBConnectionConfig` and builds a `DbActions`.
 Every method then calls facade verbs (`apiActions.post(...)`, `dbActions.query(...)`).
 The ban covers every raw verb on the context — `this.request.get`/`post`/`put`/`patch`/
 `delete`/`fetch` all count, not just `fetch()`; where the raw context field is retained,

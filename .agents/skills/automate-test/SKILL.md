@@ -72,6 +72,11 @@ Source → refinement → observed execution → durable POM generation
        → independent review → two independent scoped green runs → delivery readiness
 ```
 
+- For API cases inspect consumer helpers and context overrides first. Follow the
+  [consumer API guide](../../../docs/reference/api-replay.md) and its [query guidance](../../../docs/reference/api-replay.md#query-parameters). Offer relative provider migrations only with authorization. Preserve business
+  assertions and negative cases. Never invent retries or acceptable failures.
+  Only poll documented asynchronous state with bounded safe checks. Test retry
+  behavior explicitly when required by the case.
 - Preserve every source action and expectation. Refinement, observed facts and reviewed
   knowledge are distinct. Never weaken assertions or silently promote runtime candidates.
 - Browser mechanics use the official Playwright CLI skill through the existing browser

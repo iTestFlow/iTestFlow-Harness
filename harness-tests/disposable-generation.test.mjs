@@ -118,6 +118,7 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     {name: 'cleanup-lookup-failure', fault: 'lookup', created: 1, leftover: true},
     {name: 'cleanup-absence-failure', fault: 'retained-after-delete', created: 1, leftover: true},
     {name: 'bounded-cleanup', fault: 'lookup-timeout', created: 1, leftover: true},
+    {name: 'timed-out-body', fault: 'body-timeout', created: 1},
   ];
 
   for (const invocation of invocations) {
@@ -125,7 +126,15 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     const failing = fault !== 'none';
     const directory = join(root, '.proof', invocation.name), start = audit.length;
     const env = {...process.env, DISPOSABLE_BASE_URL: url, DISPOSABLE_ARTIFACTS: directory, API_CONSOLE_LOGS: 'false', AUTO_ALLURE_OPEN: 'false'};
-    const result = await command(root, process.execPath, [cli, 'test', '--config', 'playwright.config.mjs', ...(failing ? ['--grep', invocation.grep ?? 'accepts owned credentials'] : [])], env);
+    const args = [cli, 'test', '--config', 'playwright.config.mjs', ...(failing ? ['--grep', invocation.grep ?? 'accepts owned credentials'] : [])];
+    if (fault === 'body-timeout') {
+      // Inject a stalled body after registration to verify native afterEach cleanup.
+      const path = join(root, 'tests/CustomerAccessTests.spec.ts');
+      const source = readFileSync(path, 'utf8');
+      writeFileSync(path, source.replace('const login =', 'await new Promise<void>(() => {}); const login ='));
+      args.push('--timeout=1500');
+    }
+    const result = await command(root, process.execPath, args, env);
     assert.equal(result.status, failing ? 1 : 0, invocation.name + '\n' + result.stdout + result.stderr);
     const report = JSON.parse(readFileSync(join(directory, 'native.json'), 'utf8'));
     const results = nativeResults(report);
@@ -159,6 +168,10 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     }
     if (fault === 'partial-setup') assert(!calls.some(call => call.path === '/login'), 'The failed setup prevents the body but not cleanup.');
     if (fault === 'lost-response') assert(creations[0].disconnected, 'The application committed before losing the response.');
+    if (fault === 'body-timeout') {
+      assert.equal(results[0].status, 'timedOut');
+      assert.deepEqual(calls.map(c => [c.method, c.status]), [['POST', 201], ['GET', 200], ['DELETE', 200], ['GET', 404]]);
+    }
     if (fault === 'lookup-timeout') {
       assert.match(results[0].errors[0].message, /Timeout 2000ms exceeded/);
       assert(results[0].duration < 10000, 'A bounded cleanup request does not consume the whole test timeout.');
@@ -185,11 +198,30 @@ test('simple domain cleanup reconciles owned attempts and preserves foreign reco
     assert.equal(accounts.size, 1, 'Only the original borrowed account remains.');
 
     const artifacts = texts(join(directory, 'allure-results'));
-    const requests = artifacts.filter(text => text.includes('"body"')).map(text => JSON.parse(text));
-    const credentialBodies = requests.map(request => request.body).filter(body => body && typeof body === 'object' && 'password' in body);
-    assert(credentialBodies.length > 0, 'Native request attachments are captured.');
-    assert(credentialBodies.every(body => body.password === '***'), 'Facade request attachments redact runtime credentials.');
-    for (const request of requests.filter(item => item.headers?.authorization)) assert.equal(request.headers.authorization, '***');
+    const entries = artifacts.filter(text => /^\{\s*"operationId":/.test(text)).map(text => JSON.parse(text));
+    const methods = new Map(entries.filter(e => e.method).map(e => [e.operationId, e.method]));
+    const evidence = entries.filter(e => !('method' in e)).map(e => ({...e, method: methods.get(e.operationId)}));
+    assert(evidence.every(e => e.method));
+    assert.equal(entries.length, 2 * calls.length);
+    assert.equal(evidence.length, calls.length, 'One transmission per operation.');
+    assert.equal(new Set(evidence.map(entry => entry.operationId)).size, calls.length);
+    for (const entry of entries) {
+      assert(!('outcome' in entry));
+      const {message, ...metadata} = entry;
+      if (message !== undefined) {
+        assert(!('status' in entry));
+        assert.match(message, /^apiRequestContext\.fetch: /);
+      }
+      assert.doesNotMatch(JSON.stringify(metadata), /https?:|Bearer /i);
+      for (const [key,value] of Object.entries({...entry.headers,...entry.body})) {
+        if (/^(password|authorization|cookie|set-cookie)$/i.test(key)) assert.equal(value,'***');
+      }
+    }
+    if (!failing) {
+      assert(evidence.some(entry => entry.method === 'POST' && entry.status === 401));
+      assert(evidence.some(entry => entry.method === 'GET' && entry.status === 404));
+    }
+    if (fault === 'lost-response') assert(evidence.some(entry => entry.method === 'POST' && entry.category === 'ECONNRESET'));
     for (const [path, data] of originalData) assert.equal(readFileSync(path, 'utf8'), data);
     assert(!existsSync(join(root, '.env')));
   }

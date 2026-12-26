@@ -61,6 +61,11 @@ public fixtures for concrete lifecycle/reuse benefits. Never generate a replacem
 Reviewed technical fixture exceptions use the existing `conventions-ok` annotation;
 utils are not a home for a test wrapper. Specs call business `verify*` methods.
 
+Keep the native request fixture and domain service constructor. Only poll a
+safe state check for documented asynchronous behavior, with a deadline and
+explicit pending states. Fail immediately on unexpected responses. Exercise
+retries explicitly only when the source case requires them.
+
 ## 3. Declare per-attempt state in layer order
 
 Declare page objects, services, test data and optional cleanup candidates near the

@@ -24,7 +24,7 @@ export class ApisCustomers {
   }
 
   async loginCustomer(email: string, password: string): Promise<APIResponse> {
-    return allure.step('Log in to the owned customer account', () => this.apiActions.post(this.loginCustomer_serviceName, {data: {email, password}}));
+    return allure.step('Log in to the owned customer account', () => this.apiActions.post(this.loginCustomer_serviceName, {data: {email, password}, failOnStatusCode: false}));
   }
 
   async deleteCustomer(email: string, password: string): Promise<APIResponse> {
@@ -39,7 +39,7 @@ export class ApisCustomers {
   }
 
   async lookupCustomer(customerId: string): Promise<APIResponse> {
-    return allure.step(`Look up customer identifier: ${customerId}`, () => this.apiActions.get(this.lookupCustomer_serviceName + customerId));
+    return allure.step('Look up the deleted customer', () => this.apiActions.get(this.lookupCustomer_serviceName + customerId, {failOnStatusCode: false}));
   }
 
   async lookupOwnedCustomer(email: string, password: string): Promise<APIResponse> {

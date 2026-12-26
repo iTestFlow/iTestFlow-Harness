@@ -66,6 +66,12 @@ npm-cache prompts.
 "Upgrade actions" of every version since the installed one: carry each out, and ask
 before anything destructive. Re-verify generated suites when an upgrade action says so.
 
+For projects using API services, review the [API migration and rollback](../../../../docs/reference/api-replay.md#upgrade-or-roll-back).
+Setup updates guidance for future generation and skips existing starter files. Check
+for mixed versions and preserve local edits when merging ApiActions. Review
+relative provider calls, [query sources](../../../../docs/reference/api-replay.md#query-parameters), configured route bases, context overrides, implicit 401 replay and payload report consumers. Revert
+manual changes separately from setup recovery.
+
 **Repair** missing or broken links with `npx --no pom-harness setup`; it is idempotent.
 
 **Recovery** after a failed run: rerun `npx --no pom-harness setup` first. To return to

@@ -228,6 +228,9 @@ test('restore on a fresh project removes what setup created instead of running n
  const root=project(t);archive(join(root,archiveName));
  const result=setup(root);assert.equal(result.status,'DONE');assert(result.starter.includes('playwright.config.ts'));
  assert(result.starter.includes('src/utils/AllureReport.ts'));
+ const apiFile='src/utils/ApiActions.ts';
+ assert(result.starter.includes(apiFile));
+ assert.deepEqual(readFileSync(join(root,apiFile)),readFileSync(join(packageRoot,'examples',apiFile)));
  assert(result.starter.includes('src/utils/DbActions.ts'));
  assert(result.starter.includes('src/utils/Logger.ts'));
  assert(result.starter.includes('src/config/logging.ts'));
@@ -237,6 +240,67 @@ test('restore on a fresh project removes what setup created instead of running n
  assert(!config.includes("['allure-playwright'"));
  const npm=npmStub(root);assert.equal(restoreLastRun(root,{npm,packageRoot}).status,'RESTORED');
  assert.deepEqual(npm.calls,[]);assert.deepEqual(readdirSync(root),[archiveName]);
+});
+
+test('API guidance upgrades independently of customized consumer code and survives interrupted setup and rollback',t=>{
+ const root=project(t),previous='5.1.0',oldFile='.harness/vendor/previous-'+previous+'.tgz';
+ const old=archive(join(root,oldFile),{name:'playwright-pom-harness',version:previous});
+ const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.63.0','playwright-pom-harness':'file:'+oldFile}});
+ const lock=JSON.stringify({lockfileVersion:3,packages:{'node_modules/playwright-pom-harness':{version:previous,resolved:'file:'+oldFile,integrity:integrity(old)}}});
+ const helper='src/utils/ApiActions.ts',config='src/config/logging.ts';
+ const custom="export const customHeader = 'x-fixture';\n",settings='export const loggingDefaults = {api: true};\n';
+ // v5.1.0:examples/src/utils/ApiActions.ts (git blob e687b28e5387bce3643dabc238788e9875aa836d).
+ const legacy=custom+readFileSync(join(packageRoot,'harness-tests/fixtures/ApiActions-v5.1.0.txt'),'utf8');
+ const read=file=>readFileSync(join(root,file),'utf8');
+ const shipped=file=>readFileSync(join(packageRoot,'examples',file),'utf8');
+ const original=shipped(helper);
+ put(root,'package.json',manifest);put(root,'package-lock.json',lock);put(root,helper,legacy);put(root,'src/utils/Logger.ts',shipped('src/utils/Logger.ts'));put(root,config,settings);
+ archive(join(root,archiveName));
+ const interrupted=setup(root,{handoff:()=>({status:'FAILED',stops:['interrupted after install']})});
+ assert.equal(interrupted.status,'FAILED',JSON.stringify(interrupted.stops));assert.equal(read(helper),legacy);
+ assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
+ assert.equal(read('package-lock.json'),lock);
+ const upgraded=setup(root);
+ assert.equal(upgraded.status,'DONE',JSON.stringify(upgraded.stops));assert.equal(upgraded.previousVersion,previous);
+ assert.equal(read(helper),legacy);assert.equal(read(config),settings);
+ const deps=join(packageRoot,'examples/node_modules');
+ for(const name of ['@types','@playwright','playwright','playwright-core']) {
+  symlinkSync(join(deps,name),join(root,'node_modules',name),process.platform==='win32'?'junction':'dir');
+ }
+ function exercise(merged) {
+  put(root,'caller.ts',`import {ApiActions, customHeader} from './src/utils/ApiActions';
+    import type {APIRequestContext} from '@playwright/test';
+    let sends = 0;
+    const context = {fetch: async (_:string, options:{headers: Record<string,string>}) => {
+      if (options.headers[customHeader] !== 'preserved') throw Error('Lost the customization');
+      const status = ++sends === 1 ? 401 : 200;
+      return {status: () => status, headers: () => ({}), statusText: () => String(status)};
+    }} as unknown as APIRequestContext;
+    const api = new ApiActions(context, {bearerTokenProvider: async () => 'synthetic'});
+    api.post('/orders', {headers:{[customHeader]:'preserved'}}).then(r => console.log(JSON.stringify([sends,r.status()])));`);
+  const compile=spawnSync(process.execPath,[join(deps,'typescript/bin/tsc'),'--module','NodeNext','--target','ES2021',
+    '--types','node','--skipLibCheck','--outDir','out','caller.ts'],{cwd:root,encoding:'utf8'});
+  assert.equal(compile.status,0,compile.stdout+compile.stderr);
+  const run=spawnSync(process.execPath,['out/caller.js'],{cwd:root,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout.trim().split(/\r?\n/).at(-1)),merged?[1,401]:[2,200]);
+ }
+ exercise(false);
+ const canonical=realpathSync(join(packageRoot,'docs/reference/api-replay.md'));
+ for(const host of ['.agents','.claude']) {
+  const skill=realpathSync(join(root,host,'skills/utility-classes/SKILL.md'));
+  const link=readFileSync(skill,'utf8').match(/\[consumer API guide\]\(([^)]+)\)/);
+  assert.equal(realpathSync(join(dirname(skill),link[1])),canonical);
+ }
+ // Setup rollback restores package state. A later human merge is outside the setup journal.
+ put(root,helper,custom+original);put(root,'src/utils/Logger.ts',shipped('src/utils/Logger.ts'));
+ exercise(true);
+ assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
+ assert.equal(read('package-lock.json'),lock);assert.equal(read(helper),custom+original);assert.equal(read(config),settings);
+ assert.equal(setup(root).status,'DONE');
+ assert.deepEqual(configureInstalled({projectRoot:root,skipBrowsers:true,packageRoot}).changed,[]);
+ assert.equal(read(helper),custom+original);assert.equal(read(config),settings);
+ assert.equal(shipped(helper),original);
 });
 
 test('automate-test rename rollback restores the old folder, link target and prerequisite bytes',t=>{
@@ -304,17 +368,25 @@ test('the starter config reads destinations from .harness/targets.json, with per
  put(root,'package.json','{"type":"commonjs"}');symlinkSync(join(packageRoot,'examples/node_modules'),join(root,'node_modules'),process.platform==='win32'?'junction':'dir');
  // Type-only imports (DBConnectionConfig) are erased, so DbActions is not needed.
  put(root,'config.spec.ts',["import {writeFileSync} from 'node:fs';","import {test} from '@playwright/test';","import {databases} from './src/config/databases';",
-  "import {applications} from './src/config/applications';","writeFileSync(process.env.CONFIG_OUT ?? '', JSON.stringify({databases, applications}));","test('loads', () => {});",""].join('\n'));
+  "import {applications} from './src/config/applications';","import {appUrl} from './src/config/targets';","writeFileSync(process.env.CONFIG_OUT ?? '', JSON.stringify({databases, applications, exact:appUrl('app')}));","test('loads', () => {});",""].join('\n'));
  const load=environment=>{
   const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^(APP_|OTHER_|DB_)/.test(name)));
   const result=spawnSync(process.execPath,[cli,'test','--list'],{cwd:root,encoding:'utf8',env:{...env,CONFIG_OUT:out,...environment}});
   assert.equal(result.status,0,result.stdout+result.stderr);return JSON.parse(readFileSync(out,'utf8'));
  };
+ assert.equal(load({}).applications.app.url,'');
  assert.deepEqual(load({DB_USER:'<shared-user>',DB_PASSWORD:'<shared>'}).databases.appDb,{name:'appDb',server:'',database:'',user:'<shared-user>',password:'<shared>'},'Without targets the shared keys apply.');
  put(root,'.harness/targets.json',JSON.stringify({api:{},databases:{appDb:{engine:'sqlserver',connectionRef:'env:APP_DB',server:'db.example.test',port:1433,database:'App',encrypt:false}},browser:{app:{origins:['https://app.example.test']}}}));
  const configured=load({APP_DB:JSON.stringify({user:'<user>',password:'<synthetic>'}),APP_DB_PORT:'',DB_USER:'<shared-user>'});
  assert.deepEqual(configured.databases.appDb,{name:'appDb',server:'db.example.test',port:1433,database:'App',user:'<user>',password:'<synthetic>',encrypt:false});
  assert.equal(configured.databases.otherDb.user,'<shared-user>');assert.equal(configured.applications.app.url,'https://app.example.test');
+ const base='https://staging.example.test/gateway/v1';
+ for(const suffix of ['', '/', '///', '?next=/', '#section/']){
+  const {applications,exact}=load({APP_URL:base+suffix,OTHER_APP_URL:base+'///'});
+  assert.equal(exact,base+suffix);
+  assert.equal(applications.app.url,/[?#]/.test(suffix)?exact:base);
+  assert.equal(applications.otherApp.url,base+'/login');
+ }
  const overridden=load({APP_DB_SERVER:'override.example.test',APP_URL:'https://staging.example.test'});
  assert.equal(overridden.databases.appDb.server,'override.example.test');assert.equal(overridden.databases.appDb.user,'');assert.equal(overridden.applications.app.url,'https://staging.example.test');
 });

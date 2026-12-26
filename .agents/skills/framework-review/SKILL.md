@@ -29,6 +29,12 @@ machine-usable verdict. Two iron rules borrowed from the adversarial-review cont
    fix route. Unproven suspicions are listed separately as questions, never as
    findings — and an empty findings list is a valid, complete result.
 
+For API changes inspect the actual consumer helper, context and call sites against
+the [consumer API guide](../../../docs/reference/api-replay.md) and its [query guidance](../../../docs/reference/api-replay.md#query-parameters). Check credential
+origins, effective baseURL resolution for migrated calls, native challenges, redirects, bounded bearer recovery, documented success data, rejection codes, required details and
+credential masking. Inspect only relevant attempts and fields when investigating. Distinguish explicit retry tests and
+bounded state polling from hidden recovery. Require two retry-free runs.
+
 Follow [references/procedure.md](references/procedure.md) step by step. Findings use
 the fixed block format defined there; each finding also carries a `class` slug, and
 the consumer’s `.harness/state/review/class-ledger.md` (initialize from the [template](assets/class-ledger-template.md)) accumulates classes across reviews — **when a

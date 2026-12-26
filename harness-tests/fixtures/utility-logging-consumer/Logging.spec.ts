@@ -61,23 +61,34 @@ test('retried clicks log one outcome and keep concurrent actions visible', async
 });
 
 test('API summaries handle returned statuses, failures and reporting warnings', async () => {
-  const statuses = [401, 404];
+  const statuses = [401, 200];
+  let tokens = 0;
   const request = {
     fetch: async () => {
       const status = statuses.shift();
       return {
         status: () => status,
         statusText: () => marker,
-        headers: () => ({ 'x-fixture': marker }),
-        text: async () => marker,
+        headers: () => ({ 'x-api-key': marker }),
+        text: async () => { throw new Error(marker); },
+        dispose: async () => { throw new Error(marker); },
       };
     },
   } as unknown as APIRequestContext;
   const api = new ApiActions(request, {
-    bearerTokenProvider: async () => marker, consoleLogs: test.info().project.metadata.fixtureConsoleOption,
+    bearerTokenProvider: async () => { tokens++; return marker; },
+    consoleLogs: test.info().project.metadata.fixtureConsoleOption,
   });
-  const url = 'https://example.test/resource?fixture=' + marker;
-  assert.equal((await api.post(url, { data: { fixture: marker } })).status(), 404);
+  const url = 'https://example.test/resource?access_token=' + marker;
+  assert.equal((await api.post(url, { data: { password: marker } })).status(), 401);
+  assert.equal(tokens, 1);
+  assert.equal((await api.get(url)).status(), 200);
+  assert.equal(tokens, 2); // The unverified 401 expires the token without repeating the POST.
+  const evidence = test.info().attachments.filter(item => item.name === 'Response details').map(item => item.body!.toString());
+  assert.equal(evidence.length, 2);
+  assert.match(JSON.parse(evidence[0]).authentication, /could not be verified/);
+  assert(!evidence.join('').includes(marker));
+  assert.deepEqual(evidence.map(item => JSON.parse(item).status), [401, 200]);
 
   const rejectsWith = (target: string, cause: Error) => {
     const failing = new ApiActions({ fetch: async () => { throw cause; } } as unknown as APIRequestContext);
