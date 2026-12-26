@@ -11,6 +11,7 @@ import {readJson} from '../project-config.mjs';
 import {allureLinkTemplates} from '../convention-source.mjs';
 import {generationBlocker} from './reasons.mjs';
 import {reserveAllureReport} from '../reporting/history.mjs';
+import {GENERATION_PLAYWRIGHT} from './runner-version.mjs';
 
 const reporter = fileURLToPath(new URL('./reporter.cjs', import.meta.url));
 const reportingReporter = fileURLToPath(new URL('../reporting/verification-reporter.mjs', import.meta.url));
@@ -64,7 +65,7 @@ function nativeRunner(roots) {
   const require = createRequire(join(roots.projectRoot, 'package.json'));
   const testPackage = require.resolve('@playwright/test/package.json'), nativePackage = require.resolve('playwright/package.json');
   const versions = [testPackage, nativePackage].map(path => JSON.parse(readFileSync(path, 'utf8')).version);
-  requireThat(versions.every(version => version === '1.63.0'), 'The generation verification adapter requires the validated Playwright Test 1.63.0 installation.');
+  requireThat(versions.every(version => version === GENERATION_PLAYWRIGHT), `The generation verification adapter requires the validated Playwright Test ${GENERATION_PLAYWRIGHT} installation.`);
   return {cli: join(dirname(nativePackage), 'cli.js'), version: versions[0]};
 }
 

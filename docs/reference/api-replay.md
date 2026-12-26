@@ -96,7 +96,7 @@ the wire behavior. See the [version-specific payment risk](#evidence).
 ## Native transport
 
 Consumer settings control native retries, redirects and HTTP authentication.
-One dispatch can result in multiple transmissions. With Playwright 1.63.0 a
+One dispatch can result in multiple transmissions. With Playwright 1.66.1 a
 Basic challenge sent two POSTs despite zero retries and redirects. For strict
 single transmission omit the provider, use a plain context without challenge credentials or retry
 wrappers and set `maxRetries: 0, maxRedirects: 0`. If explicitly authorized, use
@@ -113,8 +113,9 @@ and per-test overrides at creation. Do not combine a provider with native Basic
 or other inherited credentials. Preemptive Basic can replace even an explicit
 Authorization header. Caller-owned credentials retain native redirect behavior.
 
-Playwright controls redirects for all requests. In 1.63.0, cross-origin 307/308
-stripped Authorization but forwarded a custom API key and the POST body.
+Playwright controls redirects for all requests. In 1.66.1 loopback tests,
+307/308 preserved Authorization on the same origin and stripped it across
+origins. Both forwarded a custom API key and preserved POST bodies.
 Consumer versions may differ. Set `maxRedirects: 0` for sensitive credentials,
 payloads or explicit redirect tests. Assert the documented status.
 
@@ -127,21 +128,29 @@ details show the submitted path, per-call headers, authentication source and
 body. Response details show the returned path, headers, HTTP status, standard
 reason, duration and any recovery decision. Paths omit authority, query and
 fragment. Request details show the submitted query separately, before redirects.
-Playwright 1.63 appends object params but replaces inline search with nonempty
-string or URLSearchParams input. Repeated keys retain ordered values. Recheck
-combined queries on other versions. Custom URLSearchParams serializers run only
+An empty or fragment-only reference can inherit query fields from the context's
+base URL. Playwright exposes no getter for those fields, so Request details
+omit the entire query in these cases, even with separate `params`. A relative path
+or explicit query replaces the base query and can be reported normally.
+Playwright 1.66.1 appends object, encoded string and `URLSearchParams` values
+to existing query fields. Object params can re-encode the original query
+(for example, `%20` becomes `+`). An encoded string keeps existing escapes,
+ignores one leading `?` and adds nothing if empty. Repeated values appear
+in order under their field name. The decoded report cannot verify byte-level
+signatures or the interleaving of different keys. Custom URLSearchParams serializers run only
 in Playwright. Their query is omitted and the destination cannot be verified
 from entries alone. Opaque params may omit query evidence. Recognized credentials are masked by default.
 Business IDs and filters remain visible. Protect reports and console paths.
 
-**Payment risk on Playwright 1.65.** Avoid mixing inline queries with string
-or URLSearchParams input on independently versioned clients until verified.
-1.65 appended an encoded query where 1.63 replaced it. A payment with inline
-`tenant=42` and encoded `view=current` was applied twice when a 303 led to a
-401 at the view-only URL. That URL matched the 1.63 comparison and triggered
-recovery. Use one query source and prevent redirects for sensitive writes.
-[Playwright upgrade verification #223](https://github.com/iTestFlow/iTestFlow-Harness/issues/223)
-is required before #213 implementation and the v6.0.0 release. It does not block #222.
+**Payment risk when versions differ.** Playwright 1.63.0 replaced inline search
+with nonempty encoded params. [Playwright 1.65 changed this to append](https://playwright.dev/docs/release-notes#version-165).
+On 1.66.1, `POST /payments?tenant=42` with `params: 'view=current'` sends
+`/payments?tenant=42&view=current`. A 303 to `/payments?view=current`
+followed by 401 triggered a second payment with the old comparison. The
+1.66.1 helper returns that first 401 and keeps the token. On 1.63.0 the same
+input sends only the view, so both URLs can match even after a redirect.
+Never rely on final URL equality to establish whether a write took effect.
+Use one query source for new requests and disable redirects for sensitive writes.
 
 Check **Response body** for the documented result, including error codes,
 messages and validation details when HTTP 200 hides a business rejection.
@@ -175,11 +184,27 @@ See [reporting](../reporting.md).
 
 ## Upgrade or roll back
 
-1. Save a clean baseline. Run verified setup, which preserves consumer copies.
-   Compare the installed `examples/src/utils/ApiActions.ts` with your local helper.
-   Merge the helper, preserving customizations. Ordinary specs, service
-   constructors and configuration stay unchanged.
-2. Identify provider calls using relative URLs. With redirects enabled, the
+1. Save a clean baseline including the lockfile, configuration and copied helpers.
+   Run verified setup. Existing projects control their Playwright versions.
+   Check `npm ls @playwright/test playwright playwright-core` and
+   `npx --no pom-harness check`. The exploration CLI uses a separate browser
+   and dependency graph. Do not override its Playwright dependencies.
+2. Compare mixed queries on a safe local fixture before upgrading. Check the
+   exact URL and body against the service contract. With a JSON content type
+   containing parameters or different casing, 1.66.1 can quote a non-JSON
+   string. Use a verified buffer when the contract requires exact bytes.
+   Review cookie scope, proxy authentication, TypeScript field initialization
+   and locator changes in the [release notes](https://playwright.dev/docs/release-notes).
+   Preserve signed inputs. Resolve any change to business semantics with the owner.
+3. For an authorized migration on Node 24, pin both runner packages at
+   `1.66.1` in their existing dependency sections. For starter projects use
+   `npm install -D -E @playwright/test@1.66.1 playwright@1.66.1`.
+   Review and commit the updated lockfile, verify `npm ci`, then run
+   `npx --no playwright install --with-deps chromium` and install any other
+   configured browsers. Merge the installed `examples/src/utils/ApiActions.ts`
+   into your local copy in the same change, preserving customizations.
+   Independently versioned helpers and runners have no assumed compatibility.
+4. Identify provider calls using relative URLs. With redirects enabled, the
    original destination cannot be verified. The first 401 is preserved, only
    the matching generation expires and the next independent call reacquires.
    If recovery is needed, offer an authorized migration to configured absolute
@@ -190,9 +215,10 @@ See [reporting](../reporting.md).
    Preserve encoding, query, headers, options, redirect tests and
    assertions. Inspect copied config before relying on normalized route bases.
    Review native retries and consumers of the old report format.
-3. Review generated changes independently and verify twice with `--retries=0`.
+5. Review generated changes independently and verify twice with `--retries=0`.
    The starter's CI setting can rerun a whole test, including setup and writes.
-4. For interrupted setup, rerun or use `setup --restore`. Revert manual merges
-   separately. For a committed rollback, restore the previous dependency and
-   lockfile together, run `npm ci`, and recheck credentials and duplicate effects
-   before using any older helper.
+6. For interrupted setup, rerun or use `setup --restore`. Revert manual merges
+   separately. For a committed rollback restore the previous harness, helper,
+   package manifest and lockfile together. Run `npm ci`, reinstall matching
+   browsers, then recheck credentials, query bytes and duplicate effects on
+   a safe fixture before resuming writes.

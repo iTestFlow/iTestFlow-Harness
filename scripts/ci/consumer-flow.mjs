@@ -161,7 +161,8 @@ flow('C2', 'A project without Playwright keeps its files and gets the starter', 
   const result = setup(c2, download(c2)); assert.equal(result.status, 'DONE', stops(result)); assert(result.starter?.length, 'The starter was not added.');
   const updated = JSON.parse(readFileSync(join(c2, 'package.json'), 'utf8'));
   assert.equal(updated.name, 'existing-app'); assert.equal(updated.scripts.start, 'node index.js');
-  assert.equal(updated.devDependencies['playwright-pom-harness'], `file:.harness/vendor/${name}`); assert.equal(updated.devDependencies['@playwright/test'], '1.63.0');
+  assert.equal(updated.devDependencies['playwright-pom-harness'], `file:.harness/vendor/${name}`);
+  for (const dependency of ['@playwright/test', 'playwright']) assert.equal(updated.devDependencies[dependency], '1.66.1');
   assert(updated.scripts.postinstall.includes('playwright-pom-harness/scripts/postinstall.mjs'), 'The link-restoring postinstall is missing.');
   assert.deepEqual(fingerprint(c2, ['index.js']), before);
   const report = check(c2); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
@@ -176,6 +177,8 @@ flow('C3', 'An existing Playwright framework gets only the integration', () => {
   assert.equal(result.starter, undefined); assert(!existsSync(join(root, 'src/config')), 'The starter was added to an existing framework.');
   assert.deepEqual(fingerprint(root, Object.keys(files)), before);
   const report = check(root); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
+  assert.equal(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).devDependencies['@playwright/test'], '1.63.0');
+  assert.equal(feature(report, 'generation verification'), 'unavailable', 'The previous consumer runner must be preserved but cannot verify new candidates.');
   assert.equal(run([join(root, 'node_modules/@playwright/test/cli.js'), 'test', '--list'], root).status, 'PASS', 'The framework no longer lists its tests.');
   return {changed: result.changed.length};
 });
@@ -289,7 +292,7 @@ flow('C8', 'An empty folder under a parent package.json needs an explicit projec
 
 flow('C10', 'Consumer dependencies retain their own versions through setup and npm ci', () => {
   const root = project('c10-independent', {'package.json': manifestText('independent-app', {dependencies: {'@azure/identity': '4.13.3'},
-    devDependencies: {'@playwright/test': '1.63.0'}, scripts: {postinstall: 'node consumer-hook.cjs'}}),
+    devDependencies: {'@playwright/test': '1.66.1'}, scripts: {postinstall: 'node consumer-hook.cjs'}}),
     'consumer-hook.cjs': 'require("node:fs").appendFileSync("consumer-hook.log", "postinstall\\n");\n',
     'playwright.config.ts': 'export default {testDir: "./tests"};\n'});
   const hookRuns = () => readFileSync(join(root, 'consumer-hook.log'), 'utf8').trim().split('\n').length;

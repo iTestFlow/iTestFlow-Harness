@@ -189,7 +189,7 @@ try {
     writeFileSync(join(audit, 'reporting.json'), JSON.stringify(reports, null, 2));
     writeFileSync(join(audit, 'business-step-coverage.json'), JSON.stringify(coverage, null, 2));
   }
-  console.log(JSON.stringify({probe: 'generation', ...status, liveBrowser: true, liveApi: true, liveSqlServer: true, livePostgresql: true, nativeRunner: '1.63.0', cases: fixture.cases.length}));
+  console.log(JSON.stringify({probe: 'generation', ...status, liveBrowser: true, liveApi: true, liveSqlServer: true, livePostgresql: true, nativeRunner: first.runner, cases: fixture.cases.length}));
 } catch (error) {
   success = false;
   // Inputs are synthetic; still keep native diagnostics private and emit only classification.

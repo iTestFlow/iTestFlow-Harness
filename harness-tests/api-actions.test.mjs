@@ -431,7 +431,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       assert.equal(result.status(), 200);
       const submitted = new URL(paths[0],url).searchParams.getAll('view');
       assert.deepEqual(evidence[0][1].query,{view:submitted.length === 1 ? submitted[0] : submitted});
-      if (params) assert.match(paths.shift(), /^\/orders\?(?:view=detail&)?view=summary$/);
+      if (params) assert.equal(paths.shift(), '/orders?view=detail&view=summary');
       assert.deepEqual(paths.splice(0), ['/orders?view=detail']);
       assert.equal(reads.mock.callCount(), 1);
       assert.deepEqual(evidence.at(-1), ['Response body', {status:'approved'}]);
@@ -527,6 +527,152 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
       ['GET','/gateway/v1/orders?code=A%2FB&empty=',''],
       ['GET','/gateway/v1/download?part=2&part=1&sig=Demo%2B42%3D',''],
     ]);
+  });
+
+  await t.test('relative requests omit an unknowable inherited query but report explicit queries and paths', async t => {
+    const wire = [], responses = [], reports = [];
+    const server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      wire.push([req.method, req.url, req.headers.authorization, body]);
+      res.writeHead(401).end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const inherited = '/payments?tenant=42&view=prior';
+    const ctx = await request.newContext({baseURL:'http://127.0.0.1:' + server.address().port + inherited});
+    t.after(() => ctx.dispose());
+    t.mock.method(runner, 'step', (_, body) => body());
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+      if (name === 'Request details') reports.push(JSON.parse(body));
+    }}));
+    let tokens = 0;
+    const api = new ApiActions({async fetch(...args) {
+      const response = await ctx.fetch(...args);
+      responses.push(response);
+      return response;
+    }}, {bearerTokenProvider: async () => String(++tokens)});
+    for (const params of ['view=current', new URLSearchParams('view=current'), {view:'current'}]) {
+      for (const [url, path, query] of [
+        ['', inherited + '&view=current'],
+        ['#receipt', inherited + '&view=current'],
+        ['orders', '/orders?view=current', {view:'current'}],
+        ['?', '/payments?view=current', {view:'current'}],
+        ['?view=first', '/payments?view=first&view=current', {view:['first','current']}],
+      ]) {
+        const before = tokens;
+        const result = await api.post(url, {params, data:{amount:42}, maxRetries:0});
+        assert.deepEqual(wire.splice(0), [['POST', path, 'Bearer ' + (before + 1), '{"amount":42}']]);
+        assert.deepEqual([tokens, responses.length, reports.length, result.status()], [before + 1,1,1,401]);
+        assert.equal(result, responses.pop());
+        const report = reports.pop();
+        if (query) assert.deepEqual(report.query, query);
+        else assert(!('query' in report), JSON.stringify(report.query));
+      }
+    }
+  });
+
+  await t.test('a view-only 303 followed by 401 cannot repeat an applied payment or evict its token', async t => {
+    const wire = [], requests = [], decisions = [];
+    let applied = 0;
+    const server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      wire.push([req.method, req.url, req.headers.authorization, body]);
+      if (req.method === 'POST') {
+        applied += JSON.parse(body).amount === 42 ? 1 : 0;
+        res.writeHead(303, {location: '/payments?view=current'});
+      } else if (req.url !== '/next') res.statusCode = 401;
+      res.end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const ctx = await request.newContext();
+    t.after(() => ctx.dispose());
+    t.mock.method(runner, 'step', (_, body) => body());
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+      if (name === 'Request details') requests.push(JSON.parse(body));
+      if (name === 'Response details') decisions.push(JSON.parse(body));
+    }}));
+    for (const params of ['view=current', new URLSearchParams('view=current'), {view:'current'}]) {
+      let tokens = 0;
+      const responses = [], before = applied;
+      const api = new ApiActions({async fetch(...args) {
+        const response = await ctx.fetch(...args);
+        responses.push(response);
+        return response;
+      }}, {bearerTokenProvider: async () => String(++tokens)});
+      const result = await api.post(base + '/payments?tenant=42', {params, data:{amount:42}, maxRetries:0});
+      assert.deepEqual([applied - before, responses.length, tokens, requests.length, decisions.length], [1,1,1,1,1]);
+      assert.equal(result, responses[0]);
+      assert.equal(result.status(), 401);
+      assert.equal(result.url(), base + '/payments?view=current');
+      assert.deepEqual(wire.splice(0), [
+        ['POST','/payments?tenant=42&view=current','Bearer 1','{"amount":42}'],
+        ['GET','/payments?view=current','Bearer 1',''],
+      ]);
+      assert.deepEqual(requests[0].query, {tenant:'42',view:'current'});
+      assert.equal(requests[0].attempt, 1);
+      assert.equal(requests[0].operationId, decisions[0].operationId);
+      assert.match(decisions[0].authentication, /differs/);
+      assert.equal((await api.get(base + '/next')).status(), 200);
+      assert.equal(tokens, 1);
+      assert.deepEqual(wire.splice(0), [['GET','/next','Bearer 1','']]);
+      requests.length = decisions.length = 0;
+    }
+  });
+
+  await t.test('verified expired payments retry once with the exact native query and one effect', async t => {
+    const wire = [], requests = [];
+    let applied = 0;
+    const server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      wire.push([req.method, req.url, req.headers.authorization, body]);
+      if (req.headers.authorization === 'Bearer 1') res.statusCode = 401;
+      else if (req.method === 'POST' && JSON.parse(body).amount === 42) applied++;
+      res.end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const ctx = await request.newContext();
+    t.after(() => ctx.dispose());
+    t.mock.method(runner, 'step', (_, body) => body());
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+      if (name === 'Request details') requests.push(JSON.parse(body));
+    }}));
+    const inline = '?tag=A%20B&token=one', encoded = 'tag=C%2bD&empty=&tag=E+F&token=two';
+    for (const [search, params, expected] of [
+      ['?part=2&part=1&sig=Demo%2B42%3D', undefined, '?part=2&part=1&sig=Demo%2B42%3D'],
+      ['', {page:2,active:true}, '?page=2&active=true'],
+      ['', encoded, '?' + encoded],
+      ['', new URLSearchParams(encoded), '?tag=C%2BD&empty=&tag=E+F&token=two'],
+      [inline, {tag:'C+D', empty:'', token:'<second>'}, '?tag=A+B&token=one&tag=C%2BD&empty=&token=%3Csecond%3E'],
+      [inline, '?' + encoded, inline + '&' + encoded],
+      [inline, new URLSearchParams(encoded), inline + '&tag=C%2BD&empty=&tag=E+F&token=two'],
+      [inline, '?', inline],
+      [inline, new URLSearchParams(), inline],
+    ]) {
+      let tokens = 0;
+      const before = applied;
+      const api = new ApiActions(ctx, {bearerTokenProvider: async () => String(++tokens)});
+      const result = await api.post(base + '/payments' + search, {params, data:{amount:42}, maxRetries:0});
+      assert.deepEqual([result.status(), applied - before, tokens, requests.length], [200,1,2,2], expected);
+      assert.deepEqual(wire, [1,2].map(n => ['POST','/payments' + expected,'Bearer ' + n,'{"amount":42}']));
+      assert.equal(requests[0].operationId, requests[1].operationId);
+      for (const [i, request] of requests.entries()) {
+        assert.equal(request.attempt, i + 1);
+        const query = new URL(wire[i][1], base).searchParams;
+        assert.deepEqual(Object.keys(request.query), [...new Set(query.keys())]);
+        for (const key of Object.keys(request.query)) {
+          const values = query.getAll(key).map(value => key === 'token' ? '***' : value);
+          assert.deepEqual(request.query[key], values.length === 1 ? values[0] : values);
+        }
+      }
+      wire.length = requests.length = 0;
+    }
   });
 
   await t.test('custom params including self-removing serializers cannot authorize a second payment', async t => {

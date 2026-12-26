@@ -7,6 +7,7 @@ import {join, resolve} from 'node:path';
 import {validateConfiguration} from '../lib/project-config.mjs';
 import {validateLocalSource} from '../lib/local-source.mjs';
 import {NATIVE_CLI_PIN} from '../lib/browser/native-cli.mjs';
+import {GENERATION_PLAYWRIGHT} from '../lib/generation/runner-version.mjs';
 import {INSTRUCTION_BLOCK} from '../lib/adoption.mjs';
 import {workflowCases} from '../../harness-tests/fixtures/workflow.mjs';
 import {generationCases} from '../../harness-tests/fixtures/generation.mjs';
@@ -19,6 +20,16 @@ export function checkContracts(root = resolve(import.meta.dirname, '../..')) {
   const examples = json('examples/package.json'), spike = json('scripts/spikes/playwright-cli/package.json');
   for (const pinned of [pkg.dependencies['@playwright/cli'], examples.devDependencies['@playwright/cli'], spike.dependencies['@playwright/cli']]) assert.equal(pinned, NATIVE_CLI_PIN.cli, 'The native CLI pin differs between package manifests.');
   for (const name of ['playwright', 'playwright-core']) assert.equal(lock.packages[`node_modules/${name}`]?.version, NATIVE_CLI_PIN.playwright, 'The locked native Playwright graph differs from the runtime pin.');
+  // Setup installs from the starter lock. Both the CLI and the generation verifier must accept that runner.
+  const starter = json('examples/package-lock.json').packages;
+  const runner = GENERATION_PLAYWRIGHT;
+  assert.match(runner, /^\d+\.\d+\.\d+$/, 'Pin an exact Playwright Test version.');
+  for (const name of ['@playwright/test', 'playwright']) {
+    assert.equal(examples.devDependencies[name], runner);
+    assert.equal(starter[''].devDependencies[name], runner);
+    assert.equal(starter[`node_modules/${name}`].version, runner);
+  }
+  assert.equal((starter['node_modules/playwright/node_modules/playwright-core'] ?? starter['node_modules/playwright-core']).version, runner);
   // A later version can replace this block only if its digest is recorded as released.
   assert(json('scripts/managed-digests.json').instructionBlocks.includes(createHash('sha256').update(INSTRUCTION_BLOCK).digest('hex')),
     'Record the current managed instruction block in scripts/managed-digests.json.');
