@@ -44,7 +44,7 @@ const invoice = await this.ui.clickAndWaitForPopup(this.invoice_button, {
 });
 ```
 
-The predicate must identify a unique destination across redirects and initially blank windows. If identity cannot be established, do not guess. The helper cannot rule out future windows. It leaves unrelated tabs intact, accepts an optional AbortSignal (`signal`) and positive `timeout` in milliseconds (default ACTION_DEFAULT_MS). It observes navigation commit, not application readiness. For non-opener tabs, responses, downloads or URL changes use the appropriate native context/page wait armed before one trigger. Cancel pending supported waits on failure and settle both promises.
+The predicate must identify a unique destination across redirects and initially blank windows. If identity cannot be established, do not guess. Multiple matches observed through click completion fail as ambiguous. The helper cannot rule out later windows. It leaves unrelated tabs intact, accepts an optional AbortSignal (`signal`) and positive `timeout` in milliseconds (default ACTION_DEFAULT_MS). It observes navigation commit, not application readiness. For non-opener tabs, responses, downloads or URL changes use the appropriate native context/page wait armed before one trigger. Cancel pending supported waits on failure and settle both promises.
 
 ## Verify and roll back
 

@@ -54,7 +54,7 @@ export class UiActions {
     timeout?: number;
     signal?: AbortSignal;
   } = {}): Promise<Page> {
-    const start = performance.now();
+    let clickStart: number | undefined;
     return this.perform('Click and wait for popup', async () => {
       const { matchesURL, timeout = ACTION_DEFAULT_MS } = options;
       if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 2_147_483_647)
@@ -63,31 +63,43 @@ export class UiActions {
       const controller = new AbortController();
       const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
       signal.throwIfAborted();
+      let matchCount = 0;
+      // Dispatch on the next microtask so the opener listener is armed first.
+      const click = Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        clickStart = performance.now();
+        return trigger.click({ signal, timeout });
+      });
       const popup = opener.waitForEvent('popup', {
         timeout, signal,
         predicate: async candidate => {
           if (candidate.isClosed()) return false;
-          if (!matchesURL) return true;
-          try {
-            // Competing windows may still be blank. The outer event owns the deadline.
-            const matches = () => candidate.url() !== 'about:blank' && matchesURL(new URL(candidate.url()));
-            if (!matches()) {
-              // A failed navigation in an unrelated tab must not reject the whole operation.
-              await candidate.waitForEvent('framenavigated', {
-                predicate: frame => frame === candidate.mainFrame() && matches(),
-                timeout: 0, signal,
-              });
+          if (matchesURL) {
+            try {
+              // Competing windows may still be blank. The outer event owns the deadline.
+              const matches = () => candidate.url() !== 'about:blank' && matchesURL(new URL(candidate.url()));
+              if (!matches()) {
+                // A failed navigation in an unrelated tab must not reject the whole operation.
+                await candidate.waitForEvent('framenavigated', {
+                  predicate: frame => frame === candidate.mainFrame() && matches(),
+                  timeout: 0, signal,
+                });
+              }
+              if (candidate.isClosed()) return false;
+            } catch (error) {
+              if (candidate.isClosed() || signal.aborted) return false;
+              throw error;
             }
-            return !candidate.isClosed();
-          } catch (error) {
-            if (candidate.isClosed() || signal.aborted) return false;
-            throw error;
           }
+          // Keep observing candidates through click completion, without a grace delay.
+          matchCount++;
+          // Only the action branch should propagate a click failure.
+          return click.then(() => true, () => false);
         },
       });
-      const click = Promise.resolve().then(() => trigger.click({ signal, timeout }));
       try {
         const [opened] = await Promise.all([popup, click]);
+        if (matchCount > 1) throw new Error('Ambiguous popup: multiple matching windows observed');
         if (opened.isClosed()) throw new Error('Popup closed before the click completed');
         return opened;
       } catch (error) {
@@ -99,15 +111,16 @@ export class UiActions {
         controller.abort();
         await Promise.allSettled([popup, click]);
       }
-    }, trigger, start);
+    }, trigger, () => clickStart);
   }
 
   /** Capture once under the caller's step, preserving the native outcome. */
-  private async perform<T>(action: string, run: () => Promise<T>, evidence: Locator | Page, popupStart?: number): Promise<T> {
+  private async perform<T>(action: string, run: () => Promise<T>, evidence: Locator | Page, popupClickStart?: () => number | undefined): Promise<T> {
     let result: T;
     try {
       result = await run();
     } catch (error) {
+      const popupStart = popupClickStart?.();
       const detail = popupStart === undefined ? ''
         : ` after ${Math.round(performance.now() - popupStart)} ms. The click may have taken effect. Reconcile before retrying.`;
       Logger.error('UI', `${action} failed${detail}`);

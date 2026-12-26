@@ -185,6 +185,26 @@ test('popup from one click, then competing opener windows and delayed identity',
   expect(tab.isClosed()).toBe(false);
 });
 
+test('two matching popups observed during the click fail without another dispatch', async ({page, context}) => {
+  await context.route(origin + '/**', route => route.fulfill({body: 'invoice'}));
+  await page.setContent('<button onclick="this.textContent++;window.open()">0</button>');
+  const trigger = page.locator('button');
+  const click = trigger.click.bind(trigger);
+  trigger.click = async options => {
+    const first = page.waitForEvent('popup');
+    await click(options);
+    await (await first).goto(origin + '/invoice');
+    const second = page.waitForEvent('popup');
+    await page.evaluate(() => { window.open(); });
+    await (await second).goto(origin + '/invoice');
+  };
+  await assert.rejects(ui.clickAndWaitForPopup(trigger, {
+    matchesURL: url => url.pathname === '/invoice',
+  }), /ambiguous popup/i);
+  expect(await trigger.textContent()).toBe('1');
+  expect(context.pages()).toHaveLength(3);
+});
+
 test('popup failure, timeout, cancellation and close settle only owned waits', async ({page}) => {
   await page.setContent('<button onclick="this.textContent++">0</button>');
   const button = page.locator('button');
@@ -208,9 +228,18 @@ test('popup failure, timeout, cancellation and close settle only owned waits', a
   await button.evaluate(el => el.removeAttribute('disabled'));
   assert.deepEqual(listeners(), initial);
   const cancelled = AbortSignal.abort(original);
-  await assert.rejects(ui.clickAndWaitForPopup(button, {signal: cancelled}), e => e === original);
+  const errors: string[] = [];
+  const report = console.error;
+  try {
+    console.error = message => errors.push(String(message));
+    await assert.rejects(ui.clickAndWaitForPopup(button, {signal: cancelled}), e => e === original);
+    await assert.rejects(ui.clickAndWaitForPopup(button, {timeout: 0}), RangeError);
+  } finally {
+    console.error = report;
+  }
   expect(await button.textContent()).toBe('1');
-  await assert.rejects(ui.clickAndWaitForPopup(button, {timeout: 0}), RangeError);
+  expect(errors).toHaveLength(2);
+  expect(errors.join(' ')).not.toContain('may have taken effect');
   const controller = new AbortController();
   const pending = assert.rejects(ui.clickAndWaitForPopup(page.locator('#missing'), {signal: controller.signal}));
   controller.abort();
