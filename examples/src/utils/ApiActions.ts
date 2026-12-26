@@ -363,7 +363,8 @@ function submittedUrl(url: string, params: FetchOptions['params'], base?: string
 }
 
 function requestQuery(url: string, params: FetchOptions['params'], redact: boolean) {
-  // A placeholder base exposes relative query fields but can never authorize recovery.
+  // Empty and fragment-only references inherit the context's unobservable base query.
+  if (typeof url !== 'string' || /^[\x00-\x20]*(?:#|$)/.test(url)) return;
   const submitted = submittedUrl(url, params, 'https://example.invalid');
   if (submitted?.search) return reportValue(submitted.searchParams, redact);
 }

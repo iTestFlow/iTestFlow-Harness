@@ -529,6 +529,49 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     ]);
   });
 
+  await t.test('relative requests omit an unknowable inherited query but report explicit queries and paths', async t => {
+    const wire = [], responses = [], reports = [];
+    const server = createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      wire.push([req.method, req.url, req.headers.authorization, body]);
+      res.writeHead(401).end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const inherited = '/payments?tenant=42&view=prior';
+    const ctx = await request.newContext({baseURL:'http://127.0.0.1:' + server.address().port + inherited});
+    t.after(() => ctx.dispose());
+    t.mock.method(runner, 'step', (_, body) => body());
+    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+      if (name === 'Request details') reports.push(JSON.parse(body));
+    }}));
+    let tokens = 0;
+    const api = new ApiActions({async fetch(...args) {
+      const response = await ctx.fetch(...args);
+      responses.push(response);
+      return response;
+    }}, {bearerTokenProvider: async () => String(++tokens)});
+    for (const params of ['view=current', new URLSearchParams('view=current'), {view:'current'}]) {
+      for (const [url, path, query] of [
+        ['', inherited + '&view=current'],
+        ['#receipt', inherited + '&view=current'],
+        ['orders', '/orders?view=current', {view:'current'}],
+        ['?', '/payments?view=current', {view:'current'}],
+        ['?view=first', '/payments?view=first&view=current', {view:['first','current']}],
+      ]) {
+        const before = tokens;
+        const result = await api.post(url, {params, data:{amount:42}, maxRetries:0});
+        assert.deepEqual(wire.splice(0), [['POST', path, 'Bearer ' + (before + 1), '{"amount":42}']]);
+        assert.deepEqual([tokens, responses.length, reports.length, result.status()], [before + 1,1,1,401]);
+        assert.equal(result, responses.pop());
+        const report = reports.pop();
+        if (query) assert.deepEqual(report.query, query);
+        else assert(!('query' in report), JSON.stringify(report.query));
+      }
+    }
+  });
+
   await t.test('a view-only 303 followed by 401 cannot repeat an applied payment or evict its token', async t => {
     const wire = [], requests = [], decisions = [];
     let applied = 0;

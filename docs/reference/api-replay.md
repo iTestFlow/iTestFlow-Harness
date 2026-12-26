@@ -128,6 +128,10 @@ details show the submitted path, per-call headers, authentication source and
 body. Response details show the returned path, headers, HTTP status, standard
 reason, duration and any recovery decision. Paths omit authority, query and
 fragment. Request details show the submitted query separately, before redirects.
+An empty or fragment-only reference can inherit query fields from the context's
+base URL. Playwright exposes no getter for those fields, so Request details
+omit the entire query in these cases, even with separate `params`. A relative path
+or explicit query replaces the base query and can be reported normally.
 Playwright 1.66.1 appends object, encoded string and `URLSearchParams` values
 to existing query fields. Object params can re-encode the original query
 (for example, `%20` becomes `+`). An encoded string keeps existing escapes,
