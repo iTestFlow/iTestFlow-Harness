@@ -1,3 +1,4 @@
+import {copyUiActions} from './fixtures/example-dependencies.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync} from 'node:fs';
@@ -18,10 +19,7 @@ test('search-first POM preserves exact identities, observed scope and pagination
   symlinkSync(join(roots.packageRoot, 'examples/node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   const facade = join(root, 'src/utils/Expects.ts'); mkdirSync(dirname(facade), {recursive: true});
   cpSync(join(roots.packageRoot, 'examples/src/utils/Expects.ts'), facade);
-  for (const file of ['utils/UiActions.ts', 'utils/UiScreenshot.ts', 'utils/ScreenshotImage.ts', 'config/reporting.ts'])
-    cpSync(join(roots.packageRoot, 'examples/src', file), join(root, 'src', file));
-  cpSync(join(roots.packageRoot, 'examples/src/utils/Logger.ts'), join(root, 'src/utils/Logger.ts'));
-  cpSync(join(roots.packageRoot, 'examples/src/config/logging.ts'), join(root, 'src/config/logging.ts'));
+  copyUiActions(root, roots.packageRoot);
   writeFileSync(join(root, 'package.json'), '{"type":"module"}');
   const app = await listSearchFixture(); t.after(() => app.close());
   const cli = join(root, 'node_modules/@playwright/test/cli.js');

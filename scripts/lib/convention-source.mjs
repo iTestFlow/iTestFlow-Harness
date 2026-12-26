@@ -226,6 +226,17 @@ export function pageNavigationFindings(text, {spec = false} = {}) {
     }
     index = end;
   }
+  // A copied or custom facade may still support older calls. Warn only on starter-shaped pages.
+  if (tokens.some((t, i) => t.value === 'new' && tokens[i + 1]?.value === 'UiActions')) {
+    const retired = new Set(['gotoInteractive', 'selectReactOption', 'selectCustomRadioUntilEnabled', 'typeUntilEnabled',
+      'clickUntilRevealed', 'keyOtpUntilVerifyEnabled', 'keyFormattedUntilEnabled', 'retryUntilSucceeded',
+      'pressEnterUntilRevealed', 'typeUntilValueSticks', 'clickUntilPageOpens']);
+    for (const {token} of gotos) if (token.value === 'page') add('ui-action-migration', token);
+    tokens.forEach((token, i) => {
+      if (retired.has(token.value) && tokens[i - 2]?.value === 'ui' && tokens[i - 1]?.value === '.'
+        && tokens[i + 1]?.value === '(') add('ui-action-migration', token);
+    });
+  }
   for (const call of gotos) {
     if (!navigations.some(navigation => call.index > navigation.bodyStart && call.index < navigation.bodyEnd)) add('page-goto-owner', call.token);
   }

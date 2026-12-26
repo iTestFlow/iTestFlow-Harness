@@ -84,6 +84,7 @@ const cases=[
  ['no-goto-in-spec',spec,'await page.goto(configuredUrl);','await examplePage.navigate();'],
  ['page-navigation-action',page,"export class ExamplePage { readonly page: Page; readonly url = '/example'; }","export class ExamplePage { readonly page: Page; readonly url = '/example'; async navigate() {} }"],
  ['page-navigation-url',page,"export class ExamplePage { readonly page: Page; async navigate() { await this.page.goto('/example'); } }","export class ExamplePage { readonly page: Page; readonly url = '/example'; async navigate() { await this.page.goto(this.url); } }"],
+ ['ui-action-migration',page,"const ui = new UiActions(); await ui.gotoInteractive(page, url);","const ui = new UiActions(); await ui.goto(page, url);"],
  ['page-goto-owner',page,"export class ExamplePage { readonly page: Page; readonly url = '/example'; async open() { await this.page.goto(this.url); } }","export class ExamplePage { readonly page: Page; readonly url = '/example'; async navigate() { await this.page.goto(this.url); } }"],
  ['no-raw-request-in-spec',spec,'request.patch("/record");','await api.updateRecord();'],
  ['no-id-engine-prefix',page,'page.locator("id=submit");','page.locator("#submit");'],
@@ -112,7 +113,7 @@ const cases=[
 
 test('fixtures cover every registered rule exactly once',()=>{
  const r=spawnSync(process.execPath,[checker,'--list-rules'],{encoding:'utf8'});assert.equal(r.status,0);
- assert.deepEqual(cases.map(c=>c[0]).sort(),Object.values(JSON.parse(r.stdout)).flat().sort());assert.equal(cases.length,38);
+ assert.deepEqual(cases.map(c=>c[0]).sort(),Object.values(JSON.parse(r.stdout)).flat().sort());assert.equal(cases.length,39);
 });
 
 const navigationRules = new Set(['no-goto-in-spec', 'page-navigation-action', 'page-navigation-url', 'page-goto-owner']);

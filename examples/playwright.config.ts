@@ -25,7 +25,7 @@ export default defineConfig({
   timeout: TEST_DEFAULT_MS,
   /* Assertion budget for slow environments — the de-facto 30s tier (2026-09-08 timeout
    * ruling). An inline { timeout } on an assertion now means: this spot deviates
-   * deliberately (hotspots above it; utils retry-ladder budgets below it). */
+   * deliberately (hotspots above it). */
   expect: { timeout: EXPECT_DEFAULT_MS },
   /* Run tests in files in parallel */
   fullyParallel: true,

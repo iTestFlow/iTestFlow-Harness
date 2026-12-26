@@ -234,7 +234,10 @@ test('restore on a fresh project removes what setup created instead of running n
  assert(result.starter.includes('src/utils/DbActions.ts'));
  assert(result.starter.includes('src/utils/Logger.ts'));
  assert(result.starter.includes('src/config/logging.ts'));
- assert(result.starter.includes('src/utils/UiActions.ts'));
+ const ui='src/utils/UiActions.ts';
+ assert(result.starter.includes(ui));
+ assert.deepEqual(readFileSync(join(root,ui)),readFileSync(join(packageRoot,'examples',ui)));
+ assert.match(readFileSync(join(root,ui),'utf8'),/clickAndWaitForPopup/);
  const config = readFileSync(join(root,'playwright.config.ts'),'utf8');
  assert.equal((config.match(/\.\/src\/utils\/AllureReport\.ts/g) ?? []).length, 1);
  assert(!config.includes("['allure-playwright'"));
@@ -242,7 +245,7 @@ test('restore on a fresh project removes what setup created instead of running n
  assert.deepEqual(npm.calls,[]);assert.deepEqual(readdirSync(root),[archiveName]);
 });
 
-test('API guidance upgrades independently of customized consumer code and survives interrupted setup and rollback',t=>{
+test('API and UI guidance upgrade independently of customized consumer code and survives interrupted setup and rollback',t=>{
  const root=project(t),previous='5.1.0',oldFile='.harness/vendor/previous-'+previous+'.tgz';
  const old=archive(join(root,oldFile),{name:'playwright-pom-harness',version:previous});
  const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.66.1','playwright-pom-harness':'file:'+oldFile}});
@@ -254,15 +257,22 @@ test('API guidance upgrades independently of customized consumer code and surviv
  const read=file=>readFileSync(join(root,file),'utf8');
  const shipped=file=>readFileSync(join(packageRoot,'examples',file),'utf8');
  const original=shipped(helper);
+ const ui='src/utils/UiActions.ts',timing='src/config/timeouts.ts';
+ const ownedUi='export class UiActions { gotoInteractive() { return "custom"; } }';
+ const ownedTiming='export const ACTION_DEFAULT_MS = 7000;';
+ put(root,ui,ownedUi);put(root,timing,ownedTiming);
+ function checkOwnedUi() {
+  assert.equal(read(ui),ownedUi);assert.equal(read(timing),ownedTiming);
+ }
  put(root,'package.json',manifest);put(root,'package-lock.json',lock);put(root,helper,legacy);put(root,'src/utils/Logger.ts',shipped('src/utils/Logger.ts'));put(root,config,settings);
  archive(join(root,archiveName));
  const interrupted=setup(root,{handoff:()=>({status:'FAILED',stops:['interrupted after install']})});
- assert.equal(interrupted.status,'FAILED',JSON.stringify(interrupted.stops));assert.equal(read(helper),legacy);
+ assert.equal(interrupted.status,'FAILED',JSON.stringify(interrupted.stops));assert.equal(read(helper),legacy);checkOwnedUi();
  assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
  assert.equal(read('package-lock.json'),lock);
  const upgraded=setup(root);
  assert.equal(upgraded.status,'DONE',JSON.stringify(upgraded.stops));assert.equal(upgraded.previousVersion,previous);
- assert.equal(read(helper),legacy);assert.equal(read(config),settings);
+ assert.equal(read(helper),legacy);assert.equal(read(config),settings);checkOwnedUi();
  const deps=join(packageRoot,'examples/node_modules');
  for(const name of ['@types','@playwright','playwright','playwright-core']) {
   symlinkSync(join(deps,name),join(root,'node_modules',name),process.platform==='win32'?'junction':'dir');
@@ -296,10 +306,10 @@ test('API guidance upgrades independently of customized consumer code and surviv
  put(root,helper,custom+original);put(root,'src/utils/Logger.ts',shipped('src/utils/Logger.ts'));
  exercise(true);
  assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
- assert.equal(read('package-lock.json'),lock);assert.equal(read(helper),custom+original);assert.equal(read(config),settings);
+ assert.equal(read('package-lock.json'),lock);assert.equal(read(helper),custom+original);assert.equal(read(config),settings);checkOwnedUi();
  assert.equal(setup(root).status,'DONE');
  assert.deepEqual(configureInstalled({projectRoot:root,skipBrowsers:true,packageRoot}).changed,[]);
- assert.equal(read(helper),custom+original);assert.equal(read(config),settings);
+ assert.equal(read(helper),custom+original);assert.equal(read(config),settings);checkOwnedUi();
  assert.equal(shipped(helper),original);
 });
 

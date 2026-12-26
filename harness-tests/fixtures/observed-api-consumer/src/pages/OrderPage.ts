@@ -1,3 +1,4 @@
+import { UiActions } from '../utils/UiActions.js';
 import {type Page, type Locator} from '@playwright/test';
 import {step} from 'allure-js-commons';
 import {expectToHaveText} from '../utils/Expects';
@@ -5,6 +6,8 @@ import {expectToHaveText} from '../utils/Expects';
 export class OrderPage {
   readonly page: Page;
   readonly url = '/orders';
+
+  private readonly ui = new UiActions();
 
   // Locators
   private readonly submit_button: Locator;
@@ -22,13 +25,13 @@ export class OrderPage {
 
   async navigate(orderId: string): Promise<void> {
     await step(`Navigate to order: ${orderId}`, async () => {
-      await this.page.goto(`${this.url}/${encodeURIComponent(orderId)}`);
+      await this.ui.goto(this.page, `${this.url}/${encodeURIComponent(orderId)}`);
     });
   }
 
   async submitOrder(): Promise<void> {
     await step('Submit the draft order', async () => {
-      await this.submit_button.click();
+      await this.ui.click(this.submit_button);
     });
   }
 

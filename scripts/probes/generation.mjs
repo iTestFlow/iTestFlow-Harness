@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Owned live M13 proof. Pauses for an actual independent review artifact before running generated tests.
+import {copyUiActions} from '../../harness-tests/fixtures/example-dependencies.mjs';
 import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, cpSync, symlinkSync, writeFileSync, readFileSync, existsSync, realpathSync, readdirSync} from 'node:fs';
 import {join, dirname, resolve} from 'node:path';
@@ -84,8 +85,9 @@ try {
     execFileSync('icacls', [projectRoot, '/inheritance:r', '/grant:r', `${owner}:(OI)(CI)F`], {stdio: 'pipe', windowsHide: true});
   }
   cpSync(join(packageRoot, 'harness-tests/fixtures/generation-consumer'), projectRoot, {recursive: true});
+  copyUiActions(projectRoot, packageRoot);
   const dependencies = {}, versions = {};
-  for (const name of ['@playwright/test', 'playwright', 'playwright-core', 'allure-js-commons', '@types/node', 'typescript', ...(reporting ? ['allure-playwright', 'allure'] : [])]) {
+  for (const name of ['@playwright/test', 'playwright', 'playwright-core', 'allure-js-commons', '@types/node', '@types/pngjs', 'pngjs', '@napi-rs/canvas', 'typescript', ...(reporting ? ['allure-playwright', 'allure'] : [])]) {
     const target = join(projectRoot, 'node_modules', name); mkdirSync(dirname(target), {recursive: true});
     const source = join(packageRoot, 'examples/node_modules', name);
     if (!existsSync(target)) symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir');

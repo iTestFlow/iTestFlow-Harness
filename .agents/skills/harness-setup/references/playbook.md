@@ -1,5 +1,7 @@
 # Harness setup — playbook
 
+Review copied UI helpers and offer selective migration with permission. Preserve customized files. See [UI migration](../../../../docs/reference/ui-readiness.md).
+
 The harness ships as a versioned release archive. `setup` installs it as an exact
 development dependency, committed under `.harness/vendor/`, so teammates and CI get it
 from `npm ci`. Skills reach Claude and Codex through links in `.claude/skills/` and

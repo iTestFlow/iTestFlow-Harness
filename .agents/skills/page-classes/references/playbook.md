@@ -92,7 +92,7 @@ readonly url: string = `${applications.app.url}/login`;
 ...
 async navigate(): Promise<void> {
   await step(`Navigate to Login Page`, async () => {
-    await this.page.goto(this.url);
+    await this.ui.goto(this.page, this.url);
   });
 }
 ```
@@ -115,7 +115,7 @@ readonly url: string = `${applications.app.url}/records`;
 ...
 async navigate(recordId: string): Promise<void> {
   await step(`Navigate to record ${recordId}`, async () => {
-    await this.page.goto(`${this.url}/${encodeURIComponent(recordId)}`);
+    await this.ui.goto(this.page, `${this.url}/${encodeURIComponent(recordId)}`);
   });
 }
 ```
@@ -126,6 +126,8 @@ step. Constructors only initialize (practice 4); arrival, redirects and missing/
 record outcomes are checked separately in `verify*` methods. A supported route that
 requires authentication is still directly routable: preserve authentication/data
 prerequisites and existing page/context ownership before calling `navigate()`.
+
+Generate `this.ui.goto(this.page, this.url)` using a page-owned UiActions instance. Its DOMContentLoaded default does not establish hydration. Add only verified app readiness. Preserve existing consumer navigation conventions.
 
 `page.goto()` and `ui.goto()` belong only inside the owning navigation action, never in a spec,
 hook, constructor, another action, or validation. A direct-entry step calls that page's

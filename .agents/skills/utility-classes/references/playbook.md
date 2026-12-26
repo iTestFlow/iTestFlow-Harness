@@ -408,8 +408,14 @@ checks, selections, navigation and locator waits. Pass the page-owned locator or
 and native Playwright options. Eligible calls attach a screenshot inside the existing
 Allure step. The facade logs the action name and outcome only. Successful actions
 log with `UI_CONSOLE_LOGS=true`, and failures log once before the original error
-propagates. The bounded widget helpers use the same class. They log a single outcome
-for the whole helper, with one warning if they exhaust their attempts and return.
+propagates.
+Use one dispatch, then observe. Never replay an unknown effect, Enter, payment or
+OTP because acknowledgement is missing. Require fresh identity in the owning
+validation and reconcile uncertain effects. Required waits fail where they occur.
+Only recover a proven harmless reset with finite attempts and one remaining budget.
+For competing windows use `ui.clickAndWaitForPopup(trigger, {matchesURL})`.
+See [UI migration and widget patterns](../../../../docs/reference/ui-readiness.md)
+for committed values, setup state, event identity and removed helpers.
 
 Not every technical concern needs the full `<Noun>Actions` contract (practice 13) —
 `Expects.ts`'s plain-function-export style (practice 18) is also canon for a narrower

@@ -7,7 +7,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {setTimeout as pause} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
 import {observedApiFixture, observedApiSentinels} from '../../harness-tests/fixtures/observed-api-app.mjs';
-import {linkExampleDependencies} from '../../harness-tests/fixtures/example-dependencies.mjs';
+import {copyUiActions, linkExampleDependencies} from '../../harness-tests/fixtures/example-dependencies.mjs';
 import {packageRoot, consumerRoots} from '../lib/consumer-paths.mjs';
 import {realFuture, within} from '../lib/skill-roots.mjs';
 
@@ -39,9 +39,8 @@ if (process.argv[2]) mkdirSync(destination, {recursive: false});
 const projectRoot = realpathSync.native(destination);
 consumerRoots(projectRoot, packageRoot); protect(projectRoot);
 cpSync(join(packageRoot, 'harness-tests/fixtures/observed-api-consumer'), projectRoot, {recursive: true});
-for (const file of ['utils/ApiActions.ts', 'utils/Logger.ts', 'config/logging.ts']) {
-  cpSync(join(packageRoot, 'examples/src', file), join(projectRoot, 'src', file));
-}
+copyUiActions(projectRoot, packageRoot);
+cpSync(join(packageRoot, 'examples/src/utils/ApiActions.ts'), join(projectRoot, 'src/utils/ApiActions.ts'));
 linkExampleDependencies(projectRoot, packageRoot);
 writeFileSync(join(projectRoot, 'package.json'), JSON.stringify({name: 'observed-api-proof', private: true, type: 'module'}));
 writeFileSync(join(projectRoot, 'tsconfig.json'), JSON.stringify({compilerOptions: {target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', strict: true, noEmit: true, esModuleInterop: true, resolveJsonModule: true, skipLibCheck: true, types: ['node']}, include: ['src/**/*.ts', 'tests/**/*.ts', 'playwright.config.ts']}));

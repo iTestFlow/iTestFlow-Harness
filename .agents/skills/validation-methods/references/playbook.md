@@ -1,5 +1,7 @@
 # Validation Methods — Playbook
 
+For consequential UI flows verify a fresh operation-specific result through Expects. Never retry the trigger inside a validation. See [UI migration](../../../../docs/reference/ui-readiness.md).
+
 Numbered practices for validation methods in `pages/`, `apis/`, and `dbs/` classes.
 All examples are quoted from this repository, except those marked *(illustrative counterexample)* —
 quoted verbatim from the legacy practice repo as patterns to migrate away from. Seed ✅ examples are shown in the 2026-09-08 Expects-wrapper grammar (§13) — generation pattern-matches on them. Shared law:
