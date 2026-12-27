@@ -15,6 +15,21 @@ function fixture(t) {
 }
 function findings(result) { assert.notEqual(result.status,2,result.stderr);const data=JSON.parse(result.stdout);assert(data.files>0);assert(data.ruleApplications>0);return [...data.fresh,...data.freshWarn]; }
 const spec='tests/ExampleTests.spec.ts', page='src/pages/ExamplePage.ts';
+test('utility hard waits fail while deadlines, polling and timer cleanup remain legal', t => {
+ const f=fixture(t), file='src/utils/Actions.ts';
+ f.put(file, 'await page.waitForTimeout(500);');
+ const result=f.run();
+ assert.equal(result.status,1);
+ assert(findings(result).some(item=>item.rule==='no-wait-timeout'));
+ f.put(file, `// page.waitForTimeout(100)
+ declare function waitForTimeout(value: number): void;
+ const example = 'page.waitForTimeout(500)';
+ const timer = setTimeout(() => controller.abort(), ACTION_DEFAULT_MS);
+ try { await expect.poll(readStatus, {timeout: remaining(), intervals: [100,250]}).toBe('ready'); }
+ finally { clearTimeout(timer); }`);
+ assert.equal(f.run().status,0);
+});
+
 test('role, label and test ID calls warn only in action and validation bodies', t => {
  const f=fixture(t);
  for(const banner of ['Actions','Validations']) {

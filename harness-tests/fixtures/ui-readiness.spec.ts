@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { test, expect, type Locator } from '@playwright/test';
 import { UiActions } from './src/utils/UiActions';
 import { expectToHaveText } from './src/utils/Expects';
+import { ACTION_DEFAULT_MS, TEST_DEFAULT_MS } from './src/config/timeouts';
 
 const ui = new UiActions();
 test('starter public facade and ordinary native delegation', async ({page}) => {
   expect(Object.getOwnPropertyNames(UiActions.prototype).filter(key => !['constructor', 'perform'].includes(key)).sort())
-    .toEqual(['check', 'click', 'clickAndWaitForPopup', 'fill', 'goto', 'press', 'pressSequentially', 'selectOption', 'waitFor']);
+    .toEqual(['check', 'click', 'clickAndWaitForPopup', 'ensureExpanded', 'fill', 'goto', 'press', 'pressSequentially', 'selectOption', 'waitFor']);
   const field = page.locator('input');
   const calls: string[] = [];
   field.waitFor = async () => { throw new Error('unexpected readiness gate'); };
@@ -88,25 +89,115 @@ test('a payment or Enter dispatch has one effect even with missing or stale conf
   }
 });
 
-test('setup observes known state, explicit toggle always runs, selection requires committed control value', async ({page}) => {
+test('disclosure setup is state-based while explicit interactions always dispatch', async ({page}) => {
   await page.setContent(`<button aria-expanded="true" onclick="this.textContent++;this.setAttribute('aria-expanded',String(this.getAttribute('aria-expanded')!=='true'))">0</button>
-    <div>Paris</div><section><input><span role="option">Paris</span><output>Rome</output></section>`);
+    <section>Details</section>`);
   const toggle = page.locator('button');
-  async function expand() {
-    const state = await toggle.getAttribute('aria-expanded');
-    if (state === 'true') return;
-    if (state !== 'false') throw new Error('Unknown state');
-    await ui.click(toggle);
-    await ui.waitFor(page.locator('[aria-expanded=true]'));
-  }
-  await expand();
+  const panel = page.locator('section');
+  await ui.ensureExpanded(toggle, panel);
   expect(await toggle.textContent()).toBe('0');
   await ui.click(toggle);
   expect(await toggle.getAttribute('aria-expanded')).toBe('false');
-  await expand();
-  await toggle.evaluate(el => el.removeAttribute('aria-expanded'));
-  await assert.rejects(expand(), /Unknown state/);
+  await ui.ensureExpanded(toggle, panel);
   expect(await toggle.textContent()).toBe('2');
+});
+
+test('delayed panel and delayed state resolve on their own signals', async ({page}) => {
+  for (const initial of ['true', 'false']) {
+    await page.setContent(`<button aria-expanded="${initial}" onclick="this.textContent++">0</button><section hidden>Details</section>`);
+    const toggle = page.locator('button');
+    const panel = page.locator('section');
+    const wait = panel.waitFor.bind(panel);
+    let observations = 0;
+    panel.waitFor = async options => {
+      observations++;
+      await Promise.all([wait(options), panel.evaluate(el => el.removeAttribute('hidden'))]);
+      await toggle.evaluate(el => el.setAttribute('aria-expanded', 'true'));
+    };
+    await ui.ensureExpanded(toggle, panel);
+    expect(observations).toBe(1);
+    expect(await toggle.textContent()).toBe(initial === 'true' ? '0' : '1');
+  }
+});
+
+test('panel re-render during expansion resumes observation without another click', async ({page}) => {
+  await page.setContent('<button aria-expanded="false" onclick="this.textContent++">0</button><section>Details</section>');
+  const toggle = page.locator('button');
+  const panel = page.locator('section');
+  const wait = panel.waitFor.bind(panel);
+  let observations = 0;
+  panel.waitFor = async options => {
+    if (++observations === 1) {
+      await wait(options);
+      await page.evaluate(() => {
+        document.querySelector('section')?.setAttribute('hidden', '');
+        document.querySelector('button')?.setAttribute('aria-expanded', 'true');
+      });
+    } else {
+      await Promise.all([wait(options), panel.evaluate(el => el.removeAttribute('hidden'))]);
+    }
+  };
+  await ui.ensureExpanded(toggle, panel);
+  expect(await toggle.textContent()).toBe('1');
+  expect(await panel.isVisible()).toBe(true);
+});
+
+test('invalid and ambiguous disclosure inputs fail before dispatch', async ({page}) => {
+  await page.setContent('<button onclick="this.textContent++">0</button><button aria-expanded="true">Other</button><section></section><section></section>');
+  const toggle = page.locator('button[onclick]');
+  const panel = page.locator('section');
+  await assert.rejects(ui.ensureExpanded(toggle, panel), /initialized toggle/);
+  await toggle.evaluate(el => el.setAttribute('aria-expanded', 'pending'));
+  await assert.rejects(ui.ensureExpanded(toggle, panel), /initialized toggle/);
+  await assert.rejects(ui.ensureExpanded(page.locator('button'), panel), /strict mode violation/);
+  await toggle.evaluate(el => el.setAttribute('aria-expanded', 'false'));
+  await assert.rejects(ui.ensureExpanded(toggle, panel), /strict mode violation/);
+  expect(await toggle.textContent()).toBe('0');
+});
+
+test('missing panel and unconfirmed toggle cannot borrow unrelated state or replay', async ({page}) => {
+  test.setTimeout(TEST_DEFAULT_MS);
+  await page.setContent(`<button id="open" aria-expanded="true" onclick="this.textContent++">0</button>
+    <button id="closed" aria-expanded="false" onclick="this.textContent++">0</button>
+    <section>Visible</section><section hidden>Missing</section>`);
+  const open = page.locator('#open');
+  const closed = page.locator('#closed');
+  await Promise.all([
+    assert.rejects(ui.ensureExpanded(open, page.locator('section[hidden]')), /Timeout/),
+    assert.rejects(ui.ensureExpanded(closed, page.getByText('Visible')), /Probe disclosure expansion|action budget/),
+  ]);
+  expect(await open.textContent()).toBe('0');
+  expect(await closed.textContent()).toBe('1');
+});
+
+test('expansion shares one budget and preserves a terminal native failure', async ({page}) => {
+  await page.setContent('<button aria-expanded="false">Open</button><section hidden></section>');
+  const toggle = page.locator('button');
+  const panel = page.locator('section');
+  const original = new Error('terminal click failure');
+  let calls = 0;
+  toggle.click = async () => { calls++; throw original; };
+  await assert.rejects(ui.ensureExpanded(toggle, panel), e => e === original);
+  expect(calls).toBe(1);
+  const actual = page.locator('button');
+  let clickBudget = 0;
+  actual.click = async options => {
+    clickBudget = options?.timeout ?? 0;
+    await toggle.evaluate(el => new Promise<void>(resolve => requestAnimationFrame(() => {
+      el.setAttribute('aria-expanded', 'true');
+      resolve();
+    })));
+  };
+  panel.waitFor = async options => {
+    assert(clickBudget > 0 && clickBudget <= ACTION_DEFAULT_MS);
+    assert(options?.timeout && options.timeout <= clickBudget && options.timeout < ACTION_DEFAULT_MS);
+    throw original;
+  };
+  await assert.rejects(ui.ensureExpanded(actual, panel), e => e === original);
+});
+
+test('selection requires committed control value', async ({page}) => {
+  await page.setContent('<div>Paris</div><section><input><span role="option">Paris</span><output>Rome</output></section>');
   const city = page.locator('section');
   await ui.fill(city.locator('input'), 'Paris');
   await ui.click(city.getByRole('option'));

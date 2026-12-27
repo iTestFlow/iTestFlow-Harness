@@ -318,6 +318,9 @@ Use native selectOption for selects, ui.check for checkboxes/radios and native
 locator.uncheck for checkboxes. Checked-state idempotence does not authorize
 business replay. Omit redundant visibility/enabled waits. Keyboard actions lack
 click actionability checks. Wait only for proven readiness (waitFor defaults visible).
+For initialized aria-expanded setup use `ui.ensureExpanded(toggle, panel)`.
+For a transition under test click explicitly and verify separately. Keep actions
+straight-line and unsupported widget branching in consumer utilities.
 For widgets and consequential actions use [utility practice 19](../../utility-classes/references/playbook.md#19-ui-actions-and-lighter-weight-facades).
 
 No inline locators inside action bodies — `selectCountry` (practice 2) hides

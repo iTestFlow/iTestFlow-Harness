@@ -390,6 +390,7 @@ export function consumerConventionFindings(text, {business = false} = {}) {
   }
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index], previous = tokens[index - 1], next = tokens[index + 1];
+    if (token.kind === 'identifier' && token.value === 'waitForTimeout' && previous?.value === '.' && next?.value === '(') add('no-wait-timeout', token);
     if (factories.has(token.value) && next?.value === '(' && previous?.value === '=' && tokens[index - 2]?.kind === 'identifier') requires.add(tokens[index - 2].value);
     if (requires.has(token.value) && next?.value === '(' && tokens[index + 2]?.kind === 'string' && privateModule(tokens[index + 2].value)) add('playwright-private-api', token);
     if ((token.kind === 'identifier' && previous?.value === '.' || token.kind === 'string' && previous?.value === '[') && ['_addStep', '_instrumentation', '_currentTestInfo'].includes(token.value)) add('playwright-private-api', token);

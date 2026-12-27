@@ -1,4 +1,4 @@
-import { errors, type Locator, type Page } from '@playwright/test';
+import { errors, expect, type Locator, type Page } from '@playwright/test';
 import { ACTION_DEFAULT_MS } from '../config/timeouts.js';
 import { infoEnabled, loggingDefaults } from '../config/logging.js';
 import { Logger } from './Logger.js';
@@ -46,6 +46,30 @@ export class UiActions {
   /** Waits for a locator with Playwright's options. */
   waitFor(locator: Locator, ...args: Parameters<Locator['waitFor']>): ReturnType<Locator['waitFor']> {
     return this.perform('Wait for element', () => locator.waitFor(...args), locator);
+  }
+
+  /** Establish an initialized disclosure for setup only. Never skip a transition under test. */
+  ensureExpanded(toggle: Locator, panel: Locator): Promise<void> {
+    return this.perform('Ensure expanded', async () => {
+      const deadline = performance.now() + ACTION_DEFAULT_MS;
+      const remaining = () => {
+        const timeout = Math.ceil(deadline - performance.now());
+        if (timeout <= 0) throw new errors.TimeoutError('Expansion exceeded the action budget');
+        return timeout;
+      };
+      const state = await toggle.getAttribute('aria-expanded', { timeout: remaining() });
+      if (state !== 'true' && state !== 'false')
+        throw new Error('Expected an initialized toggle with aria-expanded="true" or "false"');
+      // isVisible checks strictness without waiting for a collapsed panel to exist.
+      const visible = await panel.isVisible();
+      if (state === 'true' && visible) return;
+      if (state === 'false') await toggle.click({ timeout: remaining() });
+      // A panel can be replaced while its toggle is updating. Re-observe only.
+      do {
+        await panel.waitFor({ timeout: remaining() });
+        await expect(toggle, 'Probe disclosure expansion').toHaveAttribute('aria-expanded', 'true', { timeout: remaining() });
+      } while (!await panel.isVisible());
+    }, toggle);
   }
 
   /** Click once. Supply a unique URL predicate if the opener can create competing windows. */

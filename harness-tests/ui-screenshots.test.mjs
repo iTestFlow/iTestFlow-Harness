@@ -103,7 +103,7 @@ test('UI screenshots reach the matching report step and the native failure repor
     const {mode, area, annotated} = project.metadata.screenshots;
     const stepImages = images.filter(i => /^(Action|Assertion) (passed|failed)/.test(i.name));
     const distinct = name === 'passing distinct actions';
-    const expected = distinct ? (mode === 'always-on' ? 2 : 0) : passing ? {'only-on-failure': 0, 'on-expect': 2, 'always-on': 4}[mode] : 1;
+    const expected = distinct ? (mode === 'always-on' ? 2 : 0) : passing ? {'only-on-failure': 0, 'on-expect': 2, 'always-on': 5}[mode] : 1;
     assert.equal(stepImages.length, expected);
     assert.equal(images.filter(i => i.name === 'screenshot').length, passing ? 0 : 1);
     assert.equal(images.length, expected + Number(!passing) + Number(collection));

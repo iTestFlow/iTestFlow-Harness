@@ -6,11 +6,12 @@ import {UiActions} from './src/utils/UiActions';
 const ui = new UiActions();
 
 test('passing action and two checks', async ({page}) => {
-  await page.setContent('<main style="height:800px"><input aria-label="Order number"><button>Ready</button></main>');
+  await page.setContent('<main style="height:800px"><input aria-label="Order number"><button aria-expanded="true">Ready</button><section>Order</section></main>');
   const button = page.getByRole('button');
   const value = await step('Open order', async () => {
     await ui.fill(page.getByRole('textbox'), 'ORD-100');
     await ui.click(button);
+    await ui.ensureExpanded(button, page.locator('section'));
     return 17;
   });
   expect(value).toBe(17);

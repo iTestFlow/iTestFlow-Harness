@@ -403,6 +403,16 @@ Contract:
 
 ## 19. UI actions and lighter-weight facades
 
+Across tests, pages, components, API/DB services and utilities, proceed on the
+first satisfied condition and fail within budget. Prefer native actionability,
+web-first Expects, native events, verified readiness, then bounded read-only
+polling. Inherit configured defaults, use SLOW_SURFACE_MS for measured slow
+surfaces and share one remaining deadline across multi-step operations.
+Never hide stabilization sleeps in helpers. Review sleep calls, timer promises
+and typing delays for evidence of a real elapsed-time contract or widget cadence.
+Keep polling intervals, cancellation, cleanup and reporting safeguards. Prefer
+Playwright Clock for supported browser time contracts. Backend time is separate.
+
 Use `UiActions` in page objects for clicks, fills, sequential typing, key presses,
 checks, selections, navigation and locator waits. Pass the page-owned locator or page
 and native Playwright options. Eligible calls attach a screenshot inside the existing

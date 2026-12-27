@@ -2,6 +2,8 @@
 
 This is a breaking change for projects adopting the new starter. Setup leaves copied files and configuration under your control. Inventory imports and callers first. Compare your copy with [UiActions](../../examples/src/utils/UiActions.ts) and its logging, screenshot and timing imports. Use the supported Playwright 1.66.1 runner. Keep compatible custom conventions, or merge reviewed changes with permission. Migrate callers and the methods they depend on together. There are no permanent old aliases.
 
+The ten starter methods are `goto`, `click`, `fill`, `check`, `selectOption`, `press`, `pressSequentially`, `waitFor`, `ensureExpanded` and `clickAndWaitForPopup`.
+
 ## Navigation and ordinary actions
 
 Native page.goto and the previous wrapper default to load. The new wrapper returns the native Response or null at DOMContentLoaded by default, even with an unrelated resource outstanding. Screenshot capture may add time. Pass native options including timeout, signal, referer and explicit milestones as needed. A missed milestone fails at navigation.
@@ -29,7 +31,7 @@ Examples below are page method excerpts with existing locators. Await calls in b
 | --- | --- | --- |
 | `ui.retryUntilSucceeded(send, probe, 4)` | `ui.click(sendButton)` then `ui.waitFor(currentRequest)` | Dispatch once, identify a fresh result. |
 | `ui.pressEnterUntilRevealed(field, target)` | `ui.press(field, 'Enter')` then `ui.waitFor(currentReceipt)` | Never submit again on missing confirmation. |
-| `ui.clickUntilRevealed(toggle, panel)` | `ui.click(toggle)` then `ui.waitFor(panel)` | Explicit interaction always executes. For setup only, first read the established expanded state. True means zero clicks, false means one and observe, unknown means fail before acting. |
+| `ui.clickUntilRevealed(toggle, panel)` | `ui.ensureExpanded(toggle, panel)` | Setup only. Supply the matching initialized ARIA toggle and panel. Expanded waits for visibility without clicking. Collapsed clicks once and requires both signals within one action budget. Invalid or missing state fails before dispatch. |
 | `ui.selectReactOption(page, search, value, text)` | `ui.fill(search, value)` then `ui.click(cityOption)` | Scope option and committed value to the component. Validate the selected chip/value through Expects, never a suggestion or matching text elsewhere. |
 | `ui.selectCustomRadioUntilEnabled(radio, gate)` | `ui.check(radio)` or `ui.click(visibleLabel)` | Choose the actual control once. No forced fallback. A following ordinary click already waits for enabled. |
 | `ui.typeUntilEnabled(field, value, gate)` | `ui.fill(field, value)` | Use per-key entry only if needed. Page owns any separate gate. |
@@ -37,6 +39,17 @@ Examples below are page method excerpts with existing locators. Await calls in b
 | `ui.typeUntilValueSticks(field, value)` | `ui.fill(field, value)` then check the committed value | Only a proven harmless reset permits local bounded re-entry. Share one deadline across attempts, stop on terminal errors and fail at exhaustion. |
 | `ui.keyOtpUntilVerifyEnabled(first, init, code, verify)` | `ui.pressSequentially(codeField, code)` | Wait for real initialization. Map digits per widget. Click verify once only in manual mode. Auto-submit entry is consequential. |
 | `ui.clickUntilPageOpens(context, trigger)` | `const invoice = await ui.clickAndWaitForPopup(trigger)` | Native Page for a known single popup. Supply unique identity for competing windows. |
+
+```ts
+// Setup after any verified initialization signal
+await this.ui.ensureExpanded(this.details_button, this.details_panel);
+
+// Separate scenario testing the transition from collapsed
+await this.ui.click(this.details_button);
+// Call the page validation from the spec to verify the transition.
+```
+
+A placeholder `false` before hydration is unsafe. Establish initialization in the page first. For other widget contracts keep specialized branching in a consumer utility. Avoid inferring state from styling or unrelated content.
 
 ```ts
 const invoice = await this.ui.clickAndWaitForPopup(this.invoice_button, {
