@@ -1,5 +1,7 @@
 # Validation Methods — Playbook
 
+For consequential UI flows verify a fresh operation-specific result through Expects. Never retry the trigger inside a validation. See [UI migration](../../../../docs/reference/ui-readiness.md).
+
 Numbered practices for validation methods in `pages/`, `apis/`, and `dbs/` classes.
 All examples are quoted from this repository, except those marked *(illustrative counterexample)* —
 quoted verbatim from the legacy practice repo as patterns to migrate away from. Seed ✅ examples are shown in the 2026-09-08 Expects-wrapper grammar (§13) — generation pattern-matches on them. Shared law:
@@ -103,8 +105,8 @@ assertions — `toBeVisible`, `toHaveText`, `toContainText`, `toHaveTitle`, `toH
 `toHaveCount` — always awaited. Never extract a value first and feed it to a generic
 `expect`, and never pad with `waitForTimeout`: you lose Playwright's built-in retry and
 get flakes. Assertion budgets come from `expect.timeout` in `playwright.config.ts`
-(30s — 2026-09-08 timeout ruling); pass an inline `{ timeout }` only when a surface
-needs MORE than the default, where the value doubles as slow-surface documentation
+(30s — 2026-09-08 timeout ruling); use `{ timeout: SLOW_SURFACE_MS }`
+only for a surface measured to need more than the default
 (the `timeout-below-default` lint flags redundant ones).
 
 ✅ Canonical — `src/pages/HomePage.ts`:

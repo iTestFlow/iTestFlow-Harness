@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,21 @@ function fixture(t) {
 }
 function findings(result) { assert.notEqual(result.status,2,result.stderr);const data=JSON.parse(result.stdout);assert(data.files>0);assert(data.ruleApplications>0);return [...data.fresh,...data.freshWarn]; }
 const spec='tests/ExampleTests.spec.ts', page='src/pages/ExamplePage.ts';
+test('utility hard waits fail while deadlines, polling and timer cleanup remain legal', t => {
+ const f=fixture(t), file='src/utils/Actions.ts';
+ f.put(file, 'await page.waitForTimeout(500);');
+ const result=f.run();
+ assert.equal(result.status,1);
+ assert(findings(result).some(item=>item.rule==='no-wait-timeout'));
+ f.put(file, `// page.waitForTimeout(100)
+ declare function waitForTimeout(value: number): void;
+ const example = 'page.waitForTimeout(500)';
+ const timer = setTimeout(() => controller.abort(), ACTION_DEFAULT_MS);
+ try { await expect.poll(readStatus, {timeout: remaining(), intervals: [100,250]}).toBe('ready'); }
+ finally { clearTimeout(timer); }`);
+ assert.equal(f.run().status,0);
+});
+
 test('role, label and test ID calls warn only in action and validation bodies', t => {
  const f=fixture(t);
  for(const banner of ['Actions','Validations']) {
@@ -84,6 +100,7 @@ const cases=[
  ['no-goto-in-spec',spec,'await page.goto(configuredUrl);','await examplePage.navigate();'],
  ['page-navigation-action',page,"export class ExamplePage { readonly page: Page; readonly url = '/example'; }","export class ExamplePage { readonly page: Page; readonly url = '/example'; async navigate() {} }"],
  ['page-navigation-url',page,"export class ExamplePage { readonly page: Page; async navigate() { await this.page.goto('/example'); } }","export class ExamplePage { readonly page: Page; readonly url = '/example'; async navigate() { await this.page.goto(this.url); } }"],
+ ['ui-action-migration',page,"const ui = new UiActions(); await ui.gotoInteractive(page, url);","const ui = new UiActions(); await ui.goto(page, url);"],
  ['page-goto-owner',page,"export class ExamplePage { readonly page: Page; readonly url = '/example'; async open() { await this.page.goto(this.url); } }","export class ExamplePage { readonly page: Page; readonly url = '/example'; async navigate() { await this.page.goto(this.url); } }"],
  ['no-raw-request-in-spec',spec,'request.patch("/record");','await api.updateRecord();'],
  ['no-id-engine-prefix',page,'page.locator("id=submit");','page.locator("#submit");'],
@@ -112,7 +129,7 @@ const cases=[
 
 test('fixtures cover every registered rule exactly once',()=>{
  const r=spawnSync(process.execPath,[checker,'--list-rules'],{encoding:'utf8'});assert.equal(r.status,0);
- assert.deepEqual(cases.map(c=>c[0]).sort(),Object.values(JSON.parse(r.stdout)).flat().sort());assert.equal(cases.length,38);
+ assert.deepEqual(cases.map(c=>c[0]).sort(),Object.values(JSON.parse(r.stdout)).flat().sort());assert.equal(cases.length,39);
 });
 
 const navigationRules = new Set(['no-goto-in-spec', 'page-navigation-action', 'page-navigation-url', 'page-goto-owner']);
@@ -257,9 +274,22 @@ test('secret diagnostics never reproduce source and secrets cannot be baselined'
  const f=fixture(t), marker='generated-fixture-'+Date.now();f.put(page,`const pass${'word'} = "${marker}"; // conventions-ok process.env.OTHER\nconsole.log("${marker}");`);
  const r=f.run();assert(findings(r).some(h=>h.rule==='secret-literal'));assert(!r.stdout.includes(marker));assert.equal(f.run('--write-baseline').status,2);
 });
+test('unchanged hard waits retain the legacy line fingerprint and edited durations fail', t => {
+ const f=fixture(t), rule='no-wait-timeout', source='page.waitForTimeout(100);';
+ const fingerprint=createHash('sha256').update(`${rule}|${page}|1|${source}`).digest('hex');
+ f.put('scripts/conventions-baseline.json',JSON.stringify({entries:[{rule,file:page,line:1,fingerprint}]}));
+ f.put(page,'  '+source);
+ assert.equal(f.run().status,0);
+ f.put(page,'page.waitForTimeout(200); page.waitForTimeout(300);');
+ const result=f.run();
+ assert.equal(result.status,1);
+ assert.equal(findings(result).filter(hit=>hit.rule===rule).length,1);
+ assert(!result.stdout.includes('waitForTimeout(200)'));
+});
 test('baselines are occurrence-specific and partial writes are refused',t=>{
  const f=fixture(t);f.put(page,'page.waitForTimeout(100);');assert.equal(f.run('--write-baseline').status,0);
- assert.equal(f.run().status,0);f.put(page,'page.waitForTimeout(100);\npage.waitForTimeout(200);');assert.equal(f.run().status,1);
+ assert.equal(f.run().status,0);f.put(page,'page.waitForTimeout(200);');assert.equal(f.run().status,1);
+ f.put(page,'page.waitForTimeout(100);\npage.waitForTimeout(200);');assert.equal(f.run().status,1);
  assert.equal(f.run('--files',page,'--write-baseline').status,2);
  f.put('scripts/conventions-baseline.json',JSON.stringify({entries:[{rule:'no-wait-timeout',file:page}]}));assert.equal(f.run().status,2);
 });

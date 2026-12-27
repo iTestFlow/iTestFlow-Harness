@@ -14,8 +14,6 @@
  *  3. `expect.poll` pipeline budgets in `src/dbs` — measured per-flow application
  *     facts (issuance 150s, weekly batch 180s, …), welded to their failure
  *     messages; always pinned inline, never named here.
- * Utils retry-ladder budgets (below the defaults) are mechanism, not tier —
- * they stay inline where the ladder lives.
  */
 
 /** Whole-test budget (config `timeout`) — external registry wizard journeys exceed Playwright's 30s default; long pipeline journeys raise it per-test via `test.setTimeout`. */

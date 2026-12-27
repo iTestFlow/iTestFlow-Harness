@@ -62,7 +62,7 @@ export class OrdersPage {
     await step(`Search orders for ${query}`, async () => {
       await this.ui.fill(this.search_input, query);
       await this.ui.click(this.search_button);
-      await this.ui.waitFor(this.completedSearch_msg(query), {state: 'visible'});
+      await this.ui.waitFor(this.completedSearch_msg(query));
     });
   }
 

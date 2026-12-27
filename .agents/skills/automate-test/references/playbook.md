@@ -1,5 +1,7 @@
 # Local input route
 
+For new UI pages use ui.goto and native-backed interactions. See [UI migration](../../../../docs/reference/ui-readiness.md).
+
 For current neutral generation, [the automation workflow](../../../../docs/PIPELINE.md) owns the
 candidate mapping, case-level assertion gate and explicit legacy migration. The ADO
 traceability artifact below applies to legacy layouts only. Generated business code

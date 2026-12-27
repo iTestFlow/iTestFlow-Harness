@@ -5,6 +5,8 @@ description: "Use to review framework changes against the skill-library conventi
 
 # Framework Review (Conventions Verdict)
 
+For UI changes flag business replay, stale confirmations, redundant waits and bypassed ui.goto defaults on new starter pages. See [UI migration](../../../docs/reference/ui-readiness.md).
+
 Use the shared [tracker provider contract](../../../docs/tracker-providers.md) for
 Azure, Jira with Xray or Zephyr Scale, and Jira without a plugin. Keep the same
 workflow and gates; select native adapters and preserve the captured source identity.

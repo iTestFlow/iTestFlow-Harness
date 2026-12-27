@@ -86,7 +86,7 @@ test('UI screenshots reach the matching report step and the native failure repor
   assert.equal(run.status, 1, String(run.error ?? '') + run.stdout + run.stderr);
   const directory = join(root, 'allure-results');
   const results = readdirSync(directory).filter(path => path.endsWith('-result.json')).map(path => JSON.parse(readFileSync(join(directory, path))));
-  const names = ['passing action and two checks', 'collection mismatch', 'action fails before validation', 'passing retry callbacks'];
+  const names = ['passing action and two checks', 'collection mismatch', 'action fails before validation', 'passing distinct actions'];
   assert.equal(results.length, projects.length * names.length);
   for (const project of projects) for (const name of names) {
     const result = results.find(r => r.name === name && r.labels.some(l => l.name === 'parentSuite' && l.value === project.name));
@@ -102,8 +102,8 @@ test('UI screenshots reach the matching report step and the native failure repor
     visit(result, []);
     const {mode, area, annotated} = project.metadata.screenshots;
     const stepImages = images.filter(i => /^(Action|Assertion) (passed|failed)/.test(i.name));
-    const retries = name === 'passing retry callbacks';
-    const expected = retries ? (mode === 'always-on' ? 2 : 0) : passing ? {'only-on-failure': 0, 'on-expect': 2, 'always-on': 4}[mode] : 1;
+    const distinct = name === 'passing distinct actions';
+    const expected = distinct ? (mode === 'always-on' ? 2 : 0) : passing ? {'only-on-failure': 0, 'on-expect': 2, 'always-on': 5}[mode] : 1;
     assert.equal(stepImages.length, expected);
     assert.equal(images.filter(i => i.name === 'screenshot').length, passing ? 0 : 1);
     assert.equal(images.length, expected + Number(!passing) + Number(collection));
@@ -121,7 +121,7 @@ test('UI screenshots reach the matching report step and the native failure repor
       if (image.name.startsWith('Assertion')) assert.ok(image.parents.includes(collection ? 'Verify collection' : 'Verify order'));
       if (image.name.startsWith('Action')) {
         const parents = image.parents.at(-1) === image.name ? image.parents.slice(0, -1) : image.parents;
-        const businessSteps = retries ? ['Open after retry'] : passing ? ['Open order'] : ['Manage orders', 'Open pending order'];
+        const businessSteps = distinct ? ['Edit order'] : passing ? ['Open order'] : ['Manage orders', 'Open pending order'];
         assert.deepEqual(parents, businessSteps);
       }
       if (annotated && image.name.startsWith('Action failed')) {

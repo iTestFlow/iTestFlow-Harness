@@ -61,7 +61,7 @@ test('utility logging works with only the list reporter', {timeout: 180000}, asy
     const ui = enabled.includes('UI');
     assert.equal(count('INFO', 'UI'), ui ? 6 : 0);
     assert.equal(logs.filter(line => line === '[INFO] [UI] Click succeeded').length, ui ? 2 : 0);
-    assert.equal(logs.filter(line => line === '[INFO] [UI] Retry succeeded').length, ui ? 1 : 0);
+    assert.equal(logs.filter(line => line === '[INFO] [UI] Wait for element succeeded').length, ui ? 1 : 0);
     for (const source of ['Expect', 'API']) {
       assert.equal(count('INFO', source), enabled.includes(source) ? 2 : 0, source);
     }
@@ -69,9 +69,8 @@ test('utility logging works with only the list reporter', {timeout: 180000}, asy
     assert.equal(count('ERROR', 'UI'), 3);
     assert.equal(logs.filter(line => line === '[ERROR] [UI] Fill failed').length, 1);
     assert.equal(logs.filter(line => line === '[ERROR] [UI] Press sequentially failed').length, 1);
-    assert.equal(logs.filter(line => line === '[ERROR] [UI] Retry failed').length, 1);
-    assert.equal(count('WARN', 'UI'), 1);
-    assert.equal(logs.filter(line => line === '[WARN] [UI] Retry exhausted its attempts').length, 1);
+    assert.equal(logs.filter(line => line === '[ERROR] [UI] Click failed').length, 1);
+    assert.equal(count('WARN', 'UI'), 0);
     assert.equal(count('ERROR', 'Expect'), 2);
     assert(logs.includes('[ERROR] [Expect] Failed: Expect the synchronous mismatch to be 2'));
     assert(logs.includes('[ERROR] [Expect] Failed: Expect the empty field to have the confidential expected value'));

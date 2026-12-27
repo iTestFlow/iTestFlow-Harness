@@ -78,9 +78,14 @@ const RULES = [
   { id: 'no-test-only', dirs: ['tests'], severity: 'fail',
     why: 'test.only silently skips the suite (test-classes §12)',
     check: grepRule(/\btest\.only\s*\(/) },
-  { id: 'no-wait-timeout', dirs: ['tests', 'pages', 'apis', 'dbs'], severity: 'fail',
-    why: 'hard waits banned — web-first assertions auto-wait (validation-methods §4)',
-    check: grepRule(/waitForTimeout\s*\(/) },
+  { id: 'no-wait-timeout', dirs: ['tests', 'pages', 'apis', 'dbs', 'utils'], severity: 'fail',
+    why: 'wait for a condition within budget (utility-classes §19)',
+    check: (file, text) => {
+      // Keep the historical grepRule fingerprint and one finding per source line.
+      const lines = text.split(/\r?\n/);
+      const hits = sourceRule('no-wait-timeout')(file, text);
+      return [...new Set(hits.map(hit => hit.line))].map(line => ({line, excerpt: lines[line - 1].trim().slice(0, 90)}));
+    } },
   { id: 'no-try-outside-utils', dirs: ['tests', 'pages', 'apis', 'dbs'], severity: 'fail',
     why: 'try/catch belongs in technical utilities; narrow domain cleanup guards do not require a new utility (iron law 3)',
     check: grepRule(/\btry\s*\{/) },
@@ -114,6 +119,9 @@ const RULES = [
   { id: 'page-navigation-url', dirs: ['pages'], severity: 'warn',
     why: 'declare the fixed route once as url immediately after page and consume it in navigate(); use existing application/base URL configuration (page-classes §3)',
     check: sourceRule('page-navigation-url', pageNavigationFindings) },
+  { id: 'ui-action-migration', dirs: ['pages'], severity: 'warn',
+    why: 'Review legacy UiActions calls and direct navigation against the installed UI facade (utility-classes §19)',
+    check: sourceRule('ui-action-migration', pageNavigationFindings) },
   { id: 'page-goto-owner', dirs: ['pages'], severity: 'warn',
     why: 'page.goto and ui.goto belong inside the owning public async navigate() (page-classes §3–4)',
     check: sourceRule('page-goto-owner', pageNavigationFindings) },

@@ -6,11 +6,12 @@ import {UiActions} from './src/utils/UiActions';
 const ui = new UiActions();
 
 test('passing action and two checks', async ({page}) => {
-  await page.setContent('<main style="height:800px"><input aria-label="Order number"><button>Ready</button></main>');
+  await page.setContent('<main style="height:800px"><input aria-label="Order number"><button aria-expanded="true">Ready</button><section>Order</section></main>');
   const button = page.getByRole('button');
   const value = await step('Open order', async () => {
     await ui.fill(page.getByRole('textbox'), 'ORD-100');
     await ui.click(button);
+    await ui.ensureExpanded(button, page.locator('section'));
     return 17;
   });
   expect(value).toBe(17);
@@ -34,14 +35,14 @@ test('action fails before validation', async ({page}) => {
   await page.setContent('<main style="height:800px"><button disabled style="position:absolute;left:25px;top:25px">Open</button></main>');
   const button = page.getByRole('button');
   await step('Manage orders', () => step('Open pending order', () =>
-    ui.retryUntilSucceeded(() => ui.click(button, {timeout: 200}), async () => false),
+    ui.click(button, {timeout: 200}),
   ));
 });
 
-test('passing retry callbacks', async ({page}) => {
-  await page.setContent('<main style="height:800px"><button>Ready</button></main>');
-  const button = page.getByRole('button');
-  let probes = 0;
-  await step('Open after retry', () => ui.retryUntilSucceeded(() => ui.click(button), async () => ++probes === 2));
-  expect(probes).toBe(2);
+test('passing distinct actions', async ({page}) => {
+  await page.setContent('<main style="height:800px"><button>Open</button><button>Save</button></main>');
+  await step('Edit order', async () => {
+    await ui.click(page.getByRole('button', {name: 'Open'}));
+    await ui.click(page.getByRole('button', {name: 'Save'}));
+  });
 });

@@ -5,6 +5,8 @@ description: Diagnose failed, flaky, changed or blocked tests. Support diagnose 
 
 # Maintain tests
 
+For UI repairs check readiness and stale results. Never replay uncertain effects. See [UI migration](../../../docs/reference/ui-readiness.md).
+
 Use the shared [tracker provider contract](../../../docs/tracker-providers.md) for
 Azure, Jira with Xray or Zephyr Scale, and Jira without a plugin. Keep the same
 workflow and gates; select native adapters and preserve the captured source identity.
