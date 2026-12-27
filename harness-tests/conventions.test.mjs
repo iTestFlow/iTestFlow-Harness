@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -273,9 +274,22 @@ test('secret diagnostics never reproduce source and secrets cannot be baselined'
  const f=fixture(t), marker='generated-fixture-'+Date.now();f.put(page,`const pass${'word'} = "${marker}"; // conventions-ok process.env.OTHER\nconsole.log("${marker}");`);
  const r=f.run();assert(findings(r).some(h=>h.rule==='secret-literal'));assert(!r.stdout.includes(marker));assert.equal(f.run('--write-baseline').status,2);
 });
+test('unchanged hard waits retain the legacy line fingerprint and edited durations fail', t => {
+ const f=fixture(t), rule='no-wait-timeout', source='page.waitForTimeout(100);';
+ const fingerprint=createHash('sha256').update(`${rule}|${page}|1|${source}`).digest('hex');
+ f.put('scripts/conventions-baseline.json',JSON.stringify({entries:[{rule,file:page,line:1,fingerprint}]}));
+ f.put(page,'  '+source);
+ assert.equal(f.run().status,0);
+ f.put(page,'page.waitForTimeout(200); page.waitForTimeout(300);');
+ const result=f.run();
+ assert.equal(result.status,1);
+ assert.equal(findings(result).filter(hit=>hit.rule===rule).length,1);
+ assert(!result.stdout.includes('waitForTimeout(200)'));
+});
 test('baselines are occurrence-specific and partial writes are refused',t=>{
  const f=fixture(t);f.put(page,'page.waitForTimeout(100);');assert.equal(f.run('--write-baseline').status,0);
- assert.equal(f.run().status,0);f.put(page,'page.waitForTimeout(100);\npage.waitForTimeout(200);');assert.equal(f.run().status,1);
+ assert.equal(f.run().status,0);f.put(page,'page.waitForTimeout(200);');assert.equal(f.run().status,1);
+ f.put(page,'page.waitForTimeout(100);\npage.waitForTimeout(200);');assert.equal(f.run().status,1);
  assert.equal(f.run('--files',page,'--write-baseline').status,2);
  f.put('scripts/conventions-baseline.json',JSON.stringify({entries:[{rule:'no-wait-timeout',file:page}]}));assert.equal(f.run().status,2);
 });

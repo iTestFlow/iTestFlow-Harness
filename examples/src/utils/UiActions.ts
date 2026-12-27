@@ -61,14 +61,17 @@ export class UiActions {
       if (state !== 'true' && state !== 'false')
         throw new Error('Expected an initialized toggle with aria-expanded="true" or "false"');
       // isVisible checks strictness without waiting for a collapsed panel to exist.
-      const visible = await panel.isVisible();
-      if (state === 'true' && visible) return;
-      if (state === 'false') await toggle.click({ timeout: remaining() });
-      // A panel can be replaced while its toggle is updating. Re-observe only.
+      let visible = await panel.isVisible();
+      if (state === 'false') {
+        await toggle.click({ timeout: remaining() });
+        visible = false; // Discard any pre-click observation.
+      }
+      // Confirm the toggle after visibility, even on setup that needed no click.
       do {
-        await panel.waitFor({ timeout: remaining() });
+        if (!visible) await panel.waitFor({ timeout: remaining() });
         await expect(toggle, 'Probe disclosure expansion').toHaveAttribute('aria-expanded', 'true', { timeout: remaining() });
-      } while (!await panel.isVisible());
+        visible = await panel.isVisible(); // The panel may have been replaced.
+      } while (!visible);
     }, toggle);
   }
 

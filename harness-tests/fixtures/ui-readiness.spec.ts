@@ -159,13 +159,25 @@ test('missing panel and unconfirmed toggle cannot borrow unrelated state or repl
   test.setTimeout(TEST_DEFAULT_MS);
   await page.setContent(`<button id="open" aria-expanded="true" onclick="this.textContent++">0</button>
     <button id="closed" aria-expanded="false" onclick="this.textContent++">0</button>
-    <section>Visible</section><section hidden>Missing</section>`);
+    <button id="stale" aria-expanded="true" onclick="this.textContent++">0</button>
+    <section>Visible</section><section id="missing" hidden>Missing</section><section id="late" hidden>Late</section>`);
   const open = page.locator('#open');
   const closed = page.locator('#closed');
+  const stale = page.locator('#stale');
+  const late = page.locator('#late');
+  const visible = late.isVisible.bind(late);
+  late.isVisible = async () => {
+    // The initial expanded state and the visible panel never overlap.
+    await stale.evaluate(el => el.setAttribute('aria-expanded', 'false'));
+    await late.evaluate(el => el.removeAttribute('hidden'));
+    return visible();
+  };
   await Promise.all([
-    assert.rejects(ui.ensureExpanded(open, page.locator('section[hidden]')), /Timeout/),
+    assert.rejects(ui.ensureExpanded(stale, late), /Probe disclosure expansion|action budget/),
+    assert.rejects(ui.ensureExpanded(open, page.locator('#missing')), /Timeout/),
     assert.rejects(ui.ensureExpanded(closed, page.getByText('Visible')), /Probe disclosure expansion|action budget/),
   ]);
+  expect(await stale.textContent()).toBe('0');
   expect(await open.textContent()).toBe('0');
   expect(await closed.textContent()).toBe('1');
 });

@@ -80,7 +80,12 @@ const RULES = [
     check: grepRule(/\btest\.only\s*\(/) },
   { id: 'no-wait-timeout', dirs: ['tests', 'pages', 'apis', 'dbs', 'utils'], severity: 'fail',
     why: 'wait for a condition within budget (utility-classes §19)',
-    check: sourceRule('no-wait-timeout') },
+    check: (file, text) => {
+      // Keep the historical grepRule fingerprint and one finding per source line.
+      const lines = text.split(/\r?\n/);
+      const hits = sourceRule('no-wait-timeout')(file, text);
+      return [...new Set(hits.map(hit => hit.line))].map(line => ({line, excerpt: lines[line - 1].trim().slice(0, 90)}));
+    } },
   { id: 'no-try-outside-utils', dirs: ['tests', 'pages', 'apis', 'dbs'], severity: 'fail',
     why: 'try/catch belongs in technical utilities; narrow domain cleanup guards do not require a new utility (iron law 3)',
     check: grepRule(/\btry\s*\{/) },
