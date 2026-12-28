@@ -67,11 +67,11 @@ function privateField(key) {
 }
 function diagnosticPath(url) {
   const parts = url.pathname.split('/');
-  return parts.map((part, i) => !part || (/^[a-z-]{1,40}$/i.test(part) && !privateField(parts[i - 1])) ? part : '***').join('/');
+  return parts.map((part, i) => !part || (/^[a-z-]{1,40}$/i.test(part) && (i === 0 || !privateField(parts[i - 1]))) ? part : '***').join('/');
 }
 function diagnosticText(message) {
-  const clean = message.replace(/https?:\/\/\S+|\/\S+/gi, value => {
-    if (value.startsWith('/')) return diagnosticPath({pathname:value.split(/[?#]/)[0]});
+  const clean = message.replace(/https?:\/\/\S+|(?:[\w.%\[\]-]{1,128})?\/\S+/gi, value => {
+    if (!/^https?:\/\//i.test(value)) return diagnosticPath({pathname:value.split(/[?#]/)[0]});
     try {const url = new URL(value); return url.origin + diagnosticPath(url);} catch {return '[url]';}
   }).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***');
   for (const match of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?\s*[:=]/g)) {

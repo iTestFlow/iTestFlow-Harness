@@ -78,6 +78,9 @@ test('policy, native pixels, bounded data, original outcomes and optional report
             expect(safeText(message)).not.toContain('hidden');
           expect(reportValue(new URLSearchParams('access_token%5B%5D=hidden&access_token%5B%5D=hidden'))).toEqual({'access_token[]':['***','***']});
           expect(reportValue(new URLSearchParams('password%5Bprimary%5D=hidden&user%5Bpassword%5D=hidden'))).toEqual({'password[primary]':'***','user[password]':'***'});
+          expect(safeText('/login?api+key=hidden&card+number=hidden')).toBe('/login?api+key=***&card+number=***');
+          expect(safeText('GET token/hidden')).toBe('GET token/***');
+          expect(reportValue({otp:123456,message:'invalid 123456'}).message).toBe('invalid ***');
           expect(reportValue({cvv:'123',message:'Bad CVV 123 for 12345'}).message).toBe('Bad CVV *** for 12345');
           expect(safeText("Login failed for 'sa' on sales",level,['sa'])).toBe("Login failed for '***' on sales");
           const key='token'+'[]'.repeat(8000)+'X';

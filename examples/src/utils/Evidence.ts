@@ -52,13 +52,13 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
     };
     if (!/[:=/@%]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return protectEchoes(text);
     const clean = text
-      .replace(/([?&])([\w.%_\[\]-]{1,80})=([^&#\s]+)/g, (part, sep, key) =>
-        sensitive(decodeURIComponent(key), level) ? sep + key + '=***' : part)
+      .replace(/([?&])([^?&=#\s]{1,256})=([^&#\s]+)/g, (part, sep, key) =>
+        sensitive(decodeURIComponent(key.replace(/\+/g, ' ')), level) ? sep + key + '=***' : part)
       .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
       .replace(/\b(Bearer|Basic)\s+[\w+./~=-]+/gi, '$1 ***')
       .replace(/\b(authorization|proxy-authorization|cookie|set-cookie):[ \t]*[^\r\n]+/gi, '$1: ***')
       .replace(/(\/)([^/?#\s]+)/g, (part, _, value, offset, source) => {
-        const previous = source.slice(Math.max(0, offset - 80), offset).split('/').pop();
+        const previous = source.slice(Math.max(0, offset - 128), offset).split(/[\/\s:="'(]/).pop();
         const decoded = decodeURIComponent(value);
         return sensitive(decodeURIComponent(previous), level) || (level === 'high' && decoded.includes('@')) ? '/***' : part;
       });
@@ -100,8 +100,9 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
     if (typeof value !== 'object') {
       if (mask) {
         // Remember bounded, operation-local credential echoes only. No persistent state.
-        if (typeof value === 'string' && value.length <= 4096 &&
-            known.length < 32 && !known.includes(value)) known.push(value);
+        const secret = typeof value === 'string' ? value : Number.isFinite(value) ? String(value) : '';
+        if (secret.length >= 2 && secret.length <= 4096 &&
+            known.length < 32 && !known.includes(secret)) known.push(secret);
         return '***';
       }
       if (typeof value === 'string') return (chars -= value.length) < 0 ? omitted : value;

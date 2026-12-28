@@ -22,11 +22,14 @@ export function installedAllure(roots, name) {
 
 /** Bounded inventory after native reporter flush; no linked attachments or path escapes. */
 export function allureInventory(directory, expected) {
-  const files = [], sources = new Set(), attempts = new Set();
+  const files = [], sources = new Map(), attempts = new Set();
   let total = 0;
-  function inspect(result) {
-    for (const attachment of result.attachments ?? []) sources.add(attachment.source);
-    for (const step of result.steps ?? []) inspect(step);
+  function inspect(result, owner = result.uuid) {
+    for (const {source} of result.attachments ?? []) {
+      requireThat(!sources.has(source) || sources.get(source) === owner, 'Allure attachment spans attempts.');
+      sources.set(source, owner);
+    }
+    for (const step of result.steps ?? []) inspect(step, owner);
   }
   function walk(path, prefix = '') {
     requireThat(!lstatSync(path).isSymbolicLink(), 'Allure results cannot redirect.');
@@ -51,7 +54,7 @@ export function allureInventory(directory, expected) {
   if (expected) {
     const paths = new Set(files.map(file => file.path));
     requireThat(attempts.size > 0 && attempts.size === expected.size &&
-      [...sources].every(source => paths.has(source) && !/-(result|container)\.json$/.test(source)), 'Incomplete Allure evidence.');
+      [...sources.keys()].every(source => paths.has(source) && !/-(result|container)\.json$/.test(source)), 'Incomplete Allure evidence.');
   }
   return files;
 }
