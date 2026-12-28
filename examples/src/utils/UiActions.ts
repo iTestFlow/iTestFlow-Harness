@@ -148,15 +148,17 @@ export class UiActions {
     try {
       result = await run();
     } catch (error) {
+      if (owner && owner !== captureOwner()) throw error;
       const popupStart = popupClickStart?.();
       const detail = popupStart === undefined ? ''
         : ` after ${Math.round(performance.now() - popupStart)} ms. The click may have taken effect. Reconcile before retrying.`;
       Logger.error('UI', `${action} failed${detail}`);
-      if (owner && owner === captureOwner()) await captureUi('Action', action, evidence, true);
+      if (owner) await captureUi('Action', action, evidence, true);
       throw error;
     }
+    if (owner && owner !== captureOwner()) return result;
     if (infoEnabled(process.env.UI_CONSOLE_LOGS, loggingDefaults.ui)) Logger.info('UI', `${action} succeeded`);
-    if (owner && owner === captureOwner()) await captureUi('Action', action, evidence, false);
+    if (owner) await captureUi('Action', action, evidence, false);
     return result;
   }
 }

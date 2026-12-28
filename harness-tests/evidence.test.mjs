@@ -124,6 +124,15 @@ test('policy, native pixels, bounded data, original outcomes and optional report
           expect(logs.at(-1)).toContain('[/yes/i, /OK/]');
           const field='password';
           for(const newline of ['\n','\r\n']){
+            const multiline='firstSecret'+newline+'secondSecret';
+            const echoed=field+': '+multiline+newline+'Call log: GET /orders';
+            const escaped=JSON.stringify({echo:multiline});
+            expect(safeText(echoed,level,[multiline])).toBe(protectedLevel?echoed.replace(multiline,'***'):echoed);
+            expect(safeText(escaped,level,[multiline])).toBe(protectedLevel?'{"echo":"***"}':escaped);
+            const original=new Error(echoed);
+            const failing=new ApiActions({fetch:async()=>{throw original}});
+            await expect(failing.post('/orders',{data:{password:multiline}})).rejects.toBe(original);
+            expect(JSON.parse(info.attachments.at(-1).body).message).toBe(protectedLevel?echoed.replace(multiline,'***'):echoed);
             const inline='Could not reach service'+newline+field+':'+newline+'  '+marker+newline+'Call log: GET /orders';
             const formatted='Error: {'+newline+'  "'+field+'":'+newline+'    "'+marker+'",'+newline+'  "quantity": 5}';
             for(const text of [inline,formatted]){
@@ -304,11 +313,12 @@ test('policy, native pixels, bounded data, original outcomes and optional report
 });
 
 test('late database, API and UI work cannot report into another native attempt', t => {
-  const {run}=consumer(t,"[['list']]");
+  const {run,root}=consumer(t,"[['json',{outputFile:'attempts.json'}]]");
   run(`import {test,expect} from '@playwright/test';
     import {DbActions} from '../src/utils/DbActions';
     import {ApiActions} from '../src/utils/ApiActions';
     import {UiActions} from '../src/utils/UiActions';
+    import {expectToHaveText} from '../src/utils/Expects';
     let release,work,reads=0,closes=0;
     const error=new Error('original driver error');
     const row={orderId:127};
@@ -321,20 +331,28 @@ test('late database, API and UI work cannot report into another native attempt',
       db.pool={connected:true,request:()=>({query:async sql=>{started();await gate;if(sql==='bad')throw error;return {recordset:[row],recordsets:[[row]],rowsAffected:[1]}}})};
       const closing=new DbActions({});
       closing.connecting=gate.then(()=>({close(){closes++}}));
-      const api=new ApiActions({fetch:async()=>{await gate;return response}});
+      const api=new ApiActions({fetch:async path=>{await gate;if(path==='/broken')throw error;return response}});
+      const delayedClick=new UiActions().click({click:async()=>{await gate;throw error}}).catch(e=>e);
+      const delayedExpect=expectToHaveText('late status',{_apiName:'Locator',_selector:'#value',
+        _expect:async()=>{await gate;throw error}},'ready').catch(e=>e);
       const ui=new UiActions().click({click:()=>gate,page(){reads++;throw Error()}});
-      work=Promise.all([db.query('good'),db.query('bad').catch(e=>e),api.get('/orders'),closing.close(),ui]);
+      work=Promise.all([db.query('good'),db.query('bad').catch(e=>e),api.get('/orders'),closing.close(),ui,api.get('/broken').catch(e=>e),delayedClick,delayedExpect]);
       await ready;
     });
     test('second',async({},info)=>{
       release();
-      const [result,failure,native]=await work;
+      const [result,failure,native,,,apiError,uiError,assertion]=await work;
+      expect(apiError).toBe(error);
+      expect(uiError).toBe(error);
+      expect(assertion.message).toContain(error.message);
       expect(result.rows[0]).toBe(row);
       expect(failure).toBe(error);
       expect(native).toBe(response);
       expect([reads,closes]).toEqual([0,1]);
       expect(info.attachments).toEqual([]);
-    });`);
+    });`,{API_CONSOLE_LOGS:'true',UI_CONSOLE_LOGS:'true',EXPECT_CONSOLE_LOGS:'true',DB_CONSOLE_LOGS:'true'});
+  const second=JSON.parse(readFileSync(join(root,'attempts.json'))).suites[0].specs[1].tests[0].results[0];
+  assert.deepEqual([...second.stdout,...second.stderr],[]);
 });
 
 test('a failed later generation preserves the first report without delivering it again', t => {

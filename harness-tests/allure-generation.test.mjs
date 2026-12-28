@@ -127,7 +127,7 @@ test('the example finishes Allure before entering the HTML viewer exit hook', t 
 
 test('native capture checks attempt ownership, timing and nested attachment membership before sealing', t => {
   const root = fixture(t).roots.projectRoot;
-  const result = {uuid:'current', start:10, stop:30, steps:[{attachments:[{source:'proof.txt'}]}]};
+  const result = {uuid:'current', name:'Orders', fullName:'Orders test', historyId:'orders', status:'passed', start:10, stop:30, steps:[{name:'Submit',status:'passed',attachments:[{source:'proof.txt'}]}]};
   const expected = new Map([['current', {duration:20,record:result}]]);
   const directory = join(root, 'results');
   const check = update => {
@@ -142,6 +142,9 @@ test('native capture checks attempt ownership, timing and nested attachment memb
   assert.throws(() => check({start:0,stop:20}), /Unassociated/);
   assert.throws(() => check({attachments:[{source:'native-result.json'}]}), /Incomplete/);
   assert.equal(check({}).length, 2);
+  for (const change of [{name:'Other'}, {fullName:'Other test'}, {historyId:'foreign'}, {status:'failed'},
+    {steps:[{...result.steps[0],name:'Other'}]}, {steps:[{...result.steps[0],status:'failed'}]}])
+    assert.throws(() => check(change), /association/);
   assert.throws(() => check({start:10010,stop:10030}), /Unassociated/);
   assert.throws(() => check({uuid:' '}), /Unassociated/);
   const other = {...result,uuid:'other'};

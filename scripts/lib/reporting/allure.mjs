@@ -24,19 +24,15 @@ export function installedAllure(roots, name) {
 export function allureInventory(directory, expected) {
   const files = [], sources = new Map(), attempts = new Set();
   let total = 0;
-  function inspect(result, producer, owner) {
+  function inspect(result, owner) {
     const attachments = result.attachments ?? [], steps = result.steps ?? [];
-    requireThat(Array.isArray(attachments) && Array.isArray(steps) &&
-      attachments.length === (producer.attachments?.length ?? 0) &&
-      steps.length === (producer.steps?.length ?? 0), 'Incomplete Allure evidence.');
-    for (const [i, {source, name, type}] of attachments.entries()) {
-      const intended = producer.attachments[i];
-      requireThat(typeof source === 'string' && source.length && source === intended.source &&
-        name === intended.name && type === intended.type, 'Incomplete Allure attachment association.');
+    requireThat(Array.isArray(attachments) && Array.isArray(steps), 'Incomplete Allure evidence.');
+    for (const {source} of attachments) {
+      requireThat(typeof source === 'string' && source.length, 'Incomplete Allure attachment association.');
       requireThat(!sources.has(source) || sources.get(source) === owner, 'Allure attachment spans attempts.');
       sources.set(source, owner);
     }
-    steps.forEach((step, i) => inspect(step, producer.steps[i], owner));
+    for (const step of steps) inspect(step, owner);
   }
   function walk(path, prefix = '') {
     requireThat(!lstatSync(path).isSymbolicLink(), 'Allure results cannot redirect.');
@@ -50,7 +46,7 @@ export function allureInventory(directory, expected) {
         // container has no corresponding producer event and cannot be authenticated.
         if (expected && name.endsWith('-container.json')) throw new Error('Unassociated Allure container.');
         if (expected && name.endsWith('-result.json')) {
-          const record = JSON.parse(bytes.toString('utf8')), attempt = expected.get(record.uuid);
+          const text = bytes.toString('utf8'), record = JSON.parse(text), attempt = expected.get(record.uuid);
           const producer = attempt?.record, duration = attempt?.duration;
           // Allure starts on the reporter's clock, not the worker's. Compare that
           // exact timestamp and the Playwright duration without assuming clock sync.
@@ -59,8 +55,11 @@ export function allureInventory(directory, expected) {
             Number.isFinite(record.start) && record.start > 0 && record.start === producer.start &&
             record.stop === producer.stop && Number.isFinite(record.stop) && record.stop - record.start === duration,
           'Unassociated Allure attempt.');
+          // The pinned FileSystemWriter writes JSON.stringify(record) as UTF-8.
+          // Bind the entire result including test identity, status, steps and references.
+          requireThat(text === JSON.stringify(producer), 'Incomplete Allure producer association.');
           attempts.add(record.uuid);
-          inspect(record, producer, record.uuid);
+          inspect(record, record.uuid);
         }
         files.push({path: prefix + name, bytes: stat.size, sha256: digest(bytes)});
       }

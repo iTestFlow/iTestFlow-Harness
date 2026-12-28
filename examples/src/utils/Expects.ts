@@ -100,11 +100,12 @@ async function runAsyncAssertion(receiver: Locator | Page, title: string, check:
     await check(title);
   } catch (error) {
     if (owner && owner === captureOwner()) await captureUi('Assertion', subject, receiver, true, target, collection);
-    logAssertion(title, false);
+    if (!owner || owner === captureOwner()) logAssertion(title, false);
     throw error;
   }
+  if (owner && owner !== captureOwner()) return;
   logAssertion(title, true);
-  if (owner && owner === captureOwner()) await captureUi('Assertion', subject, receiver, false);
+  if (owner) await captureUi('Assertion', subject, receiver, false);
 }
 
 ///// Value assertions (synchronous — subject is an already-resolved value)

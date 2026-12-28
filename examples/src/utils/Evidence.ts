@@ -44,10 +44,17 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
   try {
     if (text.length > inputLimit) return omitted;
     if (level === 'off') return text;
-    // Mask names first. An echoed value such as "token" can itself be part of a key.
+    const secrets = known.length > 1 ? [...known].sort((a, b) => b.length - a.length) : known;
+    // A line-oriented field or header mask would split a known multiline echo.
+    // Leave ordinary echoes until after key recognition to preserve e.g. "token".
+    for (const secret of secrets) {
+      if (secret.length >= 2 && /[\r\n]/.test(secret)) {
+        text = text.replaceAll(secret, '***').replaceAll(JSON.stringify(secret).slice(1, -1), '***');
+      }
+    }
     const protectEchoes = (value: string) => {
       if (value === '***') return value;
-      for (const secret of known.length > 1 ? [...known].sort((a, b) => b.length - a.length) : known)
+      for (const secret of secrets)
         if (secret.length >= 4 && !/^\d+$/.test(secret)) value = value.replaceAll(secret, '***');
         else if (secret.length >= 2 && secret !== '**') value = value.replaceAll(secret, (match, index) =>
           /\w/.test(value[index - 1] ?? '') || /\w/.test(value[index + match.length] ?? '') ? match : '***');

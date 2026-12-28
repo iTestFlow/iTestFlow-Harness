@@ -84,14 +84,20 @@ export class ApiActions {
   private async dispatch(method: string, url: string, input: FetchOptions = {}): Promise<APIResponse> {
     if (providers.getStore()?.has(this)) throw new Error('Recursive bearer token provider');
     const info = this.currentTestInfo();
+    const activeOwner = () => !info || info === this.currentTestInfo();
+    const reportWarning = () => {
+      if (!activeOwner()) return;
+      try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
+    };
     const label = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(method) ? method : 'FETCH';
     let operationId = 'unavailable';
     try { operationId = randomUUID(); } catch { /* Reporting is optional. */ }
     // A rejected destination must never reach request-detail collection.
     const rejectPreparation = async (error: unknown): Promise<never> => {
+      if (!activeOwner()) throw error;
       try { Logger.error('API', label + ' API ' + operationId); } catch { /* Still attach. */ }
       try {
-        if (info && info === this.currentTestInfo() && eligible(info)) await attach(info, 'Request error', {
+        if (info && eligible(info)) await attach(info, 'Request error', {
           operationId, attempt: 1, message: safeText(failureMessage(error) ?? ''), diagnostic: 'The business request was not sent.',
         }, this.options.maxBodyLength ?? 50_000, reportWarning);
       } catch { reportWarning(); }
@@ -144,7 +150,7 @@ export class ApiActions {
           if (typeof value === 'string' && value.length <= 4096 && sensitive(key, level))
             known.push(value.replace(/^(Bearer|Basic) /i, ''));
         }
-        if (info && info === this.currentTestInfo() && eligible(info)) {
+        if (info && activeOwner() && eligible(info)) {
           timestamp = new Date().toISOString();
           if (!customParams) query = requestQuery(url, options.params, known, order);
           querySecrets = known.length;
@@ -207,53 +213,55 @@ export class ApiActions {
           failure = error;
           throw error;
         } finally {
-          try {
-            const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
-            const message = response ? undefined : failureMessage(failure);
-            let category: string | undefined;
-            try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
+          if (activeOwner()) {
             try {
-              const logTitle = safeText(title, level, known);
-              if (!response) Logger.error('API', logTitle + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
-              else if (this.shouldConsoleLog()) Logger.info('API', logTitle + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
-            } catch { /* Still attempt the attachment. */ }
-            if (info && info === this.currentTestInfo() && eligible(info)) {
-              const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-              const limit = this.options.maxBodyLength ?? 50_000;
-              await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
-                endpoint: safeText(path, level, known),
-                // These are already bounded copies. Reapply masking only after learning a new secret.
-                query: known.length === querySecrets ? query : reportValue(query, level, known), queryOrder: order.length ? order : undefined, auth,
-                headers: reportHeaders(options.headers, known),
-                body: known.length === bodySecrets ? submitted : reportValue(submitted, level, known) }, limit, reportWarning);
-              const result = { operationId, attempt: number, status, durationMs, authentication };
-              const active = info === this.currentTestInfo() && eligible(info);
-              if (active && response) {
-                let headers = {}, returnedEndpoint;
-                try {
-                  headers = response.headers();
-                  returnedEndpoint = safeText(endpoint(response.url()), level, known);
-                } catch { /* Partial native metadata. */ }
-                const statusText = status && STATUS_CODES[status];
-                await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
-                  headers: reportHeaders(headers, known) }, limit, reportWarning);
-                if (info === this.currentTestInfo()) {
-                  const body = await responseBody(response, headers, this.options, info, known);
-                  if (info === this.currentTestInfo()) await attach(info, 'Response body', body, limit, reportWarning);
+              const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
+              const message = response ? undefined : failureMessage(failure);
+              let category: string | undefined;
+              try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
+              try {
+                const logTitle = safeText(title, level, known);
+                if (!response) Logger.error('API', logTitle + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
+                else if (this.shouldConsoleLog()) Logger.info('API', logTitle + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
+              } catch { /* Still attempt the attachment. */ }
+              if (info && eligible(info)) {
+                const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
+                const limit = this.options.maxBodyLength ?? 50_000;
+                await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
+                  endpoint: safeText(path, level, known),
+                  // These are already bounded copies. Reapply masking only after learning a new secret.
+                  query: known.length === querySecrets ? query : reportValue(query, level, known), queryOrder: order.length ? order : undefined, auth,
+                  headers: reportHeaders(options.headers, known),
+                  body: known.length === bodySecrets ? submitted : reportValue(submitted, level, known) }, limit, reportWarning);
+                const result = { operationId, attempt: number, status, durationMs, authentication };
+                const active = activeOwner() && eligible(info);
+                if (active && response) {
+                  let headers = {}, returnedEndpoint;
+                  try {
+                    headers = response.headers();
+                    returnedEndpoint = safeText(endpoint(response.url()), level, known);
+                  } catch { /* Partial native metadata. */ }
+                  const statusText = status && STATUS_CODES[status];
+                  await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
+                    headers: reportHeaders(headers, known) }, limit, reportWarning);
+                  if (activeOwner()) {
+                    const body = await responseBody(response, headers, this.options, info, known);
+                    if (activeOwner()) await attach(info, 'Response body', body, limit, reportWarning);
+                  }
+                } else if (active) {
+                  const diagnostic = dispatched ? undefined : number === 1
+                    ? 'The business request was not sent.' : 'This attempt was not sent.';
+                  await attach(info, 'Request error', { ...result, category, message: message && safeText(message, level, known), diagnostic }, limit, reportWarning);
                 }
-              } else if (active) {
-                const diagnostic = dispatched ? undefined : number === 1
-                  ? 'The business request was not sent.' : 'This attempt was not sent.';
-                await attach(info, 'Request error', { ...result, category, message: message && safeText(message, level, known), diagnostic }, limit, reportWarning);
               }
+            } catch {
+              reportWarning();
             }
-          } catch {
-            reportWarning();
           }
         }
       };
 
-      if (!info || info !== this.currentTestInfo()) return run();
+      if (!info || !activeOwner()) return run();
       // Reuse the same promise even if the step fails before, during or after its callback.
       let work: Promise<APIResponse> | undefined;
       const once = () => work ??= run();
@@ -350,10 +358,6 @@ function failureCategory(error: unknown, message?: string): string | undefined {
   if (typeof message !== 'string') return undefined;
   if (message.startsWith('apiRequestContext.fetch: socket hang up')) return 'ECONNRESET';
   return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1];
-}
-
-function reportWarning(): void {
-  try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
 }
 
 /** Mirror Playwright 1.66.1 for comparison and evidence only. Never rewrite the request. */
