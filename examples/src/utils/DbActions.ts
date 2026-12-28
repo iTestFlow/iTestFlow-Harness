@@ -77,7 +77,7 @@ function sqlEvidence(text: string): string {
   if (text.length > 50000) return '<SQL omitted: evidence limit>';
   if (sensitivity() === 'off') return text;
   if (/--|\/\*|["\x60]/.test(text)) return '<SQL omitted: unsupported quoting or comments>';
-  const statement = text.replace(/'(?:''|[^'])*'/g, "'***'").replace(/\b\d+(?:\.\d+)?\b/g, '***');
+  const statement = text.replace(/'(?:''|[^'])*'/g, "'***'").replace(/\b(?:0x[\da-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)\b/gi, '***');
   return statement.replaceAll("'***'", '').includes("'") ? '<SQL omitted: incomplete literal>' : safeText(statement);
 }
 
@@ -146,7 +146,7 @@ export class DbActions {
         failure = { cause: err };
       }
       const entry = this.baseEntry('CLOSE', timestamp, Date.now() - start);
-      if (failure) entry.error = this.toErrorInfo(failure.cause, 'close');
+      if (failure) entry.error = this.toErrorInfo(failure.cause, attach, 'close');
       await this.report(entry, attach);
       if (failure) throw failure.cause;
     });
@@ -185,31 +185,32 @@ export class DbActions {
     }
     const durationMs = Date.now() - start;
 
+    const business = result && {
+      rows: [...(result.recordset ?? [])],
+      recordsets: (result.recordsets as T[][]).map(rs => [...rs]),
+      rowsAffected: result.rowsAffected,
+    };
     const entry = this.baseEntry('QUERY', timestamp, durationMs);
-    if (result) entry.rowCount = result.recordset?.length ?? 0;
+    if (business) entry.rowCount = business.rows.length;
     const context = attach && this.currentTestInfo();
     if (context && eligible(context)) {
       try {
         entry.sql = sqlEvidence(queryText);
         entry.params = reportValue(params) as DbQueryLog['params'];
-        if (result) {
-          entry.rowsAffected = reportValue(result.rowsAffected) as number[];
-          entry.recordsetCount = result.recordsets.length;
-          entry.rows = reportValue(result.recordsets.length > 1 ? result.recordsets : result.recordset);
+        if (business) {
+          entry.rowsAffected = reportValue(business.rowsAffected) as number[];
+          entry.recordsetCount = business.recordsets.length;
+          entry.rows = reportValue(business.recordsets.length > 1 ? business.recordsets : business.rows);
         }
       } catch { entry.rows = '<results unavailable>'; }
     }
-    if (failure) entry.error = this.toErrorInfo(failure.cause, phase);
+    if (failure) entry.error = this.toErrorInfo(failure.cause, attach, phase);
 
     await this.report(entry, attach);
 
     if (failure) throw failure.cause;
-    if (!result) throw new Error(`DB query failed without a result: ${this.stepTitle(queryText)}`);
-    return {
-      rows: [...(result.recordset ?? [])],
-      recordsets: (result.recordsets as T[][]).map(rs => [...rs]),
-      rowsAffected: result.rowsAffected,
-    };
+    if (!business) throw new Error(`DB query failed without a result: ${this.stepTitle(queryText)}`);
+    return business;
   }
 
   /** Lazy singleton pool: returns the live pool, awaits an in-flight connect, or starts one. */
@@ -237,7 +238,7 @@ export class DbActions {
         failure = { cause: err };
       }
       const entry = this.baseEntry('CONNECT', timestamp, Date.now() - start);
-      if (failure) entry.error = this.toErrorInfo(failure.cause, 'connect');
+      if (failure) entry.error = this.toErrorInfo(failure.cause, attach, 'connect');
       await this.report(entry, attach);
 
       if (failure) throw failure.cause;
@@ -326,7 +327,7 @@ export class DbActions {
             timestamp: entry.timestamp,
             server: entry.server,
             database: entry.database,
-            user: sensitivity() === 'off' ? this.config.user : '***',
+            user: this.connectionField('user'),
             durationMs: entry.durationMs,
           });
         } else {
@@ -361,16 +362,17 @@ export class DbActions {
       timestamp,
       operation,
       db: this.label(),
-      server: sensitivity() === 'off' ? this.serverLabel() : '***',
-      database: sensitivity() === 'off' ? this.config.database : '***',
+      server: this.connectionField('server'),
+      database: this.connectionField('database'),
       rowCount: null,
       durationMs,
     };
   }
 
-  private toErrorInfo(failure: unknown, phase: 'connect' | 'query' | 'close'): NonNullable<DbQueryLog['error']> {
-    const message = typeof failure === 'string' ? failure : own(failure, 'message');
+  private toErrorInfo(failure: unknown, attach: boolean, phase: 'connect' | 'query' | 'close'): NonNullable<DbQueryLog['error']> {
     const code = own(failure, 'code');
+    if (!attach) return {phase, message: '', code: typeof code === 'string' && /^E[A-Z_]{2,24}$/.test(code) ? code : undefined};
+    const message = typeof failure === 'string' ? failure : own(failure, 'message');
     const known = ['password','server','user'].map(key => own(this.config, key)).filter((item): item is string => typeof item === 'string');
     return {
       message: typeof message === 'string' ? safeText(message, sensitivity(), known) : '<driver message unavailable>',
@@ -384,6 +386,11 @@ export class DbActions {
     const name = own(this.config, 'name');
     const label = typeof name === 'string' && name ? safeText(name) : 'database';
     return asPrefix ? (name ? '[' + label + '] ' : '') : label;
+  }
+
+  private connectionField(key: 'user' | 'server' | 'database'): string {
+    const value = own(this.config, key);
+    return sensitivity() === 'off' && typeof value === 'string' ? safeText(value) : '***';
   }
 
   private serverLabel(): string {

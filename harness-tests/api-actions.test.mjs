@@ -115,7 +115,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('caught provider failures retain messages without serializing arbitrary throws or stacks', async t => {
     const errors = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, o) => {
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => {
       if (name === 'Request error') errors.push(o.body);
     }}));
     t.mock.method(runner, 'step', (_, body) => body());
@@ -153,7 +153,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('destination guards report only the unsent error without inspecting rejected data', async t => {
     const errors = [], lines = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, o) => errors.push([name, JSON.parse(o.body)])}));
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => errors.push([name, JSON.parse(o.body)])}));
     t.mock.method(Logger, 'error', (_, line) => lines.push(line));
     let acquisitions = 0, reads = 0;
     const {api, calls} = sequence([], {bearerTokenProvider: async () => { acquisitions++; return 'private'; }});
@@ -181,7 +181,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('a throwing classification getter cannot suppress error evidence', async t => {
     const errors = [], lines = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, o) => {
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => {
       if (name === 'Request error') errors.push(JSON.parse(o.body));
     }}));
     t.mock.method(runner, 'step', (_, body) => body());
@@ -198,7 +198,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('report faults cannot cause extra sends, expose secrets or rewrite outcomes', async t => {
     const marker = 'private-fixture-marker', evidence = [], titles = [];
-    const info = {attach: async (_, o) => { evidence.push(o.body); throw new Error(marker); }};
+    const info = {timeout:0,attach: async (_, o) => { evidence.push(o.body); throw new Error(marker); }};
     t.mock.method(runner, 'info', () => info);
     let created = 0;
     t.mock.method(runner, 'step', async (title, body) => {
@@ -249,7 +249,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('concurrent unverified 401s expire only their own generation', async t => {
     const details = [], late = Promise.withResolvers(), entered = Promise.withResolvers();
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
       if (name === 'Response details') details.push(JSON.parse(body));
     }}));
     t.mock.method(runner, 'step', (_, body) => body());
@@ -320,7 +320,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('report copies avoid getters, proxies and stream reads and honor published options', async t => {
     const entries = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body,contentType}) => {
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body,contentType}) => {
       entries.push([name, contentType === 'application/json' ? JSON.parse(body) : body,contentType]);
     }}));
     t.mock.method(runner, 'step', (_, body) => body());
@@ -384,7 +384,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('submitted query preserves ordered values, masks credentials and avoids getters', async t => {
     const entries = [], titles = [];
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
       if (name === 'Request details') entries.push(JSON.parse(body));
     }}));
     t.mock.method(runner,'step',(title,body)=>{ titles.push(title); return body(); });
@@ -421,7 +421,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     const url = 'http://127.0.0.1:' + server.address().port + '/orders?view=detail';
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => evidence.push([name, JSON.parse(body)])}));
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => evidence.push([name, JSON.parse(body)])}));
     t.mock.method(runner, 'step', (_, body) => body());
     let original, reads;
     const api = new ApiActions({async fetch(...args) {
@@ -469,7 +469,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base = 'http://127.0.0.1:' + server.address().port;
     const ctx = await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
       if (name === 'Response details') details.push(JSON.parse(body));
     }}));
     t.mock.method(runner,'step',(_,body)=>body());
@@ -548,7 +548,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext({baseURL:'http://127.0.0.1:' + server.address().port + inherited});
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') reports.push(JSON.parse(body));
     }}));
     let tokens = 0;
@@ -596,7 +596,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') requests.push(JSON.parse(body));
       if (name === 'Response details') decisions.push(JSON.parse(body));
     }}));
@@ -645,7 +645,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') requests.push(JSON.parse(body));
     }}));
     const inline = '?tag=A%20B&token=one', encoded = 'tag=C%2bD&empty=&tag=E+F&token=two';
@@ -697,7 +697,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base='http://127.0.0.1:'+server.address().port;
     const ctx=await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
       if (name !== 'Response body') evidence.push(JSON.parse(body));
     }}));
     t.mock.method(runner,'step',(_,body)=>body());
@@ -800,7 +800,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base='http://127.0.0.1:'+server.address().port;
     const ctx=await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
       if (name !== 'Response body') evidence.push([name,JSON.parse(body)]);
     }}));
     t.mock.method(runner,'step',(_,body)=>body());
@@ -866,7 +866,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base = 'http://127.0.0.1:' + server.address().port;
     const ctx = await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
       if (name === 'Response details') details.push(JSON.parse(body));
     }}));
     t.mock.method(runner,'step',(_,body)=>body());

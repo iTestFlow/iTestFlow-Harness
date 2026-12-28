@@ -57,6 +57,7 @@ jobs:
         id: run_specs
         run: |
           export HARNESS_ALLURE_DELIVERY="reports/delivery-$(node -p 'crypto.randomUUID()')"
+          export PLAYWRIGHT_HTML_OUTPUT_DIR="$HARNESS_ALLURE_DELIVERY-html"
           echo "delivery=$HARNESS_ALLURE_DELIVERY" >> "$GITHUB_OUTPUT"
           CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
         continue-on-error: true # reporting below must run even when tests fail
@@ -77,11 +78,11 @@ jobs:
       #     reporter: java-junit
 
       - name: Publish HTML report
-        if: always()
+        if: always() && steps.run_specs.outputs.delivery != '' && hashFiles(format('{0}-html/index.html', steps.run_specs.outputs.delivery)) != ''
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
-          path: reports/playwright-report
+          path: ${{ steps.run_specs.outputs.delivery }}-html
           retention-days: 30
 
       - name: Publish verified Allure report

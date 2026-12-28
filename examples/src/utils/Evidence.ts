@@ -38,20 +38,32 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
     if (text.length > inputLimit) return omitted;
     if (level === 'off') return text;
     for (const secret of known) if (secret && secret.length >= 4) text = text.replaceAll(secret, '***');
-    if (!/[:=/@]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return text;
+    if (!/[:=/@%]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return text;
     const clean = text
       .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
       .replace(/\b(Bearer|Basic)\s+[\w+./~=-]+/gi, '$1 ***')
       .replace(/\b(authorization|proxy-authorization|cookie|set-cookie):[ \t]*[^\r\n]+/gi, '$1: ***')
       .replace(/(\/)([^/?#\s]+)/g, (part, _, value, offset, source) => {
         const previous = source.slice(Math.max(0, offset - 80), offset).split('/').pop();
-        return sensitive(decodeURIComponent(previous), level) ? '/***' : part;
-      })
-      .replace(/([?&])([\w.%_-]{1,80})=([^&#\s"'<>]+)/g, (part, delimiter, key) =>
-        sensitive(decodeURIComponent(key), level) ? delimiter + key + '=***' : part)
-      .replace(/([\w.%_-]{1,80}["']?[ \t]*[:=][ \t]*)("[^"\n]*"|'[^'\n]*'|[^\s&,;<>?]+)/g, (part, prefix, value) =>
-        sensitive(decodeURIComponent(prefix.split(/["'\s:=]/)[0]), level) && !['""',"''",'null'].includes(value) ? prefix + '***' : part);
-    return level === 'high' ? clean.replace(/[\w.+%-]{1,128}@[\w.-]{1,255}\.[a-z]{2,}/gi, '***') : clean;
+        const decoded = decodeURIComponent(value);
+        return sensitive(decodeURIComponent(previous), level) || (level === 'high' && decoded.includes('@')) ? '/***' : part;
+      });
+    // Match keys before values so a harmless "Error:" prefix cannot hide a credential.
+    let result = '', last = 0;
+    const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s&,;<>?"']+/y;
+    for (const field of clean.matchAll(/([\w.%_-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
+      if (field.index! < last || !sensitive(decodeURIComponent(field[1]), level)) continue;
+      const start = field.index! + field[0].length;
+      if (clean[start] === '[' || clean[start] === '{') return '<omitted: embedded sensitive collection>';
+      scalar.lastIndex = start;
+      const value = scalar.exec(clean)?.[0];
+      if (!value && /["']/.test(clean[start])) return '<omitted: incomplete sensitive text>';
+      if (!value || ['""',"''",'null'].includes(value)) continue;
+      result += clean.slice(last, start) + '***';
+      last = start + value.length;
+    }
+    result += clean.slice(last);
+    return level === 'high' ? result.replace(/[\w.+%-]{1,128}(?:@|%40)[\w.-]{1,255}\.[a-z]{2,}/gi, '***') : result;
   } catch { return '<unavailable: unsafe text>'; }
 }
 
@@ -61,7 +73,7 @@ export function own(value: unknown, key: string): unknown {
 }
 
 /** Copy data descriptors only. Ancestors, unlike shared siblings, are circular. */
-export function reportValue(input: unknown, level = sensitivity(), known: string[] = []): unknown {
+export function reportValue(input: unknown, level = sensitivity(), known: string[] = [], mask = false): unknown {
   let remaining = 4096, chars = inputLimit;
   const ancestors = new WeakSet<object>();
   function visit(value: unknown, depth: number, mask: boolean): unknown {
@@ -75,8 +87,11 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
       return ['number','boolean'].includes(typeof value) ? value : '<unsupported>';
     }
     if (types.isProxy(value)) return '<unsupported proxy>';
+    for (let proto = Object.getPrototypeOf(value), i = 0; proto; proto = Object.getPrototypeOf(proto)) {
+      if (++i > 16 || types.isProxy(proto)) return '<unsupported prototype>';
+    }
     if (types.isDate(value)) return mask ? '***' : Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
-    if (Buffer.isBuffer(value)) return mask ? '***' : '<Buffer ' + value.length + ' bytes>';
+    if (Buffer.isBuffer(value)) return mask ? '***' : '<Buffer ' + Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength')!.get!.call(value) + ' bytes>';
     if (ArrayBuffer.isView(value)) return '<binary data omitted>';
     if (value instanceof ReadStream) return '<file stream>';
     if (value instanceof Blob) return '<file>';
@@ -101,21 +116,25 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
         }
         const field = Object.getOwnPropertyDescriptor(value, key);
         if (!field || !('value' in field) || (Array.isArray(copy) && !/^\d+$/.test(key))) continue;
-        if (Array.isArray(copy) && Number(key) > 4096) { copy.push(omitted); break; }
+        if (Array.isArray(copy) && Number(key) !== copy.length) { copy.push(omitted); break; }
         copy[key] = visit(field.value, depth + 1, mask || sensitive(key, level));
       }
     }
     ancestors.delete(value);
     return copy;
   }
-  try { return visit(input, 0, false); } catch { return '<unsupported evidence>'; }
+  try { return visit(input, 0, mask); } catch { return '<unsupported evidence>'; }
 }
 
 export function budget(info: TestInfo): number {
   try {
-    if (!info.timeout) return 5000;
+    if (info.timeout === 0) return 5000;
+    if (!Number.isFinite(info.timeout) || info.timeout < 0) return 0;
     const start = (info as TestInfo & {_startWallTime?: number})._startWallTime;
-    return Math.min(5000, (start ?? 0) + info.timeout - Date.now() - 250);
+    // Playwright assigns duration when the body ends, before the separate afterEach budget.
+    // Exclude only elapsed body time. Never extend the deadline of the running body.
+    const elapsedBody = info.duration ?? 0;
+    return Math.min(5000, (start ?? 0) + elapsedBody + info.timeout - Date.now() - 250);
   } catch { return 0; }
 }
 
@@ -130,6 +149,12 @@ export async function attach(info: TestInfo, name: string, value: unknown, limit
     const truncated = text.length > limit;
     const body = truncated ? text.slice(0, Math.max(0, limit)).replace(/[\uD800-\uDBFF]$/, '') +
       '\n…[truncated ' + (text.length - limit) + ' of ' + text.length + ' chars]' : text;
-    if (eligible(info)) await info.attach(name, { body, contentType: truncated ? 'text/plain' : 'application/json' });
+    const remaining = budget(info);
+    if (!(remaining > 0)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      info.attach(name, { body, contentType: truncated ? 'text/plain' : 'application/json' }),
+      new Promise<void>(done => { timer = setTimeout(done, remaining); }),
+    ]).finally(() => clearTimeout(timer));
   } catch { warn?.(); }
 }

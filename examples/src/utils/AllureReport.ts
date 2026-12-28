@@ -1,7 +1,7 @@
 import { safeText } from './Evidence.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import type { TestCase, TestResult, TestStep } from '@playwright/test/reporter';
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import type { TestCase, TestResult, TestStep, Suite } from '@playwright/test/reporter';
 import AllureReporter from 'allure-playwright';
 import { execFileSync } from 'node:child_process';
 import * as path from 'node:path';
@@ -13,6 +13,8 @@ import { Logger } from './Logger.js';
 export default class AllureReport extends AllureReporter {
   private readonly stepViews = new WeakMap<TestStep, TestStep>();
   private completed = 0;
+  private readonly pending = new Set<Promise<void>>();
+  private unavailable = false;
   private reportJob?: Promise<void>;
   private readonly attachVideo: boolean;
 
@@ -32,10 +34,34 @@ export default class AllureReport extends AllureReporter {
       ? attachments : attachments.filter(attachment => !attachment.contentType.startsWith('video/'));
   }
 
-  /** Forward a separate result view so other reporters still receive videos. */
-  async onTestEnd(test: TestCase, result: TestResult): Promise<void> {
+  /** A reporter exception can fail the runner. Latch faults and withhold incomplete output. */
+  private forward(action: () => void): void {
+    if (this.unavailable) return;
+    try { action(); } catch { this.unavailable = true; }
+  }
+
+  onBegin(suite: Suite): void { this.forward(() => super.onBegin(suite)); }
+
+  onTestBegin(test: TestCase): void { this.forward(() => super.onTestBegin(test)); }
+
+  /** The runner does not await onTestEnd. Drain the official reporter before generation. */
+  onTestEnd(test: TestCase, result: TestResult): Promise<void> {
     this.completed++;
-    await super.onTestEnd(test, { ...result, attachments: this.reportAttachments(result.attachments) });
+    const job = (async () => {
+      if (this.unavailable) return;
+      try { await super.onTestEnd(test, { ...result, attachments: this.reportAttachments(result.attachments) }); }
+      catch { this.unavailable = true; }
+    })();
+    this.pending.add(job);
+    return job.finally(() => this.pending.delete(job));
+  }
+
+  async onEnd(): Promise<void> {
+    await Promise.all(this.pending);
+    if (!this.unavailable) {
+      try { await super.onEnd(); } catch { this.unavailable = true; }
+    }
+    if (this.unavailable) Logger.warn('Allure', 'Report delivery unavailable. Native test outcomes are unchanged.');
   }
 
   /** Keeps stable step identities and parents for Allure without changing native events. */
@@ -58,16 +84,17 @@ export default class AllureReport extends AllureReporter {
 
   /** Preserves native events while supplying locator-bearing titles to the official reporter. */
   onStepBegin(test: TestCase, result: TestResult, step: TestStep): void {
-    super.onStepBegin(test, result, this.allureStep(step));
+    this.forward(() => super.onStepBegin(test, result, this.allureStep(step)));
   }
 
   /** Refreshes completed metadata on the same Allure view, including errors and attachments. */
   onStepEnd(test: TestCase, result: TestResult, step: TestStep): void {
-    super.onStepEnd(test, result, this.allureStep(step));
+    this.forward(() => super.onStepEnd(test, result, this.allureStep(step)));
   }
 
   /** Native onExit runs after all onEnd hooks, including Allure's environment output. */
   async onExit(): Promise<void> {
+    if (this.unavailable) return;
     this.reportJob ??= this.finishReport();
     await this.reportJob;
   }
@@ -87,14 +114,16 @@ export default class AllureReport extends AllureReporter {
       if (receipt.status !== 'GENERATED') throw new Error('Allure report generation failed.');
       const artifact = receipt.artifact;
       if (artifact.path !== run.directory + '/index.html') throw new Error('Report ownership mismatch.');
-      const html = readFileSync(artifact.path);
-      if (html.length !== artifact.bytes || createHash('sha256').update(html).digest('hex') !== artifact.sha256)
-        throw new Error('Report integrity mismatch.');
-      // CI creates an empty, invocation-private directory and uploads only this file.
+      // CI receives only a complete, verified copy from this invocation.
       const delivery = process.env.HARNESS_ALLURE_DELIVERY;
       if (delivery && /^reports\/delivery-[a-f0-9-]{36}$/.test(delivery)) {
         mkdirSync(delivery, {mode: 0o700});
-        writeFileSync(path.join(delivery, 'index.html'), html, {flag: 'wx', mode: 0o600});
+        const temporary = path.join(delivery, '.pending');
+        writeFileSync(temporary, readFileSync(artifact.path), {flag: 'wx', mode: 0o600});
+        const html = readFileSync(temporary);
+        if (html.length !== artifact.bytes || createHash('sha256').update(html).digest('hex') !== artifact.sha256)
+          throw new Error('Report integrity mismatch.');
+        renameSync(temporary, path.join(delivery, 'index.html'));
       }
       if (receipt.latest?.status === 'FAILED') Logger.warn('Allure', receipt.latest.reason);
       if (process.env.AUTO_ALLURE_OPEN !== 'false' && !process.env.CI) {

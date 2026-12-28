@@ -78,10 +78,12 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
       const level = sensitivity();
       const selectors = ['input[type=password]', '[autocomplete~=current-password]', '[autocomplete~=new-password]',
         '[autocomplete~=one-time-code]', '[autocomplete~=cc-number]', '[autocomplete~=cc-csc]',
-        'input[name=otp i]', 'input[name=cvv i]', 'input[name=cardNumber i]', 'input[name=password i]'];
+        'input[name=cvc i]', 'input[name=otp i]', 'input[name=cvv i]', 'input[name=cardNumber i]', 'input[name=password i]'];
       if (level === 'high') selectors.push('input[type=email]', 'input[type=tel]', '[autocomplete~=email]',
-        '[autocomplete~=tel]', '[autocomplete~=name]', '[autocomplete~=given-name]', '[autocomplete~=family-name]',
-        '[autocomplete~=street-address]', '[autocomplete~=bday]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]');
+        '[autocomplete~=tel]', '[autocomplete~=tel-national]', '[autocomplete~=cc-name]', '[autocomplete~=name]', '[autocomplete~=given-name]', '[autocomplete~=family-name]',
+        '[autocomplete~=street-address]', '[autocomplete~=address-line1]', '[autocomplete~=address-line2]',
+        '[autocomplete~=address-line3]', '[autocomplete~=postal-code]', '[autocomplete~=bday-day]',
+        '[autocomplete~=bday-month]', '[autocomplete~=bday-year]', '[autocomplete~=bday]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]');
       const mask = level === 'off' ? [] : page.frames().map(frame => frame.locator(selectors.join(',')));
       let bytes = await page.screenshot({fullPage, scale: 'css', timeout: remaining, mask});
       if (bytes.length > 16_000_000 || bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 16_000_000) return;

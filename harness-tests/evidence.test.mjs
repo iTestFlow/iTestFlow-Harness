@@ -29,7 +29,7 @@ test('policy, native pixels, bounded data, original outcomes and optional report
   run(String.raw`
     import {test,expect} from '@playwright/test';
     import {PNG} from 'pngjs';
-    import {sensitivity,reportValue,safeText,eligible} from '../src/utils/Evidence';
+    import {sensitivity,reportValue,safeText,eligible,attach as deliver} from '../src/utils/Evidence';
     import {captureUi} from '../src/utils/UiScreenshot';
     import {ApiActions} from '../src/utils/ApiActions';
     import {DbActions} from '../src/utils/DbActions';
@@ -39,9 +39,19 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       expect(sensitivity('invalid','off')).toBe('moderate');
       expect(sensitivity('invalid','high')).toBe('high');
       expect(sensitivity('off','high')).toBe('off');
+      expect(eligible({})).toBe(false);
+      let timedCalls=0;
+      await deliver({timeout:350,_startWallTime:Date.now(),attach(){timedCalls++;return new Promise(()=>{})}},'test',{},100);
+      expect(timedCalls).toBe(1);
+      const sparse=[];
+      sparse[4096]=1;
+      expect(JSON.stringify(reportValue(Array(100).fill(sparse))).length).toBeLessThan(10000);
+      const buffer=Buffer.alloc(8);
+      Object.defineProperty(buffer,'length',{get(){throw Error('read length')}});
+      expect(reportValue(buffer)).toBe('<Buffer 8 bytes>');
       expect(eligible({timeout:1})).toBe(false);
       expect(eligible({timeout:1,_startWallTime:1})).toBe(false);
-      await page.setContent('<style>input{position:absolute;top:0;width:90px;height:60px;background:white}</style><input style="left:0" autocomplete=one-time-code><input style="left:120px" type=email>');
+      await page.setContent('<style>input{position:absolute;top:0;width:90px;height:60px;background:white}</style><input style="left:0" autocomplete=one-time-code><input style="left:120px" type=email><input style="left:240px" autocomplete=address-line1>');
       const record={ACCESS_TOKEN:['hidden',null,'',{},[],{a:'hidden'}],email:'user@example.invalid',productId:42,code:'DENIED'};
       let getters=0;
       const data={record, repeated:record,get unsafe(){getters++;throw Error()},opaque:new Proxy({},{ownKeys(){getters++;throw Error()}})};
@@ -61,11 +71,17 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(copy.record.productId).toBe(42);
         expect(copy.record).not.toHaveProperty('absent');
         expect(safeText('/access_token/hidden?otp=hidden')).toBe(level==='off'?'/access_token/hidden?otp=hidden':'/access_token/***?otp=***');
+        if(level!=='off'){
+          expect(safeText('Error: otp=hidden')).toBe('Error: otp=***');
+          expect(safeText('{"password":["a","hidden"]}')).not.toContain('hidden');
+          if(level==='high')expect(safeText('/users/user%40example.org')).toBe('/users/***');
+        }
         await captureUi('Action','Click',page,false);
         const image=PNG.sync.read(info.attachments.at(-1).body);
         const pixel=x=>Array.from(image.data.subarray(4*(image.width*25+x),4*(image.width*25+x)+3));
         expect(pixel(25)).toEqual(level==='off'?[255,255,255]:[255,0,255]);
         expect(pixel(155)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
+        expect(pixel(270)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
         const start=info.attachments.length;
         expect((await db.query("select 'hidden', @otp",{otp:'hidden'})).rows[0] === data).toBe(true);
         const [details,results]=info.attachments.slice(start).map(a=>JSON.parse(a.body));
@@ -76,6 +92,12 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         const response={status:()=>200,headers:()=>({}),url:()=>'/orders',body(){getters++;}};
         expect(await new ApiActions({fetch:async()=>response},{redactResponseBody:true}).get('/orders')).toBe(response);
       }
+      const echoStart=info.attachments.length;
+      const echo=new ApiActions({fetch:async()=>({status:()=>200,url:()=>'/orders',headers:()=>({'x-echo':marker}),body:async()=>Buffer.from(JSON.stringify({message:marker}))})},{bearerTokenProvider:async()=>marker});
+      await echo.post('/orders',{headers:{'x-echo':marker},data:{message:marker}});
+      const copies=info.attachments.slice(echoStart).map(a=>a.body.toString());
+      expect(copies).toHaveLength(3);
+      expect(copies.join('')).not.toContain(marker);
       const original=page.screenshot, count=info.attachments.length;
       page.screenshot=async()=>{throw Error('mask unavailable')};
       await captureUi('Action','Click',page,false);
@@ -122,4 +144,9 @@ test('a failed later generation preserves the first report without delivering it
   assert.deepEqual(readFileSync(current), bytes);
   assert.equal(existsSync(join(root,second,'index.html')), false);
   assert.equal(readdirSync(join(root,'reports/allure-results')).length, 2);
+  writeFileSync(join(root, 'blocked'), 'a file instead of a staging directory');
+  writeFileSync(join(root, 'playwright.config.ts'), "export default {testDir:'tests',retries:0,reporter:[['./src/utils/AllureReport.ts',{resultsDir:'blocked'}]]}");
+  assert.match(run(script,{HARNESS_ALLURE_DELIVERY:second}), /test outcomes are unchanged/);
+  assert.deepEqual(readFileSync(current), bytes);
+  assert.equal(existsSync(join(root,second,'index.html')), false);
 });

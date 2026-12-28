@@ -62,12 +62,20 @@ function diagnosticPath(url) {
   const parts = url.pathname.split('/');
   return parts.map((part, i) => {
     if (!part) return '';
+    let previous;
+    try { previous = decodeURIComponent(parts[i - 1]).replace(/[-_]/g, ''); } catch { return '***'; }
     if (!/^[a-z-]{1,40}$/i.test(part) ||
-        /^(?:users?|customers?|email|phone|password|otp|secrets?|(?:access[-_]?)?token|api[-_]?key)$/i.test(parts[i - 1])) return '***';
+        /^(?:users?|customers?|email|phone|password|otp|secrets?|(?:access|refresh|id|identity)?token|apikey|clientsecret)$/i.test(previous)) return '***';
     return part;
   }).join('/');
 }
 const stripQueries = text => text.replace(/https?:\/\/[^\s<>"']+/g, value => {try {const url = new URL(value); return `${url.origin}${diagnosticPath(url)}`;} catch {return '[url]';}});
+function diagnosticText(message) {
+  return stripQueries(message)
+    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***')
+    .replace(/\b(?:authorization|cookie|password|api[-_]?key|(?:access|refresh|id|identity)?[-_]?token|client[-_]?secret|otp)["']?\s*[:=][^\n]*/gi, '***')
+    .slice(0, 4000);
+}
 export function diagnosticDelta(kind, reply, state) {
   const text = typeof reply.result === 'string' ? reply.result : JSON.stringify(reply), lines = text.split('\n'), entries = [];
   if (kind === 'console') {
@@ -75,7 +83,7 @@ export function diagnosticDelta(kind, reply, state) {
     for (const [key, selected] of [['console', messages.filter(message => /^\[ERROR\]/i.test(message))], ['exceptions', messages.filter(message => !/^\[ERROR\]/i.test(message))]]) {
       const signatures = selected.map(message => fingerprint(message)), previous = state[`${key}Signatures`] ?? [];
       if (selected.length < (state[key] ?? 0) || previous.some((value, index) => signatures[index] !== value)) state[key] = 0;
-      for (const message of selected.slice(state[key] ?? 0)) entries.push({kind: 'console', detail: stripQueries(message).replace(/\b(?:authorization|cookie|password|api[-_]?key|token|otp)\s*[:=][^\n]*/gi, '***').slice(0, 4000)});
+      for (const message of selected.slice(state[key] ?? 0)) entries.push({kind: 'console', detail: diagnosticText(message)});
       state[key] = selected.length; state[`${key}Signatures`] = signatures;
     }
     return {entries, clear: Number(text.match(/Total messages:\s*(\d+)/)?.[1] ?? 0) > 2000};

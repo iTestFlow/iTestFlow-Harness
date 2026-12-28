@@ -52,6 +52,7 @@ steps:
 
   - script: |
       export HARNESS_ALLURE_DELIVERY="reports/delivery-$(node -p 'crypto.randomUUID()')"
+      export PLAYWRIGHT_HTML_OUTPUT_DIR="$HARNESS_ALLURE_DELIVERY-html"
       echo "##vso[task.setvariable variable=harnessDelivery]$HARNESS_ALLURE_DELIVERY"
       CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
     displayName: Run Playwright specs
@@ -92,16 +93,19 @@ steps:
       mergeTestResults: true
       failTaskOnFailedTests: true
 
-  - publish: reports/playwright-report
-    artifact: playwright-report
-    condition: and(always(), eq(variables['harnessHTMLPending'], 'True'))
-    displayName: Publish HTML report
-
   - bash: |
+      if [[ -f "$HARNESSDELIVERY-html/index.html" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=nativeReady]true"
+      fi
       if [[ -f "$HARNESSDELIVERY/index.html" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
         echo "##vso[task.setvariable variable=deliveryReady]true"
       fi
     condition: always()
+  - publish: $(harnessDelivery)-html
+    artifact: playwright-report
+    condition: and(always(), eq(variables['nativeReady'], 'true'), eq(variables['harnessHTMLPending'], 'True'))
+    displayName: Publish HTML report
+
   - publish: $(harnessDelivery)/index.html
     artifact: allure-report
     condition: and(always(), eq(variables['deliveryReady'], 'true'), eq(variables['harnessAllurePending'], 'True'))

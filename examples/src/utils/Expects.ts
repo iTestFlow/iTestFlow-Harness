@@ -1,4 +1,4 @@
-import { safeText, reportValue } from './Evidence.js';
+import { safeText, reportValue, sensitive } from './Evidence.js';
 import { types } from 'node:util';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { infoEnabled, loggingDefaults } from '../config/logging.js';
@@ -37,8 +37,9 @@ import { Logger } from './Logger.js';
  */
 
 /** Renders an expected value for a step title: strings quoted, arrays compact ("[] (empty)" when empty), regexes verbatim, objects as clipped single-line JSON. Never throws. */
-function fmt(value: unknown): string {
+function fmt(value: unknown, subject = ''): string {
   try {
+    if (sensitive(subject.replace(/^the /i, ''))) return formatCopy(reportValue(value, undefined, [], true));
     if (types.isRegExp(value)) return RegExp.prototype.toString.call(value);
     return formatCopy(reportValue(value));
   } catch { return '<unavailable>'; }
@@ -108,23 +109,23 @@ async function runAsyncAssertion(receiver: Locator | Page, title: string, check:
 
 /** Asserts strict equality, titling the Allure step `Expect <subject> to be <expected>`. */
 export function expectToBe<T>(subject: string, actual: T, expected: T): void {
-  runAssertion(`Expect ${subject} to be ${fmt(expected)}`, title => expect(actual, title).toBe(expected));
+  runAssertion(`Expect ${subject} to be ${fmt(expected, subject)}`, title => expect(actual, title).toBe(expected));
 }
 
 /** Asserts strict inequality, titling the step `Expect <subject> not to be <unexpected>`. */
 export function expectNotToBe<T>(subject: string, actual: T, unexpected: T): void {
-  runAssertion(`Expect ${subject} not to be ${fmt(unexpected)}`, title => expect(actual, title).not.toBe(unexpected));
+  runAssertion(`Expect ${subject} not to be ${fmt(unexpected, subject)}`, title => expect(actual, title).not.toBe(unexpected));
 }
 
 /** Asserts deep equality, titling the step `Expect <subject> to equal <expected>`. */
 export function expectToEqual<T>(subject: string, actual: T, expected: T): void {
   // cast: Playwright's conditional matcher types can't resolve toEqual on an unconstrained generic receiver
-  runAssertion(`Expect ${subject} to equal ${fmt(expected)}`, title => expect(actual as unknown, title).toEqual(expected));
+  runAssertion(`Expect ${subject} to equal ${fmt(expected, subject)}`, title => expect(actual as unknown, title).toEqual(expected));
 }
 
 /** Asserts the collection holds an entry deep-equal to the expected one — `Expect <subject> to contain an entry equal to <expected>`. */
 export function expectToContainEqual<T>(subject: string, actual: T[], expectedEntry: T): void {
-  runAssertion(`Expect ${subject} to contain an entry equal to ${fmt(expectedEntry)}`, title => expect(actual, title).toContainEqual(expectedEntry));
+  runAssertion(`Expect ${subject} to contain an entry equal to ${fmt(expectedEntry, subject)}`, title => expect(actual, title).toContainEqual(expectedEntry));
 }
 
 /** Asserts truthiness, titling the step `Expect <subject> to be present`. */
@@ -149,37 +150,37 @@ export function expectNotToBeNull(subject: string, actual: unknown): void {
 
 /** Asserts actual > threshold — `Expect <subject> to be greater than <threshold>`. */
 export function expectToBeGreaterThan(subject: string, actual: number, threshold: number): void {
-  runAssertion(`Expect ${subject} to be greater than ${fmt(threshold)}`, title => expect(actual, title).toBeGreaterThan(threshold));
+  runAssertion(`Expect ${subject} to be greater than ${fmt(threshold, subject)}`, title => expect(actual, title).toBeGreaterThan(threshold));
 }
 
 /** Asserts actual >= min — `Expect <subject> to be at least <min>`. */
 export function expectToBeAtLeast(subject: string, actual: number, min: number): void {
-  runAssertion(`Expect ${subject} to be at least ${fmt(min)}`, title => expect(actual, title).toBeGreaterThanOrEqual(min));
+  runAssertion(`Expect ${subject} to be at least ${fmt(min, subject)}`, title => expect(actual, title).toBeGreaterThanOrEqual(min));
 }
 
 /** Asserts actual <= max — `Expect <subject> to be at most <max>`. */
 export function expectToBeAtMost(subject: string, actual: number, max: number): void {
-  runAssertion(`Expect ${subject} to be at most ${fmt(max)}`, title => expect(actual, title).toBeLessThanOrEqual(max));
+  runAssertion(`Expect ${subject} to be at most ${fmt(max, subject)}`, title => expect(actual, title).toBeLessThanOrEqual(max));
 }
 
 /** Asserts numeric closeness — `Expect <subject> to be close to <expected>`; `numDigits` passes through to the matcher. */
 export function expectToBeCloseTo(subject: string, actual: number, expected: number, numDigits?: number): void {
-  runAssertion(`Expect ${subject} to be close to ${fmt(expected)}`, title => expect(actual, title).toBeCloseTo(expected, numDigits));
+  runAssertion(`Expect ${subject} to be close to ${fmt(expected, subject)}`, title => expect(actual, title).toBeCloseTo(expected, numDigits));
 }
 
 /** Asserts membership (array element or substring) — `Expect <subject> to contain <expected>`. */
 export function expectToContain<T>(subject: string, actual: string | T[], expected: T): void {
-  runAssertion(`Expect ${subject} to contain ${fmt(expected)}`, title => expect(actual, title).toContain(expected));
+  runAssertion(`Expect ${subject} to contain ${fmt(expected, subject)}`, title => expect(actual, title).toContain(expected));
 }
 
 /** Asserts non-membership — `Expect <subject> not to contain <unexpected>`. */
 export function expectNotToContain<T>(subject: string, actual: string | T[], unexpected: T): void {
-  runAssertion(`Expect ${subject} not to contain ${fmt(unexpected)}`, title => expect(actual, title).not.toContain(unexpected));
+  runAssertion(`Expect ${subject} not to contain ${fmt(unexpected, subject)}`, title => expect(actual, title).not.toContain(unexpected));
 }
 
 /** Inverted membership — the element is the business subject, the allowed set the oracle: `Expect <subject> to be one of <allowed>`. */
 export function expectToBeOneOf<T>(subject: string, element: T, allowed: T[]): void {
-  runAssertion(`Expect ${subject} to be one of ${fmt(allowed)}`, title => expect(allowed, title).toContain(element));
+  runAssertion(`Expect ${subject} to be one of ${fmt(allowed, subject)}`, title => expect(allowed, title).toContain(element));
 }
 
 /** Asserts collection/string length — `Expect <subject> to have <expected> <unit>(s)`; `unit` defaults to "item" (DB validations pass "row"). */
@@ -196,7 +197,7 @@ export async function expectToHaveText(
   expected: string | RegExp | (string | RegExp)[],
   options?: TextOptions,
 ): Promise<void> {
-  await runAsyncAssertion(locator, `Expect ${subject} to have text ${fmt(expected)} →`, title => expect(locator, title).toHaveText(expected, options), Array.isArray(expected));
+  await runAsyncAssertion(locator, `Expect ${subject} to have text ${fmt(expected, subject)} →`, title => expect(locator, title).toHaveText(expected, options), Array.isArray(expected));
 }
 
 /** Auto-retrying contains-text assertion (composite elements only — validation-methods §5) — `Expect <subject> to contain text <expected> → …`. */
@@ -206,7 +207,7 @@ export async function expectToContainText(
   expected: string | RegExp | (string | RegExp)[],
   options?: TextOptions,
 ): Promise<void> {
-  await runAsyncAssertion(locator, `Expect ${subject} to contain text ${fmt(expected)} →`, title => expect(locator, title).toContainText(expected, options), Array.isArray(expected));
+  await runAsyncAssertion(locator, `Expect ${subject} to contain text ${fmt(expected, subject)} →`, title => expect(locator, title).toContainText(expected, options), Array.isArray(expected));
 }
 
 /** Auto-retrying input-value assertion — `Expect <subject> to have value <expected> → …`. */
@@ -216,7 +217,7 @@ export async function expectToHaveValue(
   expected: string | RegExp,
   options?: RetryOptions,
 ): Promise<void> {
-  await runAsyncAssertion(locator, `Expect ${subject} to have value ${fmt(expected)} →`, title => expect(locator, title).toHaveValue(expected, options));
+  await runAsyncAssertion(locator, `Expect ${subject} to have value ${fmt(expected, subject)} →`, title => expect(locator, title).toHaveValue(expected, options));
 }
 
 /** Auto-retrying count assertion — `Expect <subject> to show <expected> <unit>(s) → …`; `unit` defaults to "item". */
@@ -273,7 +274,7 @@ export async function expectToHaveAttribute(
   value: string | RegExp,
   options?: RetryOptions,
 ): Promise<void> {
-  await runAsyncAssertion(locator, `Expect ${subject} to have ${name} = ${fmt(value)} →`, title => expect(locator, title).toHaveAttribute(name, value, options));
+  await runAsyncAssertion(locator, `Expect ${subject} to have ${name} = ${fmt(value, subject)} →`, title => expect(locator, title).toHaveAttribute(name, value, options));
 }
 
 /** Auto-retrying CSS-property assertion — `Expect <subject> to have css <property> = <value> → …`. */
@@ -284,7 +285,7 @@ export async function expectToHaveCSS(
   value: string | RegExp,
   options?: RetryOptions,
 ): Promise<void> {
-  await runAsyncAssertion(locator, `Expect ${subject} to have css ${property} = ${fmt(value)} →`, title => expect(locator, title).toHaveCSS(property, value, options));
+  await runAsyncAssertion(locator, `Expect ${subject} to have css ${property} = ${fmt(value, subject)} →`, title => expect(locator, title).toHaveCSS(property, value, options));
 }
 
 /** Auto-retrying visibility assertion — `Expect <subject> to be visible → …`. */

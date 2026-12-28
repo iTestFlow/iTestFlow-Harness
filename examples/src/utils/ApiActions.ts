@@ -205,21 +205,22 @@ export class ApiActions {
             } catch { /* Still attempt the attachment. */ }
             if (info && eligible(info)) {
               const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-              const known = Object.entries(options.headers).filter(([key]) => sensitive(key))
+              const known = Object.entries(options.headers).filter(([key, value]) => sensitive(key) && typeof value === 'string')
                 .map(([, value]) => value.replace(/^(Bearer|Basic) /i, ''));
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
-                endpoint: path, query, auth, headers: reportHeaders(options.headers), body: submitted }, limit, reportWarning);
+                endpoint: safeText(path, sensitivity(), known), query: reportValue(query, sensitivity(), known), auth,
+                headers: reportHeaders(options.headers, known), body: reportValue(submitted, sensitivity(), known) }, limit, reportWarning);
               const result = { operationId, attempt: number, status, durationMs, authentication };
               if (response) {
                 let headers = {}, returnedEndpoint;
                 try {
                   headers = response.headers();
-                  returnedEndpoint = endpoint(response.url());
+                  returnedEndpoint = safeText(endpoint(response.url()), sensitivity(), known);
                 } catch { /* Partial native metadata. */ }
                 const statusText = status && STATUS_CODES[status];
                 await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
-                  headers: reportHeaders(headers) }, limit, reportWarning);
+                  headers: reportHeaders(headers, known) }, limit, reportWarning);
                 await attach(info, 'Response body', await responseBody(response, headers, this.options, info, known), limit, reportWarning);
               } else {
                 const diagnostic = dispatched ? undefined : number === 1
@@ -357,6 +358,20 @@ function requestQuery(url: string, params: FetchOptions['params']) {
   // Empty and fragment-only references inherit the context's unobservable base query.
   if (typeof url !== 'string' || /^[\x00-\x20]*(?:#|$)/.test(url)) return;
   if (url.length > inputLimit || (typeof params === 'string' && params.length > inputLimit)) return '<query omitted>';
+  if (types.isProxy(params)) return;
+  if (params && typeof params === 'object') {
+    if (params instanceof URLSearchParams) {
+      if (!standardParams(params)) return;
+      if (params.size > 4096) return '<query omitted>';
+    } else {
+      let remaining = inputLimit - url.length, count = 0;
+      for (const key in params) {
+        const value = own(params, key);
+        remaining -= key.length + (typeof value === 'string' ? value.length : 16);
+        if (++count > 4096 || remaining < 0) return '<query omitted>';
+      }
+    }
+  }
   const submitted = submittedUrl(url, params, 'https://example.invalid');
   if (submitted?.search) return reportValue(submitted.searchParams);
 }
@@ -377,8 +392,8 @@ function reportLinks(value: string): string {
   return links.join(', ') || '<link omitted>';
 }
 
-function reportHeaders(headers: Record<string, string>) {
-  const copy = reportValue(headers) as Record<string, string>;
+function reportHeaders(headers: Record<string, string>, known: string[]) {
+  const copy = reportValue(headers, sensitivity(), known) as Record<string, string>;
   if (!copy || typeof copy !== 'object') return '<headers unavailable>';
   for (const [key, value] of Object.entries(copy)) {
     if (typeof value !== 'string') continue;
@@ -438,7 +453,7 @@ async function responseBody(response: APIResponse, headers: Record<string, strin
     if (!type && bytes.includes(0)) return '<binary body omitted>';
     const text = bytes.toString('utf8');
     if (type === 'application/x-www-form-urlencoded' && sensitivity() !== 'off') {
-      return reportValue(new URLSearchParams(text));
+      return reportValue(new URLSearchParams(text), sensitivity(), known);
     }
     return structured(text, sensitivity() !== 'off', known);
   } catch { return '<response body unavailable>'; }

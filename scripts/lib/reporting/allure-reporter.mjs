@@ -66,6 +66,7 @@ export default class HarnessAllureReporter {
   async onEnd(result) {
     await this.forward('onEnd', [result]);
     try {
+      if (this.delegate?.unavailable) this.failed = true;
       const artifacts = this.failed ? [] : allureInventory(join(this.path, 'allure-results'));
       const tests = artifacts.filter(item => item.path.endsWith('-result.json')).length;
       if (!this.tests || tests !== this.tests) this.failed = true;

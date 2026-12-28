@@ -24,7 +24,7 @@ export default class ScreenshotReporter implements Reporter {
         if (annotated === original) continue;
         const path = image.path.replace(/\.png$/, '-caption.png');
         writeFileSync(path, annotated, {flag: 'wx'});
-        image.path = path;
+        result.attachments.push({ ...image, name: 'End of test · annotated derivative', path });
       } catch { /* Keep the native attachment if rendering or writing fails. */ }
     }
   }
