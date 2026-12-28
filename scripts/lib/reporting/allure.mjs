@@ -21,8 +21,13 @@ export function installedAllure(roots, name) {
 }
 
 /** Bounded inventory after native reporter flush; no linked attachments or path escapes. */
-export function allureInventory(directory) {
-  const files = []; let total = 0;
+export function allureInventory(directory, expected) {
+  const files = [], sources = new Set(), attempts = new Set();
+  let total = 0;
+  function inspect(result) {
+    for (const attachment of result.attachments ?? []) sources.add(attachment.source);
+    for (const step of result.steps ?? []) inspect(step);
+  }
   function walk(path, prefix = '') {
     requireThat(!lstatSync(path).isSymbolicLink(), 'Allure results cannot redirect.');
     for (const name of readdirSync(path).sort()) {
@@ -30,17 +35,31 @@ export function allureInventory(directory) {
       if (stat.isDirectory()) walk(file, prefix + name + '/');
       else {
         requireThat(stat.isFile() && stat.size <= 16 * 1024 * 1024 && files.length < 10000 && (total += stat.size) <= 128 * 1024 * 1024, 'Allure results exceed bounds.');
-        files.push({path: prefix + name, bytes: stat.size, sha256: digest(readFileSync(file))});
+        const bytes = readFileSync(file);
+        if (expected && name.endsWith('-result.json')) {
+          const record = JSON.parse(bytes.toString('utf8')), duration = expected.get(record.uuid);
+          requireThat(!attempts.has(record.uuid) && Number.isFinite(duration) && duration >= 0 &&
+            Number.isFinite(record.start) && record.stop - record.start === duration, 'Unassociated Allure attempt.');
+          attempts.add(record.uuid);
+          inspect(record);
+        }
+        files.push({path: prefix + name, bytes: stat.size, sha256: digest(bytes)});
       }
     }
   }
-  walk(directory); return files;
+  walk(directory);
+  if (expected) {
+    const paths = new Set(files.map(file => file.path));
+    requireThat(attempts.size > 0 && attempts.size === expected.size &&
+      [...sources].every(source => paths.has(source)), 'Incomplete Allure evidence.');
+  }
+  return files;
 }
 
 /** Capture ordinary reporter output after every native reporter has flushed. */
-export function captureAllureResults(inputRoots, directory, resultsDirectory) {
+export function captureAllureResults(inputRoots, directory, resultsDirectory, expected) {
   const roots = consumerRoots(inputRoots.projectRoot, inputRoots.packageRoot), run = readAllureRun(roots, directory);
-  const source = consumerPath(roots, resultsDirectory), artifacts = allureInventory(source);
+  const source = consumerPath(roots, resultsDirectory), artifacts = allureInventory(source, expected);
   const target = consumerPath(roots, `${directory}/allure-results`); mkdirSync(target, {mode: 0o700});
   for (const artifact of artifacts) {
     const destination = consumerPath(roots, `${directory}/allure-results/${artifact.path}`);

@@ -394,6 +394,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       process.env.DATA_SENSITIVITY=redact?'moderate':'off';
       const {api}=sequence([response(200)]);
       await api.get(url,{params});
+      assert.deepEqual(entries.at(-1).queryOrder,['filter','access_token','filter','access_token','empty','nationalId','page','active']);
       assert.deepEqual(entries.at(-1).query,{filter:['one','two'],access_token:redact?['***','***']:['demo','sample'],
         empty:'',nationalId:redact?'***':'ID 42',page:'2',active:'true'});
       delete process.env.DATA_SENSITIVITY;

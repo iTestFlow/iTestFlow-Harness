@@ -25,7 +25,7 @@ const personal = new Set([
 ]);
 
 export function sensitive(key: string, level = sensitivity()): boolean {
-  const name = key.toLowerCase().replace(/[-_ .]/g, '');
+  const name = key.toLowerCase().replace(/(?:\[\d*\])+$/, '').replace(/[-_ .]/g, '');
   return level !== 'off' && (credentials.has(name) || (level === 'high' && personal.has(name)));
 }
 
@@ -45,7 +45,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
     };
     if (!/[:=/@%]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return protectEchoes(text);
     const clean = text
-      .replace(/([?&])([\w.%_-]{1,80})=([^&#\s"'<>]+)/g, (part, sep, key) =>
+      .replace(/([?&])([\w.%_\[\]-]{1,80})=([^&#\s"'<>]+)/g, (part, sep, key) =>
         sensitive(decodeURIComponent(key), level) ? sep + key + '=***' : part)
       .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
       .replace(/\b(Bearer|Basic)\s+[\w+./~=-]+/gi, '$1 ***')
@@ -57,11 +57,15 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
       });
     // Match keys before values so a harmless "Error:" prefix cannot hide a credential.
     let result = '', last = 0;
-    const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^&,;<>\r\n"']+/y;
-    for (const field of clean.matchAll(/(?<![\w.%_-])([\w.%_-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
-      if (field.index! < last || !sensitive(decodeURIComponent(field[1]), level)) continue;
+    const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^<>\r\n"']+/y;
+    for (const field of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
+      if (field.index! < last) continue;
+      const key = decodeURIComponent(field[1]);
+      const prefix = clean.slice(Math.max(0, field.index! - 64), field.index).match(/(?:[a-z]+ ){1,3}$/i)?.[0] ?? '';
+      if (!sensitive(key, level) && !prefix.trim().split(' ').some((_, i, words) => sensitive(words.slice(i).join('') + key, level))) continue;
       const start = field.index! + field[0].length;
       if (clean[start] === '[' || clean[start] === '{') return '<omitted: embedded sensitive collection>';
+      if (clean.startsWith('***&', start) && /[?&]/.test(clean[field.index! - 1])) continue;
       scalar.lastIndex = start;
       const value = scalar.exec(clean)?.[0];
       if (!value && /["']/.test(clean[start])) return '<omitted: incomplete sensitive text>';
@@ -93,7 +97,7 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
             known.length < 32 && !known.includes(value)) known.push(value);
         return '***';
       }
-      if (typeof value === 'string') return (chars -= value.length) < 0 ? omitted : safeText(value, level, known);
+      if (typeof value === 'string') return (chars -= value.length) < 0 ? omitted : value;
       if (typeof value === 'bigint') return String(value);
       if (typeof value === 'number' && !Number.isFinite(value)) return '<non-finite>';
       return ['number','boolean'].includes(typeof value) ? value : '<unsupported>';
@@ -135,7 +139,19 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
     ancestors.delete(value);
     return copy;
   }
-  try { return visit(input, 0, mask); } catch { return '<unsupported evidence>'; }
+  // Format the bounded copy after discovering sibling credentials, regardless of field order.
+  function format(value: unknown): unknown {
+    if (typeof value === 'string') return safeText(value, level, known);
+    if (value && typeof value === 'object') {
+      const copy = value as Record<string, unknown>;
+      for (const key of Object.keys(copy)) copy[key] = format(copy[key]);
+    }
+    return value;
+  }
+  try {
+    const copy = visit(input, 0, mask);
+    return level === 'off' ? copy : format(copy);
+  } catch { return '<unsupported evidence>'; }
 }
 
 export function budget(info: TestInfo): number {

@@ -124,3 +124,19 @@ test('the example finishes Allure before entering the HTML viewer exit hook', t 
   const evidence = join(root, '.harness/runs/allure'), directory = readdirSync(evidence).find(name => /^\d{4}-/.test(name));
   assert.equal(JSON.parse(readFileSync(join(evidence, directory, 'summary.json'))).stats.total, 1);
 });
+
+test('native capture checks attempt ownership, timing and nested attachment membership before sealing', t => {
+  const root = fixture(t).roots.projectRoot;
+  const expected = new Map([['current', 20]]);
+  const result = {uuid:'current', start:10, stop:30, steps:[{attachments:[{source:'proof.txt'}]}]};
+  const directory = join(root, 'results');
+  const check = update => {
+    put(directory, 'native-result.json', JSON.stringify({...result, ...update}));
+    return allureInventory(directory, expected);
+  };
+  assert.throws(() => check({}), /Incomplete/);
+  put(directory, 'proof.txt', 'proof');
+  assert.throws(() => check({uuid:'foreign'}), /Unassociated/);
+  assert.throws(() => check({stop:40}), /Unassociated/);
+  assert.equal(check({}).length, 2);
+});

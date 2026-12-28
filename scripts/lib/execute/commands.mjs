@@ -60,7 +60,7 @@ export const countSelectors = Object.freeze({button: 'button,input[type="button"
 // Manual observations are independently protected, even when the starter policy is Off.
 function privateField(key) {
   let name;
-  try {name = decodeURIComponent(key).replace(/[-_. ]/g, '');} catch {return true;}
+  try {name = decodeURIComponent(key).replace(/(?:\[\d*\])+$/, '').replace(/[-_. ]/g, '');} catch {return true;}
   return /^(?:users?|customers?|customerid|customername|(?:proxy)?authorization|(?:set)?cookies?|(?:x)?apikey|(?:xauth|access|refresh|id|identity)?token|password|pwd|passwd|(?:client)?secrets?|otp|onetime(?:password|code)|(?:credit)?cardnumber|pan|cvv|cvc|(?:card)?securitycode|nationalid(?:entity)?(?:number)?|ssn|email(?:address)?|(?:phone|mobile)(?:number)?|(?:first|last|full|given|family)?name|(?:street|shipping|billing)?address|dateofbirth|birthdate|dob)$/i.test(name);
 }
 function diagnosticPath(url) {
@@ -70,9 +70,12 @@ function diagnosticPath(url) {
 function diagnosticText(message) {
   const clean = message.replace(/https?:\/\/[^\s<>"']+/g, value => {
     try {const url = new URL(value); return url.origin + diagnosticPath(url);} catch {return '[url]';}
-  }).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***');
-  for (const match of clean.matchAll(/([\w.%_-]{1,80})["']?\s*[:=]/g)) {
-    if (privateField(match[1])) return (clean.slice(0, match.index) + '***').slice(0, 4000);
+  }).replace(/(^|[\s("'=])(\/[^\s<>"']+)/g, (_, prefix, route) =>
+    prefix + diagnosticPath({pathname:route.split(/[?#]/)[0]})).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***');
+  for (const match of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?\s*[:=]/g)) {
+    const prefix = clean.slice(Math.max(0, match.index - 64), match.index).match(/(?:[a-z]+ ){1,3}$/i)?.[0] ?? '';
+    if (privateField(match[1]) || prefix.trim().split(' ').some((_, i, words) => privateField(words.slice(i).join('') + match[1])))
+      return (clean.slice(0, match.index) + '***').slice(0, 4000);
   }
   return clean.slice(0, 4000);
 }

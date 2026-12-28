@@ -134,12 +134,13 @@ export class ApiActions {
       const title = label + ' ' + path + (number === 2 ? ' (401 recovery)' : '');
       const run = async () => {
         let submitted, timestamp, query;
+        const order: string[] = [];
         const known: string[] = [];
         if (info && eligible(info)) {
           try {
             timestamp = new Date().toISOString();
             const redact = sensitivity() !== 'off';
-            if (!customParams) query = requestQuery(url, options.params, known);
+            if (!customParams) query = requestQuery(url, options.params, known, order);
             submitted = requestBody(options, redact, known);
           } catch { reportWarning(); }
         }
@@ -212,7 +213,7 @@ export class ApiActions {
               }
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
-                endpoint: safeText(path, sensitivity(), known), query: reportValue(query, sensitivity(), known), auth,
+                endpoint: safeText(path, sensitivity(), known), query: reportValue(query, sensitivity(), known), queryOrder: order.length ? order : undefined, auth,
                 headers: reportHeaders(options.headers, known), body: reportValue(submitted, sensitivity(), known) }, limit, reportWarning);
               const result = { operationId, attempt: number, status, durationMs, authentication };
               if (response) {
@@ -357,7 +358,7 @@ function submittedUrl(url: string, params: FetchOptions['params'], base?: string
   } catch { /* Unverifiable destination or query. */ }
 }
 
-function requestQuery(url: string, params: FetchOptions['params'], known: string[]) {
+function requestQuery(url: string, params: FetchOptions['params'], known: string[], order: string[]) {
   // Empty and fragment-only references inherit the context's unobservable base query.
   if (typeof url !== 'string' || /^[\x00-\x20]*(?:#|$)/.test(url)) return;
   if (url.length > inputLimit || (typeof params === 'string' && params.length > inputLimit)) return '<query omitted>';
@@ -380,7 +381,19 @@ function requestQuery(url: string, params: FetchOptions['params'], known: string
     }
   }
   const submitted = submittedUrl(url, params, 'https://example.invalid');
-  if (submitted?.search) return reportValue(submitted.searchParams, sensitivity(), known);
+  if (submitted?.search) {
+    // Keep the established grouped query shape. Only interleaved keys need extra ordering information.
+    const seen = new Set<string>();
+    let interleaved = false;
+    for (const key of submitted.searchParams.keys()) {
+      if (order.length >= 4096) { order.length = 0; return '<query omitted>'; }
+      if (seen.has(key) && order[order.length - 1] !== key) interleaved = true;
+      seen.add(key);
+      order.push(key);
+    }
+    if (!interleaved) order.length = 0;
+    return reportValue(submitted.searchParams, sensitivity(), known);
+  }
 }
 
 function endpoint(url: string): string {

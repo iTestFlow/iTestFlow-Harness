@@ -511,7 +511,12 @@ skips the body read. Native Playwright can already buffer the full response. A
 512 KiB byte check before decoding avoids parsing large expanded bodies. Copies
 limit strings to 524,288 code units, traversal to 16 levels and 4,096 units
 (fields and nonempty values), then apply `maxBodyLength` in characters. Inspect
-omission and truncation notices. No native response is disposed.
+omission and truncation notices. No native response is disposed. Request details
+retain grouped query values and add `queryOrder` only for interleaved keys.
+
+Before delivery, capture checks the pinned Allure reporter's per-attempt UUIDs,
+durations and referenced attachments against the flushed inventory. Recheck
+the reporter's UUID mapping on upgrades. Missing associations withhold delivery.
 
 Playwright masks standard controls before custom screenshot annotation. High adds
 personal controls. If masking fails the capture is withheld. Failed rendering can

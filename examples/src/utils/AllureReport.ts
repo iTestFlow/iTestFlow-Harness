@@ -12,7 +12,7 @@ import { Logger } from './Logger.js';
 /** Records locator-bearing Allure steps and generates HTML after every reporter has flushed. */
 export default class AllureReport extends AllureReporter {
   private readonly stepViews = new WeakMap<TestStep, TestStep>();
-  private completed = 0;
+  private readonly attempts = new Map<string, number>();
   private readonly pending = new Set<Promise<void>>();
   private unavailable = false;
   private reportJob?: Promise<void>;
@@ -46,10 +46,16 @@ export default class AllureReport extends AllureReporter {
 
   /** The runner does not await onTestEnd. Drain the official reporter before generation. */
   onTestEnd(test: TestCase, result: TestResult): Promise<void> {
-    this.completed++;
     const job = (async () => {
       if (this.unavailable) return;
-      try { await super.onTestEnd(test, { ...result, attachments: this.reportAttachments(result.attachments) }); }
+      try {
+        // Pinned allure-playwright 3.13.0 assigns an independent UUID per attempt.
+        // Withhold delivery if the reporter cannot provide that association.
+        const uuid = Reflect.get(this, 'allureResultsUuids')?.get(test.id);
+        if (!uuid || this.attempts.has(uuid)) throw new Error('Missing Allure attempt.');
+        this.attempts.set(uuid, result.duration);
+        await super.onTestEnd(test, { ...result, attachments: this.reportAttachments(result.attachments) });
+      }
       catch { this.unavailable = true; }
     })();
     this.pending.add(job);
@@ -106,10 +112,8 @@ export default class AllureReport extends AllureReporter {
       const helper = await import(pathToFileURL(require.resolve('playwright-pom-harness/scripts/lib/reporting/allure.mjs')).href);
       const roots = {projectRoot: process.cwd()};
       const results = this.options.resultsDir!;
-      const count = helper.allureInventory(path.resolve(results)).filter((item: {path: string}) => item.path.endsWith('-result.json')).length;
-      if (!this.completed || count !== this.completed) throw new Error('Incomplete report.');
       const run = helper.reserveAllureReport(roots, {historyRoot: process.env.HARNESS_ALLURE_HISTORY ?? allureConfig.historyDir});
-      helper.captureAllureResults(roots, run.directory, this.options.resultsDir ?? allureConfig.resultsDir);
+      helper.captureAllureResults(roots, run.directory, results, this.attempts);
       const receipt = await helper.generateAllure(roots, run.directory, {configuration: allureConfig.generatorConfig});
       if (receipt.status !== 'GENERATED') throw new Error('Allure report generation failed.');
       const artifact = receipt.artifact;

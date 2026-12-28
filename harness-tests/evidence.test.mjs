@@ -74,6 +74,11 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         if(level!=='off'){
           expect(safeText('/orders?password=abc;hidden&token=abc,hidden&id=2')).toBe('/orders?password=***&token=***&id=2');
           expect(safeText('Error: access_token=hidden',level,['token'])).not.toContain('hidden');
+          for(const message of ['API Key: hidden','Card Number: hidden','password: ab&hidden'])
+            expect(safeText(message)).not.toContain('hidden');
+          expect(reportValue(new URLSearchParams('access_token%5B%5D=hidden&access_token%5B%5D=hidden'))).toEqual({'access_token[]':['***','***']});
+          for(const row of [{message:'invalid hidden',token:marker},{token:marker,message:'invalid hidden'}])
+            expect(reportValue(row).message).toBe('invalid ***');
           expect(safeText('Error: otp=123 456')).toBe('Error: otp=***');
           expect(safeText('/orders?token=abc?tail')).toBe('/orders?token=***');
           expect(safeText('{"password":["a","hidden"]}')).not.toContain('hidden');
