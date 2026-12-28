@@ -410,7 +410,7 @@ Playwright also attaches its end-of-test failure screenshot when available.
 Custom captures above 16 megapixels or 16 MB are omitted before rendering. An exhausted
 test deadline can leave only the native failure image.
 
-**Existing projects** should merge the starter’s reporting settings, Playwright config,
+**Existing projects** should follow [v6 adoption and rollback](#v6-adoption-and-rollback) and merge the starter’s reporting settings, Playwright config,
 `UiActions.ts` and `Expects.ts`. Copy `UiScreenshot.ts`, `ScreenshotImage.ts` and `ScreenshotReporter.ts` into
 `src/utils/` and install the starter versions of `@napi-rs/canvas`, `pngjs` and `@types/pngjs`.
 Resolve `metadata.screenshots` after dotenv loads, set the native screenshot area, and register
@@ -539,6 +539,20 @@ under the [annotation rules](bug-annotations.md). Arbitrary text, custom fields,
 HTML, traces, videos, native assertion data, application-specific controls and
 third-party artifacts can still expose data. Restrict storage, access and retention.
 
+For CSV, use a simple comma-separated header and consistent unquoted rows.
+Protected copies omit ambiguous quoting or row shapes and tables beyond 4,096
+cells. Big integers beyond 4,096 decimal digits are omitted before conversion.
+Smaller decimal representations count against the shared text budget.
+
+The allure-playwright 3.13.0 adapter supplies its own start timestamp when the reporter receives a test.
+The Harness checks the written result against that producer timestamp, the native
+duration, the attempt UUID and ordered attachment references in each step. This
+avoids assuming the worker and reporter clocks agree. The pinned adapter writes
+hooks inside results. Unassociated standalone containers prevent delivery.
+These checks cannot detect an already incorrect producer or prove the origin of
+bytes substituted before the first inventory. Preserve the existing access and
+receipt checks. Failed optional staging still runs native scoped verification.
+
 ### Investigate only the relevant attempt
 
 Start with approved compact observations. Match run, test, step and operation ID
@@ -559,7 +573,7 @@ Package setup updates managed guidance and scoped reporting. It leaves existing
 consumer copies, locks and automation under owner control. Locate API and DB
 `redact` callers and remove this option deliberately when merging the new utilities.
 Never translate a local `redact: false` into global Off. Save current files and
-lockfile first. Merge `Evidence.ts` with the reporting config, API, DB, logger,
+lockfile first. Merge `Evidence.ts` and `Logger.ts` with the reporting config, API, DB,
 assertion, screenshot and Allure utilities and remove shared staging cleanup.
 Keep console, body suppression, length, screenshot and video settings. A global
 override is optional. Native Playwright runs without the package helper. For

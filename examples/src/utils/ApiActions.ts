@@ -91,7 +91,7 @@ export class ApiActions {
     const rejectPreparation = async (error: unknown): Promise<never> => {
       try { Logger.error('API', label + ' API ' + operationId); } catch { /* Still attach. */ }
       try {
-        if (info && eligible(info)) await attach(info, 'Request error', {
+        if (info && info === this.currentTestInfo() && eligible(info)) await attach(info, 'Request error', {
           operationId, attempt: 1, message: safeText(failureMessage(error) ?? ''), diagnostic: 'The business request was not sent.',
         }, this.options.maxBodyLength ?? 50_000, reportWarning);
       } catch { reportWarning(); }
@@ -132,24 +132,27 @@ export class ApiActions {
     const path = endpoint(url);
     const attempt = async (number: 1 | 2) => {
       const known: string[] = [];
+      const level = sensitivity();
+      let querySecrets = 0, bodySecrets = 0;
       let submitted: unknown, timestamp: string | undefined, query: unknown;
       const order: string[] = [];
       try {
         // Reuse the dispatch snapshot. Never acquire a token just to label a step.
-        const level = sensitivity();
         for (const key in options.headers) {
           if (known.length >= 32) break;
           const value = options.headers[key];
           if (typeof value === 'string' && value.length <= 4096 && sensitive(key, level))
             known.push(value.replace(/^(Bearer|Basic) /i, ''));
         }
-        if (info && eligible(info)) {
+        if (info && info === this.currentTestInfo() && eligible(info)) {
           timestamp = new Date().toISOString();
           if (!customParams) query = requestQuery(url, options.params, known, order);
+          querySecrets = known.length;
           submitted = requestBody(options, level !== 'off', known);
+          bodySecrets = known.length;
         }
       } catch { reportWarning(); }
-      const title = label + ' ' + safeText(path, sensitivity(), known) + (number === 2 ? ' (401 recovery)' : '');
+      const title = label + ' ' + safeText(path, level, known) + (number === 2 ? ' (401 recovery)' : '');
       const run = async () => {
         let started: number | undefined;
         try { started = performance.now(); } catch { /* Timing is optional. */ }
@@ -210,31 +213,38 @@ export class ApiActions {
             let category: string | undefined;
             try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
             try {
-              const logTitle = safeText(title, sensitivity(), known);
+              const logTitle = safeText(title, level, known);
               if (!response) Logger.error('API', logTitle + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
               else if (this.shouldConsoleLog()) Logger.info('API', logTitle + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
             } catch { /* Still attempt the attachment. */ }
-            if (info && eligible(info)) {
+            if (info && info === this.currentTestInfo() && eligible(info)) {
               const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
-                endpoint: safeText(path, sensitivity(), known), query: reportValue(query, sensitivity(), known), queryOrder: order.length ? order : undefined, auth,
-                headers: reportHeaders(options.headers, known), body: reportValue(submitted, sensitivity(), known) }, limit, reportWarning);
+                endpoint: safeText(path, level, known),
+                // These are already bounded copies. Reapply masking only after learning a new secret.
+                query: known.length === querySecrets ? query : reportValue(query, level, known), queryOrder: order.length ? order : undefined, auth,
+                headers: reportHeaders(options.headers, known),
+                body: known.length === bodySecrets ? submitted : reportValue(submitted, level, known) }, limit, reportWarning);
               const result = { operationId, attempt: number, status, durationMs, authentication };
-              if (response) {
+              const active = info === this.currentTestInfo() && eligible(info);
+              if (active && response) {
                 let headers = {}, returnedEndpoint;
                 try {
                   headers = response.headers();
-                  returnedEndpoint = safeText(endpoint(response.url()), sensitivity(), known);
+                  returnedEndpoint = safeText(endpoint(response.url()), level, known);
                 } catch { /* Partial native metadata. */ }
                 const statusText = status && STATUS_CODES[status];
                 await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
                   headers: reportHeaders(headers, known) }, limit, reportWarning);
-                await attach(info, 'Response body', await responseBody(response, headers, this.options, info, known), limit, reportWarning);
-              } else {
+                if (info === this.currentTestInfo()) {
+                  const body = await responseBody(response, headers, this.options, info, known);
+                  if (info === this.currentTestInfo()) await attach(info, 'Response body', body, limit, reportWarning);
+                }
+              } else if (active) {
                 const diagnostic = dispatched ? undefined : number === 1
                   ? 'The business request was not sent.' : 'This attempt was not sent.';
-                await attach(info, 'Request error', { ...result, category, message: message && safeText(message, sensitivity(), known), diagnostic }, limit, reportWarning);
+                await attach(info, 'Request error', { ...result, category, message: message && safeText(message, level, known), diagnostic }, limit, reportWarning);
               }
             }
           } catch {
@@ -243,7 +253,7 @@ export class ApiActions {
         }
       };
 
-      if (!info) return run();
+      if (!info || info !== this.currentTestInfo()) return run();
       // Reuse the same promise even if the step fails before, during or after its callback.
       let work: Promise<APIResponse> | undefined;
       const once = () => work ??= run();
@@ -465,19 +475,41 @@ function structured(text: string, redact: boolean, known: string[] = []): unknow
   }
 }
 
+// Simple header CSV only. Quoting, ambiguous rows and excessive cells need a real parser.
+function csvEvidence(text: string, known: string[]): string {
+  const unavailable = '<CSV omitted: unsupported structure or evidence limit>';
+  if (text.includes('"') || /\r(?!\n)/.test(text)) return unavailable;
+  const lines = text.split(/\r?\n/, 4097);
+  if (lines.length > 4096) return unavailable;
+  const columns = lines[0].split(',', 4097);
+  if (columns.length > 4096 || columns.some(key => !/^[a-z_][\w. -]*$/i.test(key.trim()))) return unavailable;
+  const level = sensitivity();
+  const mask = columns.map(key => sensitive(key.trim(), level));
+  let cells = columns.length;
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) continue;
+    const row = lines[i].split(',', columns.length + 1);
+    if (row.length !== columns.length || (cells += row.length) > 4096) return unavailable;
+    lines[i] = row.map((value, j) => mask[j] && value ? '***' : value).join(',');
+  }
+  return safeText(lines.join(text.includes('\r\n') ? '\r\n' : '\n'), level, known);
+}
+
 function requestBody(options: FetchOptions, redact: boolean, known: string[]) {
   try {
     const data = options.data ?? options.form ?? options.multipart;
     if (typeof data === 'string' && data.length > inputLimit) return '<body omitted: evidence limit>';
-    if (typeof data === 'string' && /^\s*[\[{<]/.test(data)) return structured(data, redact, known);
     if (typeof data === 'string' && redact) {
-      const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
-      const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
+      const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1]?.split(';', 1)[0].trim().toLowerCase();
+      if (type === 'text/csv' || type === 'application/csv') return csvEvidence(data, known);
+      if (/^\s*[\[{<]/.test(data)) return structured(data, redact, known);
+      const encoded = type === 'application/x-www-form-urlencoded';
       if (encoded || (!type && data.includes('='))) {
         const fields = new URLSearchParams(data);
         if (encoded || Array.from(fields.keys()).some(key => sensitive(key))) return reportValue(fields, sensitivity(), known);
       }
     }
+    if (!redact && typeof data === 'string' && /^\s*[\[{<]/.test(data)) return structured(data, false, known);
     return reportValue(data, sensitivity(), known);
   } catch { return '<request body unavailable>'; }
 }
@@ -502,6 +534,7 @@ async function responseBody(response: APIResponse, headers: Record<string, strin
     if (!eligible(info)) return;
     if (!type && bytes.includes(0)) return '<binary body omitted>';
     const text = bytes.toString('utf8');
+    if ((type === 'text/csv' || type === 'application/csv') && sensitivity() !== 'off') return csvEvidence(text, known);
     if (type === 'application/x-www-form-urlencoded' && sensitivity() !== 'off' && !/^\s*[\[{]/.test(text)) {
       return reportValue(new URLSearchParams(text), sensitivity(), known);
     }

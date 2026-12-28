@@ -210,6 +210,32 @@ for (const [status, body] of [['PASS', 'await expect(2).toBe(2);'], ['FAIL', 'aw
   assert.equal(result.status, status, JSON.stringify(result)); assert.equal(result.reporting.status, 'FAILED');
 });
 
+for (const [status, body] of [['PASS', 'await expect(2).toBe(2);'], ['FAIL', 'await expect(2).toBe(3);']]) {
+  test(`optional Allure allocation failure preserves native ${status} and mandatory receipts`, async t => {
+    const f = await nativeFixture(t, body);
+    const previous = process.env.HARNESS_ALLURE_HISTORY;
+    try {
+      process.env.HARNESS_ALLURE_HISTORY = '../invalid';
+      const result = await verifyGeneration(f.roots, f.source.id, {allure:true});
+      assert.equal(result.status, status, JSON.stringify(result));
+      assert.equal(result.reporting.status, 'FAILED');
+      assert.equal(result.reporting.directory, undefined);
+      assert.ok(existsSync(join(f.roots.projectRoot, result.receipt.path)));
+      if (status === 'PASS') {
+        put(f.roots.projectRoot, '.harness/runs/allure', 'occupied');
+        delete process.env.HARNESS_ALLURE_HISTORY;
+        const second = await verifyGeneration(f.roots, f.source.id, {allure:true});
+        assert.equal(second.status, 'PASS');
+        assert.equal(second.reporting.status, 'FAILED');
+        assert.notEqual(second.receipt.path, result.receipt.path);
+      } else await assert.rejects(verifyGeneration(f.roots, f.source.id), /Repair/);
+    } finally {
+      if (previous === undefined) delete process.env.HARNESS_ALLURE_HISTORY;
+      else process.env.HARNESS_ALLURE_HISTORY = previous;
+    }
+  });
+}
+
 test('scoped Allure reuses the maintained class in an ESM consumer without generating normal HTML', async t => {
   const files = Object.fromEntries(['src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts']
     .map(file => [file, readFileSync(join(packageRoot, 'examples', file), 'utf8')]));

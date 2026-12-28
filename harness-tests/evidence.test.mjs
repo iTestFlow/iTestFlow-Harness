@@ -56,6 +56,13 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       const sparse=[];
       sparse[4096]=1;
       expect(JSON.stringify(reportValue(Array(100).fill(sparse))).length).toBeLessThan(10000);
+      expect(reportValue(18446744073709551615n)).toBe('18446744073709551615');
+      expect(reportValue(-42n)).toBe('-42');
+      const huge=10n**10000n;
+      expect(reportValue([huge,-huge])).toEqual(['<omitted: evidence limit>','<omitted: evidence limit>']);
+      const many=reportValue(Array(160).fill(10n**3500n));
+      expect(many[0].length).toBe(3501);
+      expect(many.at(-1)).toBe('<omitted: evidence limit>');
       let regexReads=0;
       const customized=Object.defineProperty(/example/,'source',{get(){regexReads++;return 'example'}});
       expectToBe('the pattern',customized,customized);
@@ -73,6 +80,13 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       expect(eligible({timeout:1})).toBe(false);
       expect(eligible({timeout:1,_startWallTime:1})).toBe(false);
       await page.setContent('<style>input{position:absolute;top:0;width:90px;height:60px;background:white}</style><input style="left:0" autocomplete=one-time-code><input style="left:120px" type=email><input style="left:240px" autocomplete=address-line1>');
+      const controls=['cc-given-name','cc-additional-name','cc-family-name','tel-country-code','tel-area-code','tel-local-prefix','tel-local-suffix','tel-extension'];
+      await page.evaluate(attrs=>attrs.forEach((attr,i)=>{
+        const node=document.createElement('input');
+        node.setAttribute('autocomplete',attr);
+        node.style.cssText='top:100px;left:'+i*115+'px';
+        document.body.append(node);
+      }),controls);
       const record={ACCESS_TOKEN:['hidden',null,'',{},[],{a:'hidden'}],email:'user@example.invalid',productId:42,code:'DENIED'};
       let getters=0;
       const data={record, repeated:record,get unsafe(){getters++;throw Error()},opaque:new Proxy({},{ownKeys(){getters++;throw Error()}})};
@@ -108,6 +122,25 @@ test('policy, native pixels, bounded data, original outcomes and optional report
           await expectToHaveText('the items',page.locator('span'),[/yes/i,/OK/]);
           expect(info.attachments.at(-1).name).toContain('[/yes/i, /OK/]');
           expect(logs.at(-1)).toContain('[/yes/i, /OK/]');
+          const field='password';
+          for(const newline of ['\n','\r\n']){
+            const inline='Could not reach service'+newline+field+':'+newline+'  '+marker+newline+'Call log: GET /orders';
+            const formatted='Error: {'+newline+'  "'+field+'":'+newline+'    "'+marker+'",'+newline+'  "quantity": 5}';
+            for(const text of [inline,formatted]){
+              const copy=safeText(text);
+              expect(copy.includes(marker)).toBe(!protectedLevel);
+              expect(copy).toContain(text===inline?'Call log: GET /orders':'"quantity": 5');
+              Logger.info('Driver',text);
+              expect(logs.at(-1).includes(marker)).toBe(!protectedLevel);
+            }
+            const cause=new Error(inline);
+            await expect(new ApiActions({fetch:async()=>{throw cause}}).get('/orders')).rejects.toBe(cause);
+            expect(JSON.parse(info.attachments.at(-1).body).message).toBe(protectedLevel?inline.replace(marker,'***'):inline);
+            const broken=new DbActions({name:'Orders',server:'local',database:'sales',user:'fixture',password:String(0)});
+            broken.pool={connected:true,request:()=>({query:async()=>{throw cause}})};
+            await expect(broken.query('select @id')).rejects.toBe(cause);
+            expect(JSON.parse(info.attachments.at(-1).body).error.message).toBe(protectedLevel?inline.replace(marker,'***'):inline);
+          }
           const message='SELECT failed: '+['password','@'+marker].join('=');
           Logger.info('Driver',message);
           expect(logs.at(-1).includes(marker)).toBe(!protectedLevel);
@@ -157,6 +190,7 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(pixel(25)).toEqual(level==='off'?[255,255,255]:[255,0,255]);
         expect(pixel(155)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
         expect(pixel(270)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
+        for(let i=0;i<controls.length;i++)expect(pixel(i*115+20+100*image.width)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
         const start=info.attachments.length;
         expect((await db.query("select 'hidden', @otp",{otp:'hidden'})).rows[0] === data).toBe(true);
         const [details,results]=info.attachments.slice(start).map(a=>JSON.parse(a.body));
@@ -165,6 +199,19 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(details.sql.includes('hidden')).toBe(level==='off');
         expect(details.params.otp).toBe(level==='off'?'hidden':'***');
         const response={status:()=>200,headers:()=>({}),url:()=>'/orders',body(){getters++;}};
+        const headers={'content-type':'text/csv; charset=UTF-8'};
+        const simple='orderId,password,quantity\r\n127,'+marker+',5\r\n128,,6\r\n';
+        for(const csv of [simple,'orderId,password\n1,"a,b"','orderId,password\n1,2,3']){
+          let calls=0;
+          const native={...response,headers:()=>headers,body:async()=>Buffer.from(csv)};
+          const first=info.attachments.length;
+          expect(await new ApiActions({fetch:async()=>{calls++;return native}}).post('/orders',{headers,data:csv})).toBe(native);
+          const expected=!protectedLevel?csv:csv===simple?csv.replace(marker,'***'):'<CSV omitted: unsupported structure or evidence limit>';
+          expect(JSON.parse(info.attachments[first].body).body).toBe(expected);
+          expect(JSON.parse(info.attachments.at(-1).body)).toBe(expected);
+          expect(calls).toBe(1);
+          expect((await native.body()).toString()).toBe(csv);
+        }
         const xml='<order><password>'+marker+'</password><status>APPROVED</status></order>';
         let dispatched=0,read=0;
         const document={...response,headers:()=>({'content-type':'application/xml'}),body:async()=>{read++;return Buffer.from(xml)}};
@@ -253,6 +300,40 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(await result.text()).toBe(payload);
         expect(hits).toBe(1);
       }finally{server.close()}
+    });`);
+});
+
+test('late database, API and UI work cannot report into another native attempt', t => {
+  const {run}=consumer(t,"[['list']]");
+  run(`import {test,expect} from '@playwright/test';
+    import {DbActions} from '../src/utils/DbActions';
+    import {ApiActions} from '../src/utils/ApiActions';
+    import {UiActions} from '../src/utils/UiActions';
+    let release,work,reads=0,closes=0;
+    const error=new Error('original driver error');
+    const row={orderId:127};
+    const response={status:()=>200,url:()=>'/orders',headers:()=>({}),body(){reads++;return Buffer.from('late')}};
+    test('first',async()=>{
+      const gate=new Promise(done=>release=done);
+      let started;
+      const ready=new Promise(done=>started=done);
+      const db=new DbActions({name:'Orders',server:'local',database:'sales',user:'fixture',password:String(0)});
+      db.pool={connected:true,request:()=>({query:async sql=>{started();await gate;if(sql==='bad')throw error;return {recordset:[row],recordsets:[[row]],rowsAffected:[1]}}})};
+      const closing=new DbActions({});
+      closing.connecting=gate.then(()=>({close(){closes++}}));
+      const api=new ApiActions({fetch:async()=>{await gate;return response}});
+      const ui=new UiActions().click({click:()=>gate,page(){reads++;throw Error()}});
+      work=Promise.all([db.query('good'),db.query('bad').catch(e=>e),api.get('/orders'),closing.close(),ui]);
+      await ready;
+    });
+    test('second',async({},info)=>{
+      release();
+      const [result,failure,native]=await work;
+      expect(result.rows[0]).toBe(row);
+      expect(failure).toBe(error);
+      expect(native).toBe(response);
+      expect([reads,closes]).toEqual([0,1]);
+      expect(info.attachments).toEqual([]);
     });`);
 });
 

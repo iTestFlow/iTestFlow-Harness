@@ -24,12 +24,19 @@ export function installedAllure(roots, name) {
 export function allureInventory(directory, expected) {
   const files = [], sources = new Map(), attempts = new Set();
   let total = 0;
-  function inspect(result, owner = result.uuid) {
-    for (const {source} of result.attachments ?? []) {
+  function inspect(result, producer, owner) {
+    const attachments = result.attachments ?? [], steps = result.steps ?? [];
+    requireThat(Array.isArray(attachments) && Array.isArray(steps) &&
+      attachments.length === (producer.attachments?.length ?? 0) &&
+      steps.length === (producer.steps?.length ?? 0), 'Incomplete Allure evidence.');
+    for (const [i, {source, name, type}] of attachments.entries()) {
+      const intended = producer.attachments[i];
+      requireThat(typeof source === 'string' && source.length && source === intended.source &&
+        name === intended.name && type === intended.type, 'Incomplete Allure attachment association.');
       requireThat(!sources.has(source) || sources.get(source) === owner, 'Allure attachment spans attempts.');
       sources.set(source, owner);
     }
-    for (const step of result.steps ?? []) inspect(step, owner);
+    steps.forEach((step, i) => inspect(step, producer.steps[i], owner));
   }
   function walk(path, prefix = '') {
     requireThat(!lstatSync(path).isSymbolicLink(), 'Allure results cannot redirect.');
@@ -39,12 +46,21 @@ export function allureInventory(directory, expected) {
       else {
         requireThat(stat.isFile() && stat.size <= 16 * 1024 * 1024 && files.length < 10000 && (total += stat.size) <= 128 * 1024 * 1024, 'Allure results exceed bounds.');
         const bytes = readFileSync(file);
+        // The pinned Playwright adapter writes hooks inside results. A standalone
+        // container has no corresponding producer event and cannot be authenticated.
+        if (expected && name.endsWith('-container.json')) throw new Error('Unassociated Allure container.');
         if (expected && name.endsWith('-result.json')) {
-          const record = JSON.parse(bytes.toString('utf8')), duration = expected.get(record.uuid);
-          requireThat(!attempts.has(record.uuid) && Number.isFinite(duration) && duration >= 0 &&
-            Number.isFinite(record.start) && record.start > 0 && Number.isFinite(record.stop) && record.stop - record.start === duration, 'Unassociated Allure attempt.');
+          const record = JSON.parse(bytes.toString('utf8')), attempt = expected.get(record.uuid);
+          const producer = attempt?.record, duration = attempt?.duration;
+          // Allure starts on the reporter's clock, not the worker's. Compare that
+          // exact timestamp and the Playwright duration without assuming clock sync.
+          requireThat(typeof record.uuid === 'string' && record.uuid.trim() && producer?.uuid === record.uuid &&
+            !attempts.has(record.uuid) && Number.isFinite(duration) && duration >= 0 &&
+            Number.isFinite(record.start) && record.start > 0 && record.start === producer.start &&
+            record.stop === producer.stop && Number.isFinite(record.stop) && record.stop - record.start === duration,
+          'Unassociated Allure attempt.');
           attempts.add(record.uuid);
-          inspect(record);
+          inspect(record, producer, record.uuid);
         }
         files.push({path: prefix + name, bytes: stat.size, sha256: digest(bytes)});
       }

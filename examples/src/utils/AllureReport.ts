@@ -12,7 +12,7 @@ import { Logger } from './Logger.js';
 /** Records locator-bearing Allure steps and generates HTML after every reporter has flushed. */
 export default class AllureReport extends AllureReporter {
   private readonly stepViews = new WeakMap<TestStep, TestStep>();
-  private readonly attempts = new Map<string, number>();
+  private readonly attempts = new Map<string, {duration: number; record?: unknown}>();
   private readonly pending = new Set<Promise<void>>();
   private unavailable = false;
   private reportJob?: Promise<void>;
@@ -23,6 +23,15 @@ export default class AllureReport extends AllureReporter {
     const { attachVideo, scoped, ...nativeOptions } = options;
     // Scoped jobs already own an exclusive raw directory. Never clear shared staging.
     if (!scoped) nativeOptions.resultsDir = path.join(nativeOptions.resultsDir ?? allureConfig.resultsDir, randomUUID());
+    // Keep the official producer's metadata until the post-flush comparison.
+    // Scoped capture supplies its own listener, including for unmodified reporters.
+    if (!scoped) nativeOptions.listeners = [...(nativeOptions.listeners ?? []), {
+      beforeTestResultWrite: record => {
+        const attempt = this.attempts.get(record.uuid);
+        if (!attempt || attempt.record) this.unavailable = true;
+        else attempt.record = record;
+      },
+    }];
     super(nativeOptions);
     this.attachVideo = attachVideo ?? (process.env.ALLURE_ATTACH_VIDEO === undefined
       ? allureConfig.attachVideo : process.env.ALLURE_ATTACH_VIDEO === 'true');
@@ -53,7 +62,7 @@ export default class AllureReport extends AllureReporter {
         // Withhold delivery if the reporter cannot provide that association.
         const uuid = Reflect.get(this, 'allureResultsUuids')?.get(test.id);
         if (!uuid || this.attempts.has(uuid)) throw new Error('Missing Allure attempt.');
-        this.attempts.set(uuid, result.duration);
+        this.attempts.set(uuid, {duration: result.duration});
         await super.onTestEnd(test, { ...result, attachments: this.reportAttachments(result.attachments) });
       }
       catch { this.unavailable = true; }

@@ -2,7 +2,7 @@ import { errors, expect, type Locator, type Page } from '@playwright/test';
 import { ACTION_DEFAULT_MS } from '../config/timeouts.js';
 import { infoEnabled, loggingDefaults } from '../config/logging.js';
 import { Logger } from './Logger.js';
-import { captureUi } from './UiScreenshot.js';
+import { captureOwner, captureUi } from './UiScreenshot.js';
 
 /** Performs Playwright UI actions and records their outcomes and screenshots. */
 export class UiActions {
@@ -143,6 +143,7 @@ export class UiActions {
 
   /** Capture once under the caller's step, preserving the native outcome. */
   private async perform<T>(action: string, run: () => Promise<T>, evidence: Locator | Page, popupClickStart?: () => number | undefined): Promise<T> {
+    const owner = captureOwner();
     let result: T;
     try {
       result = await run();
@@ -151,11 +152,11 @@ export class UiActions {
       const detail = popupStart === undefined ? ''
         : ` after ${Math.round(performance.now() - popupStart)} ms. The click may have taken effect. Reconcile before retrying.`;
       Logger.error('UI', `${action} failed${detail}`);
-      await captureUi('Action', action, evidence, true);
+      if (owner && owner === captureOwner()) await captureUi('Action', action, evidence, true);
       throw error;
     }
     if (infoEnabled(process.env.UI_CONSOLE_LOGS, loggingDefaults.ui)) Logger.info('UI', `${action} succeeded`);
-    await captureUi('Action', action, evidence, false);
+    if (owner && owner === captureOwner()) await captureUi('Action', action, evidence, false);
     return result;
   }
 }

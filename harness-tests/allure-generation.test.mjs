@@ -127,8 +127,8 @@ test('the example finishes Allure before entering the HTML viewer exit hook', t 
 
 test('native capture checks attempt ownership, timing and nested attachment membership before sealing', t => {
   const root = fixture(t).roots.projectRoot;
-  const expected = new Map([['current', 20]]);
   const result = {uuid:'current', start:10, stop:30, steps:[{attachments:[{source:'proof.txt'}]}]};
+  const expected = new Map([['current', {duration:20,record:result}]]);
   const directory = join(root, 'results');
   const check = update => {
     put(directory, 'native-result.json', JSON.stringify({...result, ...update}));
@@ -142,7 +142,18 @@ test('native capture checks attempt ownership, timing and nested attachment memb
   assert.throws(() => check({start:0,stop:20}), /Unassociated/);
   assert.throws(() => check({attachments:[{source:'native-result.json'}]}), /Incomplete/);
   assert.equal(check({}).length, 2);
-  expected.set('other',20);
+  assert.throws(() => check({start:10010,stop:10030}), /Unassociated/);
+  assert.throws(() => check({uuid:' '}), /Unassociated/);
+  const other = {...result,uuid:'other'};
+  expected.set('other',{duration:20,record:other});
   put(directory,'other-result.json',JSON.stringify({...result,uuid:'other'}));
   assert.throws(() => check({}), /spans attempts/);
+  put(directory,'second.txt','second');
+  const second = {...other,steps:[{attachments:[{source:'second.txt'}]}]};
+  expected.set('other',{duration:20,record:second});
+  assert.throws(() => check({steps:second.steps}), /association/);
+  put(directory,'other-result.json',JSON.stringify(second));
+  assert.equal(check({}).length,4);
+  put(directory,'extra-container.json',JSON.stringify({uuid:'hook',children:['current'],befores:[{attachments:[{source:'absent.png'}]}]}));
+  assert.throws(() => check({}), /container/);
 });

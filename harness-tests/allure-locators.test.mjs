@@ -65,7 +65,7 @@ test('all locator assertion wrappers retain their selector after the arrow in Al
     .replace("import { types } from 'node:util';", '')
     .replace("import { infoEnabled, loggingDefaults } from '../config/logging.js';", 'const loggingDefaults = {expects: false}, infoEnabled = () => false;')
     .replace("import { Logger } from './Logger.js';", 'const Logger = {info() {}, error() {}};')
-    .replace("import { captureUi } from './UiScreenshot.js';", 'const captureUi = async () => {};')
+    .replace("import { captureOwner, captureUi } from './UiScreenshot.js';", 'const captureOwner = () => undefined, captureUi = async () => {};')
     .replace(/\bexport /g, '') + '\nmodule.exports={' + exported.join(',') + '};';
   const memoryModule = new Module(sourcePath); memoryModule.filename = sourcePath; memoryModule.paths = Module._nodeModulePaths(dirname(sourcePath));
   memoryModule._compile(compiled, sourcePath);

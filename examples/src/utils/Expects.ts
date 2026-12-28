@@ -2,7 +2,7 @@ import { own, safeText, reportValue, sensitive } from './Evidence.js';
 import { types } from 'node:util';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { infoEnabled, loggingDefaults } from '../config/logging.js';
-import { captureUi } from './UiScreenshot.js';
+import { captureOwner, captureUi } from './UiScreenshot.js';
 import { Logger } from './Logger.js';
 
 /**
@@ -93,17 +93,18 @@ function runAssertion(title: string, check: (title: string) => void): void {
 
 async function runAsyncAssertion(receiver: Locator | Page, title: string, check: (title: string) => Promise<void>, collection = false): Promise<void> {
   title = safeText(title);
+  const owner = captureOwner();
   const target = 'page' in receiver ? receiver : undefined;
   const subject = target ? title.split(' →')[0] : 'Check the page URL';
   try {
     await check(title);
   } catch (error) {
-    await captureUi('Assertion', subject, receiver, true, target, collection);
+    if (owner && owner === captureOwner()) await captureUi('Assertion', subject, receiver, true, target, collection);
     logAssertion(title, false);
     throw error;
   }
   logAssertion(title, true);
-  await captureUi('Assertion', subject, receiver, false);
+  if (owner && owner === captureOwner()) await captureUi('Assertion', subject, receiver, false);
 }
 
 ///// Value assertions (synchronous — subject is an already-resolved value)

@@ -36,6 +36,8 @@ export function sensitive(key: string, level = sensitivity()): boolean {
 
 // A processing ceiling before parsing, separate from the consumer's presentation limit.
 export const inputLimit = 512 * 1024;
+// Compare before decimal conversion. A single integer cannot consume the whole text budget.
+const integerLimit = 10n ** 4096n;
 const omitted = '<omitted: evidence limit>';
 
 export function safeText(text: string, level = sensitivity(), known: string[] = [], context?: 'sql'): string {
@@ -57,7 +59,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
         sensitive(decodeURIComponent(key.replace(/\+/g, ' ')), level) ? sep + key + '=***' : part)
       .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
       .replace(/\b(Bearer|Basic)\s+[\w+./~=-]+/gi, '$1 ***')
-      .replace(/\b(authorization|proxy-authorization|cookie|set-cookie):[ \t]*[^\r\n]+/gi, '$1: ***')
+      .replace(/\b(authorization|proxy-authorization|cookie|set-cookie):[ \t]*\S[^\r\n]*/gi, '$1: ***')
       .replace(/(\/)([^/?#\s]+)/g, (part, _, value, offset, source) => {
         const previous = source.slice(Math.max(0, offset - 128), offset).split(/[\/\s:="'(]/).pop();
         const decoded = decodeURIComponent(value);
@@ -66,7 +68,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
     // Match keys before values so a harmless "Error:" prefix cannot hide a credential.
     let result = '', last = 0;
     const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^"'\r\n][^\r\n]*/y;
-    for (const field of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
+    for (const field of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?\s*[:=]\s*/g)) {
       if (field.index! < last) continue;
       const key = decodeURIComponent(field[1]);
       const prefix = clean.slice(Math.max(0, field.index! - 64), field.index).match(/(?:[a-z]+ ){1,3}$/i)?.[0] ?? '';
@@ -119,7 +121,11 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
         return '***';
       }
       if (typeof value === 'string') return (chars -= value.length) < 0 ? omitted : value;
-      if (typeof value === 'bigint') return String(value);
+      if (typeof value === 'bigint') {
+        if (chars <= 0 || value >= integerLimit || value <= -integerLimit) return omitted;
+        const decimal = String(value);
+        return (chars -= decimal.length) < 0 ? omitted : decimal;
+      }
       if (typeof value === 'number' && !Number.isFinite(value)) return '<non-finite>';
       return ['number','boolean'].includes(typeof value) ? value : '<unsupported>';
     }

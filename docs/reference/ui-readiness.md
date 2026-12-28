@@ -2,6 +2,8 @@
 
 This is a breaking change for projects adopting the new starter. Setup leaves copied files and configuration under your control. Inventory imports and callers first. Compare your copy with [UiActions](../../examples/src/utils/UiActions.ts) and its logging, screenshot and timing imports. Use the supported Playwright 1.66.1 runner. Keep compatible custom conventions, or merge reviewed changes with permission. Migrate callers and the methods they depend on together. There are no permanent old aliases.
 
+Follow [v6 adoption and rollback](../reporting.md#v6-adoption-and-rollback) when merging the shared `Evidence.ts` and `Logger.ts` dependencies. Keep customized utilities under consumer control.
+
 The ten starter methods are `goto`, `click`, `fill`, `check`, `selectOption`, `press`, `pressSequentially`, `waitFor`, `ensureExpanded` and `clickAndWaitForPopup`.
 
 ## Navigation and ordinary actions

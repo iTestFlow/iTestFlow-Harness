@@ -30,6 +30,11 @@ export default class HarnessAllureReporter {
       const links = linkInput === undefined ? undefined : validateAllureLinks(linkInput);
       this.delegate = new Reporter({scoped: true, resultsDir: join(this.path, 'allure-results'), detail: true, suiteTitle: true,
         attachVideo: this.attachVideo,
+        listeners: [{beforeTestResultWrite: record => {
+          const attempt = this.attempts.get(record.uuid);
+          if (!attempt || attempt.record) this.failed = true;
+          else attempt.record = record;
+        }}],
         ...(links === undefined ? {} : {links}),
         environmentInfo: {node_version: process.version, result_source: 'Native Playwright Test; harness execution verdicts are attached separately'}});
       if (this.delegate.version() !== 'v2') throw new Error('Unsupported native reporter interface.');
@@ -64,7 +69,9 @@ export default class HarnessAllureReporter {
   async onTestEnd(test, result) {
     this.tests++;
     try {
-      this.attempts.set(this.delegate.allureResultsUuids.get(test.id), result.duration);
+      const uuid = this.delegate.allureResultsUuids.get(test.id);
+      if (!uuid || this.attempts.has(uuid)) throw new Error('Missing Allure attempt.');
+      this.attempts.set(uuid, {duration: result.duration});
       await this.forward('onTestEnd', [test, this.attachments(result)]);
     } catch {this.failed = true;}
   }

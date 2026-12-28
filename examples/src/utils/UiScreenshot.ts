@@ -3,6 +3,19 @@ import { test, type Locator, type Page } from '@playwright/test';
 import type { ScreenshotSettings } from '../config/reporting.js';
 import { annotateScreenshot, type Box } from './ScreenshotImage.js';
 
+const credentials = ['input[type=password]', '[autocomplete~=current-password]', '[autocomplete~=new-password]',
+  '[autocomplete~=one-time-code]', '[autocomplete~=cc-number]', '[autocomplete~=cc-csc]',
+  '[autocomplete~=cc-exp]', '[autocomplete~=cc-exp-month]', '[autocomplete~=cc-exp-year]',
+  'input[name=card_number i]', 'input[name=cvc i]', 'input[name=otp i]', 'input[name=cvv i]', 'input[name=cardNumber i]', 'input[name=password i]'].join(',');
+const personal = [credentials, 'input[type=email]', 'input[type=tel]', '[autocomplete~=email]',
+  '[autocomplete~=cc-given-name]', '[autocomplete~=cc-additional-name]', '[autocomplete~=cc-family-name]',
+  '[autocomplete~=tel-country-code]', '[autocomplete~=tel-area-code]', '[autocomplete~=tel-local-prefix]',
+  '[autocomplete~=tel-local-suffix]', '[autocomplete~=tel-extension]', '[autocomplete~=tel]', '[autocomplete~=tel-national]', '[autocomplete~=tel-local]',
+  '[autocomplete~=additional-name]', '[autocomplete~=cc-name]', '[autocomplete~=name]', '[autocomplete~=given-name]', '[autocomplete~=family-name]',
+  '[autocomplete~=street-address]', '[autocomplete~=address-line1]', '[autocomplete~=address-line2]',
+  '[autocomplete~=address-line3]', '[autocomplete~=postal-code]', '[autocomplete~=bday-day]',
+  '[autocomplete~=bday-month]', '[autocomplete~=bday-year]', '[autocomplete~=bday]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]'].join(',');
+
 type Targets = {boxes: Box[]; visible: number};
 
 /** Intersection rectangles account for scroll containers and frame clipping. Use only stable, visible boxes. */
@@ -52,6 +65,10 @@ async function visibleTargets(locator: Locator, fullPage: boolean, collection: b
   finally { clearTimeout(timer); }
 }
 
+export function captureOwner() {
+  try { return test.info(); } catch { return undefined; }
+}
+
 export async function captureUi(kind: 'Action' | 'Assertion', title: string, receiver: Page | Locator,
   failed: boolean, target?: Locator, collection = false): Promise<void> {
   try {
@@ -76,16 +93,8 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
       const remaining = Math.ceil(deadline - performance.now());
       if (remaining <= 0) return;
       const level = sensitivity();
-      const selectors = ['input[type=password]', '[autocomplete~=current-password]', '[autocomplete~=new-password]',
-        '[autocomplete~=one-time-code]', '[autocomplete~=cc-number]', '[autocomplete~=cc-csc]',
-        '[autocomplete~=cc-exp]', '[autocomplete~=cc-exp-month]', '[autocomplete~=cc-exp-year]',
-        'input[name=card_number i]', 'input[name=cvc i]', 'input[name=otp i]', 'input[name=cvv i]', 'input[name=cardNumber i]', 'input[name=password i]'];
-      if (level === 'high') selectors.push('input[type=email]', 'input[type=tel]', '[autocomplete~=email]',
-        '[autocomplete~=tel]', '[autocomplete~=tel-national]', '[autocomplete~=tel-local]', '[autocomplete~=additional-name]', '[autocomplete~=cc-name]', '[autocomplete~=name]', '[autocomplete~=given-name]', '[autocomplete~=family-name]',
-        '[autocomplete~=street-address]', '[autocomplete~=address-line1]', '[autocomplete~=address-line2]',
-        '[autocomplete~=address-line3]', '[autocomplete~=postal-code]', '[autocomplete~=bday-day]',
-        '[autocomplete~=bday-month]', '[autocomplete~=bday-year]', '[autocomplete~=bday]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]');
-      const mask = level === 'off' ? [] : page.frames().map(frame => frame.locator(selectors.join(',')));
+      const selectors = level === 'high' ? personal : credentials;
+      const mask = level === 'off' ? [] : page.frames().map(frame => frame.locator(selectors));
       let bytes = await page.screenshot({fullPage, scale: 'css', timeout: remaining, mask});
       if (bytes.length > 16_000_000 || bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 16_000_000) return;
       if (performance.now() >= deadline) return;
@@ -108,7 +117,7 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
       capture(),
       new Promise<undefined>(done => { timer = setTimeout(() => done(undefined), budget); }),
     ]).finally(() => clearTimeout(timer));
-    if (bytes && performance.now() < deadline && remainingBudget(info) > 0)
+    if (bytes && info === captureOwner() && performance.now() < deadline && remainingBudget(info) > 0)
       await info.attach(kind + (failed ? ' failed' : ' passed') + ' — ' + title, {body: bytes, contentType: 'image/png'});
   } catch { /* Evidence is best effort, including after a page closes. */ }
 }

@@ -49,7 +49,7 @@ test('a missing renderer, closed page or failed attachment preserves the action 
       else await expectToHaveMatchingCount('the pending rows',page.locator('body'),page.locator('li'),'item',
         {timeout:scenario==='short matcher timeout' ? 300 : 10000});
     });`);
-  const run = spawnSync(process.execPath, [join(examples, 'node_modules/@playwright/test/cli.js'), 'test'], {cwd: root, encoding: 'utf8', timeout: 45000});
+  const run = spawnSync(process.execPath, [join(examples, 'node_modules/@playwright/test/cli.js'), 'test'], {cwd: root, encoding: 'utf8', timeout: 45000, env: {...process.env, NODE_PATH:'', DATA_SENSITIVITY:'off'}});
   assert.equal(run.status, 1, run.stderr);
   const specs = JSON.parse(readFileSync(join(root, 'result.json'))).suites[0].specs;
   const attempt = specs[0].tests[0].results[0];
@@ -81,7 +81,7 @@ test('UI screenshots reach the matching report step and the native failure repor
     reporter: [['./src/utils/ScreenshotReporter.ts'], ['./src/utils/AllureReport.ts', {resultsDir: 'allure-results'}], ['html', {open: 'never', outputFolder: 'html'}]],
   }));
   const run = spawnSync(process.execPath, [join(examples, 'node_modules/@playwright/test/cli.js'), 'test'], {
-    cwd: root, encoding: 'utf8', timeout: 165000, windowsHide: true, env: {...process.env, CI: '1', AUTO_ALLURE_OPEN: 'false'},
+    cwd: root, encoding: 'utf8', timeout: 165000, windowsHide: true, env: {...process.env, DATA_SENSITIVITY: 'moderate', CI: '1', AUTO_ALLURE_OPEN: 'false'},
   });
   assert.equal(run.status, 1, String(run.error ?? '') + run.stdout + run.stderr);
   const staging = join(root, 'allure-results');
@@ -137,4 +137,42 @@ test('UI screenshots reach the matching report step and the native failure repor
       }
     }
   }
+});
+
+test('Off annotates an independent derivative without overwriting the native failure image', t => {
+  const {roots} = fixture(t), root = roots.projectRoot, examples = join(roots.packageRoot, 'examples');
+  linkExampleDependencies(root, roots.packageRoot);
+  cpSync(join(examples, 'src'), join(root, 'src'), {recursive:true});
+  writeFileSync(join(root,'before.cjs'), `const fs=require('node:fs');
+    module.exports=class {
+      onTestEnd(_,result) {
+        const image=result.attachments.find(a=>a.name==='screenshot');
+        fs.copyFileSync(image.path,'original.png');
+      }
+    };`);
+  writeFileSync(join(root,'playwright.config.ts'), `export default {
+    retries:0,workers:1,metadata:{screenshots:{mode:'only-on-failure',area:'viewport',annotated:true}},
+    use:{screenshot:'only-on-failure',viewport:{width:400,height:200}},
+    reporter:[['./before.cjs'],['./src/utils/ScreenshotReporter.ts'],['json',{outputFile:'result.json'}]]
+  };`);
+  writeFileSync(join(root,'native.spec.ts'), `import {test,expect} from '@playwright/test';
+    test('expected native failure',async({page})=>{
+      await page.setContent('<button>Order 127</button>');
+      expect(2).toBe(3);
+    });`);
+  const run = spawnSync(process.execPath,[join(examples,'node_modules/@playwright/test/cli.js'),'test'], {
+    cwd:root,encoding:'utf8',timeout:45000,env:{...process.env,DATA_SENSITIVITY:'off'}
+  });
+  assert.equal(run.status,1,run.stderr);
+  const result = JSON.parse(readFileSync(join(root,'result.json'))).suites[0].specs[0].tests[0].results[0];
+  assert.equal(result.status,'failed');
+  const native=result.attachments.find(a=>a.name==='screenshot');
+  const derivative=result.attachments.find(a=>a.name==='End of test · annotated derivative');
+  assert.equal(derivative.path,native.path.replace(/\.png$/,'-caption.png'));
+  const original=readFileSync(native.path), copy=readFileSync(derivative.path);
+  assert.deepEqual(original,readFileSync(join(root,'original.png')));
+  assert.ok(copy.readUInt32BE(20)>original.readUInt32BE(20));
+  const {PNG}=createRequire(join(examples,'package.json'))('pngjs');
+  const pixels=PNG.sync.read(original).data;
+  assert.deepEqual(PNG.sync.read(copy).data.subarray(0,pixels.length),pixels);
 });

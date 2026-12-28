@@ -118,16 +118,19 @@ export async function verifyGeneration(roots, sourceId, {timeoutMs = 120000, all
       requireThat(snapshot(roots).fingerprint === candidate.snapshot.fingerprint, 'Collection changed frozen consumer files.');
       phase = 'EXECUTION'; failureStatus = 'NEEDS_REVIEW';
       if (allure) {
-        captureDirectory = reserveAllureReport(roots, {id: invocation.id}).directory;
-        record.reporting = {status: 'STARTED', directory: captureDirectory}; save(state);
+        try {captureDirectory = reserveAllureReport(roots, {id: invocation.id}).directory;}
+        catch { /* Optional staging failed. Still run the mandatory native reporter. */ }
+        if (captureDirectory) {
+          record.reporting = {status: 'STARTED', directory: captureDirectory}; save(state);
+        }
       }
       const executionArgs = [...shared, '--test-list', testList];
       const screenshotReporter = join(roots.projectRoot, 'src/utils/ScreenshotReporter.ts');
-      const reporters = [allure ? reportingReporter : reporter];
+      const reporters = [captureDirectory ? reportingReporter : reporter];
       if (existsSync(screenshotReporter)) reporters.unshift(screenshotReporter);
       executionArgs[executionArgs.indexOf('--reporter') + 1] = reporters.join(',');
       const execution = await command(roots, native.cli, executionArgs, {...env, HARNESS_GENERATION_RECEIPT: runReceipt,
-        HARNESS_ALLURE_DIRECTORY: allure ? captureDirectory : ''}, timeoutMs);
+        HARNESS_ALLURE_DIRECTORY: captureDirectory ?? ''}, timeoutMs);
       const report = data(readJson(runReceipt));
       requireThat(report.version === 2, 'New verification requires case-level assertion receipts.');
       requireThat(report.invocation === invocation.id && Array.isArray(report.tests), 'Native receipt identity or case inventory changed.');
