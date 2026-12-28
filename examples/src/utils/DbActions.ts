@@ -192,19 +192,20 @@ export class DbActions {
     };
     const entry = this.baseEntry('QUERY', timestamp, durationMs);
     if (business) entry.rowCount = business.rows.length;
+    const known: string[] = [];
     const context = attach && this.currentTestInfo();
     if (context && eligible(context)) {
       try {
         entry.sql = sqlEvidence(queryText);
-        entry.params = reportValue(params) as DbQueryLog['params'];
+        entry.params = reportValue(params, sensitivity(), known) as DbQueryLog['params'];
         if (business) {
           entry.rowsAffected = reportValue(business.rowsAffected) as number[];
           entry.recordsetCount = business.recordsets.length;
-          entry.rows = reportValue(business.recordsets.length > 1 ? business.recordsets : business.rows);
+          entry.rows = reportValue(business.recordsets.length > 1 ? business.recordsets : business.rows, sensitivity(), known);
         }
       } catch { entry.rows = '<results unavailable>'; }
     }
-    if (failure) entry.error = this.toErrorInfo(failure.cause, attach, phase);
+    if (failure) entry.error = this.toErrorInfo(failure.cause, attach, phase, known);
 
     await this.report(entry, attach);
 
@@ -369,11 +370,11 @@ export class DbActions {
     };
   }
 
-  private toErrorInfo(failure: unknown, attach: boolean, phase: 'connect' | 'query' | 'close'): NonNullable<DbQueryLog['error']> {
+  private toErrorInfo(failure: unknown, attach: boolean, phase: 'connect' | 'query' | 'close', echoes: string[] = []): NonNullable<DbQueryLog['error']> {
     const code = own(failure, 'code');
     if (!attach) return {phase, message: '', code: typeof code === 'string' && /^E[A-Z_]{2,24}$/.test(code) ? code : undefined};
     const message = typeof failure === 'string' ? failure : own(failure, 'message');
-    const known = ['password','server','user'].map(key => own(this.config, key)).filter((item): item is string => typeof item === 'string');
+    const known = ['password','server','user','database'].map(key => own(this.config, key)).filter((item): item is string => typeof item === 'string').concat(echoes);
     return {
       message: typeof message === 'string' ? safeText(message, sensitivity(), known) : '<driver message unavailable>',
       code: typeof code === 'string' ? safeText(code, sensitivity(), known) : undefined,

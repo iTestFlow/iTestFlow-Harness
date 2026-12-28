@@ -134,12 +134,13 @@ export class ApiActions {
       const title = label + ' ' + path + (number === 2 ? ' (401 recovery)' : '');
       const run = async () => {
         let submitted, timestamp, query;
+        const known: string[] = [];
         if (info && eligible(info)) {
           try {
             timestamp = new Date().toISOString();
             const redact = sensitivity() !== 'off';
-            if (!customParams) query = requestQuery(url, options.params);
-            submitted = requestBody(options, redact);
+            if (!customParams) query = requestQuery(url, options.params, known);
+            submitted = requestBody(options, redact, known);
           } catch { reportWarning(); }
         }
         let started: number | undefined;
@@ -205,8 +206,10 @@ export class ApiActions {
             } catch { /* Still attempt the attachment. */ }
             if (info && eligible(info)) {
               const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-              const known = Object.entries(options.headers).filter(([key, value]) => sensitive(key) && typeof value === 'string')
-                .map(([, value]) => value.replace(/^(Bearer|Basic) /i, ''));
+              for (const [key, value] of Object.entries(options.headers)) {
+                if (sensitive(key) && typeof value === 'string' && value.length <= 4096)
+                  known.push(value.replace(/^(Bearer|Basic) /i, ''));
+              }
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
                 endpoint: safeText(path, sensitivity(), known), query: reportValue(query, sensitivity(), known), auth,
@@ -354,7 +357,7 @@ function submittedUrl(url: string, params: FetchOptions['params'], base?: string
   } catch { /* Unverifiable destination or query. */ }
 }
 
-function requestQuery(url: string, params: FetchOptions['params']) {
+function requestQuery(url: string, params: FetchOptions['params'], known: string[]) {
   // Empty and fragment-only references inherit the context's unobservable base query.
   if (typeof url !== 'string' || /^[\x00-\x20]*(?:#|$)/.test(url)) return;
   if (url.length > inputLimit || (typeof params === 'string' && params.length > inputLimit)) return '<query omitted>';
@@ -362,7 +365,11 @@ function requestQuery(url: string, params: FetchOptions['params']) {
   if (params && typeof params === 'object') {
     if (params instanceof URLSearchParams) {
       if (!standardParams(params)) return;
-      if (params.size > 4096) return '<query omitted>';
+      let remaining = inputLimit - url.length, count = 0;
+      for (const [key, value] of URLSearchParams.prototype.entries.call(params)) {
+        remaining -= key.length + value.length;
+        if (++count > 4096 || remaining < 0) return '<query omitted>';
+      }
     } else {
       let remaining = inputLimit - url.length, count = 0;
       for (const key in params) {
@@ -373,7 +380,7 @@ function requestQuery(url: string, params: FetchOptions['params']) {
     }
   }
   const submitted = submittedUrl(url, params, 'https://example.invalid');
-  if (submitted?.search) return reportValue(submitted.searchParams);
+  if (submitted?.search) return reportValue(submitted.searchParams, sensitivity(), known);
 }
 
 function endpoint(url: string): string {
@@ -410,7 +417,7 @@ function structured(text: string, redact: boolean, known: string[] = []): unknow
   }
 }
 
-function requestBody(options: FetchOptions, redact: boolean) {
+function requestBody(options: FetchOptions, redact: boolean, known: string[]) {
   try {
     const data = options.data ?? options.form ?? options.multipart;
     if (typeof data === 'string' && data.length > inputLimit) return '<body omitted: evidence limit>';
@@ -419,16 +426,16 @@ function requestBody(options: FetchOptions, redact: boolean) {
       const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
       // A URL inside JSON can resemble form data. Try masked JSON before guessing an inherited form type.
       if (!type && /^\s*[\[{]/.test(data)) {
-        const masked = structured(data, true);
+        const masked = structured(data, true, known);
         if (typeof masked !== 'string') return masked;
       }
       if (encoded || (!type && data.includes('='))) {
         const fields = new URLSearchParams(data);
-        if (encoded || Array.from(fields.keys()).some(key => sensitive(key))) return reportValue(fields);
+        if (encoded || Array.from(fields.keys()).some(key => sensitive(key))) return reportValue(fields, sensitivity(), known);
       }
     }
-    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact);
-    return reportValue(data);
+    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact, known);
+    return reportValue(data, sensitivity(), known);
   } catch { return '<request body unavailable>'; }
 }
 

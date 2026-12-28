@@ -180,3 +180,12 @@ test('network context retains observations without exposing path values or decid
   const log = diagnosticDelta('console',{result:'[ERROR] https://app.test/refresh_token/hidden accessToken=hidden Bearer hidden'},{});
   assert(!JSON.stringify(log.entries).includes('hidden'));
 });
+
+test('malformed optional diagnostics and failed delivery cannot suppress or replay a reload', async t => {
+  const f = commandFixture(directory(t), {diagnostics:'per-step'});
+  f.context.diagnostic = async () => ({reply:{result:'1. [GET] https://% => [500]'}});
+  f.context.evidence = async () => {throw Error('unavailable');};
+  await f.commands.native(['reload']);
+  assert.deepEqual(f.calls, [['native','reload']]);
+  assert(!f.commands.ledger.poisoned && !f.commands.requiredFailure);
+});

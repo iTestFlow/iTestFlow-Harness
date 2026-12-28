@@ -551,7 +551,7 @@ Harness and pinned Allure dependencies. Older combinations may lack protection
 or delivery. Verify before enabling CI uploads.
 
 Use the pipeline examples to select a fresh `HARNESS_ALLURE_DELIVERY` directory
-for each invocation. Upload only the verified single-file copy. Never substitute
+for each invocation. Scope native HTML, JUnit and CTRF to sibling paths using that same identity. Upload only the verified single-file copy. Never substitute
 the current HTML after failure. Retain previous reports and clean completed
 staging directories only when no writer owns them. Run scoped verification twice
 with retries disabled. For rollback restore the previous package and lock using

@@ -73,7 +73,7 @@ const stripQueries = text => text.replace(/https?:\/\/[^\s<>"']+/g, value => {tr
 function diagnosticText(message) {
   return stripQueries(message)
     .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***')
-    .replace(/\b(?:authorization|cookie|password|api[-_]?key|(?:access|refresh|id|identity)?[-_]?token|client[-_]?secret|otp)["']?\s*[:=][^\n]*/gi, '***')
+    .replace(/\b(?:authorization|cookie|password|api[-_]?key|(?:access|refresh|id|identity)?[-_]?token|client[-_]?secret|otp|card[-_]?number|cvv|cvc|national[-_]?id|email|phone|customer[-_]?id)["']?\s*[:=][^\n]*/gi, '***')
     .slice(0, 4000);
 }
 export function diagnosticDelta(kind, reply, state) {
@@ -95,7 +95,9 @@ export function diagnosticDelta(kind, reply, state) {
     const match = line.match(/^\s*(\d+)\.\s+\[([A-Z]+)\]\s+(https?:\/\/\S+)\s+=>\s+\[(\d+|FAILED)\]/); if (!match) continue;
     maximum = Math.max(maximum, Number(match[1])); const signature = `${match[1]}:${match[2]}:${match[3]}:${match[4]}`;
     if (state.requests.has(signature) || match[4] !== 'FAILED' && Number(match[4]) < 400) continue;
-    const url = new URL(match[3]); state.requests.add(signature); entries.push({kind: 'request', method: match[2], origin: url.origin, path: diagnosticPath(url), status: match[4] === 'FAILED' ? 'FAILED' : Number(match[4])});
+    let url;
+    try { url = new URL(match[3]); } catch { continue; }
+    state.requests.add(signature); entries.push({kind: 'request', method: match[2], origin: url.origin, path: diagnosticPath(url), status: match[4] === 'FAILED' ? 'FAILED' : Number(match[4])});
   }
   state.requestMaximum = maximum; return {entries, clear: maximum > 2000};
 }
@@ -260,9 +262,16 @@ export class BrowserCommands {
         if (result.notice) {facts.push({kind: args[0], notice: result.reason}); continue;}
         const delta = diagnosticDelta(args[0], this.safe(result.reply), this.diagnosticsState); facts.push(...delta.entries);
         if (delta.clear) {const cleared = await this.context.diagnostic([args[0], '--clear']); if (!cleared.notice) {if (args[0] === 'console') this.diagnosticsState.console = this.diagnosticsState.exceptions = 0; else this.diagnosticsState.requests.clear();}}
-      } catch (error) {this.failure = error; this.ledger.poisoned = true; throw error;}
+      } catch (error) {
+        if (error instanceof NativeFailure || this.interrupted || this.cancelled()) {
+          this.failure = error; this.ledger.poisoned = true; throw error;
+        }
+        facts.push({kind: args[0], notice: 'Diagnostics unavailable'});
+      }
     }
-    const artifactId = await this.context.evidence('observation', {diagnostics: facts, partOfVerdict: false});
+    let artifactId;
+    try {artifactId = await this.context.evidence('observation', {diagnostics: facts, partOfVerdict: false});}
+    catch {return [];}
     this.artifacts.set(artifactId, {id: artifactId, kind: 'observation', stateVersion: this.ledger.stateVersion}); return facts;
   }
   async finalize(effect, {interrupted = false} = {}) {

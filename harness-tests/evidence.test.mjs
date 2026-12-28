@@ -72,7 +72,8 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(copy.record).not.toHaveProperty('absent');
         expect(safeText('/access_token/hidden?otp=hidden')).toBe(level==='off'?'/access_token/hidden?otp=hidden':'/access_token/***?otp=***');
         if(level!=='off'){
-          expect(safeText('Error: otp=hidden')).toBe('Error: otp=***');
+          expect(safeText('Error: otp=123 456')).toBe('Error: otp=***');
+          expect(safeText('/orders?token=abc?tail')).toBe('/orders?token=***');
           expect(safeText('{"password":["a","hidden"]}')).not.toContain('hidden');
           if(level==='high')expect(safeText('/users/user%40example.org')).toBe('/users/***');
         }
@@ -98,6 +99,14 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       const copies=info.attachments.slice(echoStart).map(a=>a.body.toString());
       expect(copies).toHaveLength(3);
       expect(copies.join('')).not.toContain(marker);
+      const query=new URLSearchParams('businessId=first');
+      Object.defineProperty(query,'size',{get(){getters++;query.set('businessId','mutated');return 1}});
+      const observe=new ApiActions({fetch:async(url,options)=>{
+        expect(options.params.toString()).toBe('businessId=first');
+        return {status:()=>200,url:()=>url,headers:()=>({}),body:async()=>Buffer.from(JSON.stringify({message:marker}))};
+      }});
+      await observe.post('/echo',{params:query,data:{password:marker}});
+      expect(JSON.parse(info.attachments.at(-1).body).message).toBe('***');
       const original=page.screenshot, count=info.attachments.length;
       page.screenshot=async()=>{throw Error('mask unavailable')};
       await captureUi('Action','Click',page,false);
@@ -105,6 +114,10 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       await captureUi('Action','Click',page,false);
       page.screenshot=original;
       expect(info.attachments.length).toBe(count);
+      const other='fixture-private';
+      failure=new Error('Conversion failure in sales for '+other);
+      await expect(db.query('select @otp',{otp:{type:()=>null,value:other}})).rejects.toBe(failure);
+      expect(JSON.parse(info.attachments.at(-1).body).error.message).toBe('Conversion failure in *** for ***');
       failure=driver;
       await expect(db.query('select @id')).rejects.toBe(driver);
       const fault=JSON.parse(info.attachments.at(-1).body);
@@ -117,7 +130,7 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         failure=undefined;
         expect((await db.query('select @id')).rows[0] === data).toBe(true);
       }finally{info.attach=attach}
-      expect(calls).toBe(6);
+      expect(calls).toBe(7);
       expect(getters).toBe(0);
       const payload='雪'.repeat(300000), compressed=gzipSync(payload);
       let hits=0;

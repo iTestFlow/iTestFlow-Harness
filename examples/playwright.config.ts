@@ -11,6 +11,7 @@ import { TEST_DEFAULT_MS, EXPECT_DEFAULT_MS, ACTION_DEFAULT_MS, NAVIGATION_DEFAU
  */
 dotenv.config({ path: path.resolve(__dirname, '.env') });
 const screenshots = resolveScreenshots();
+const delivery = process.env.HARNESS_ALLURE_DELIVERY;
 
 /**
  * See https://playwright.dev/docs/test-configuration.
@@ -49,8 +50,8 @@ export default defineConfig({
     ['html', { open: 'always', outputFolder: 'reports/playwright-report' }],
     ['json', { outputFile: 'reports/json-report/test-results.json' }],
     // consumed by Azure Pipelines' PublishTestResults task — feeds the run's Tests tab
-    ['junit', { outputFile: 'reports/junit/results.xml' }],
-    ['playwright-ctrf-json-reporter', {}]
+    ['junit', { outputFile: delivery ? delivery + '-junit/results.xml' : 'reports/junit/results.xml' }],
+    ['playwright-ctrf-json-reporter', delivery ? {outputDir: delivery + '-ctrf'} : {}]
   ],
   /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
   use: {

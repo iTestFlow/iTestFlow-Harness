@@ -82,17 +82,6 @@ steps:
     env:
       ADO_BUILD_TOKEN: $(System.AccessToken)
 
-  - task: PublishTestResults@2
-    condition: and(always(), eq(variables['harnessJUnitPending'], 'True'))
-    displayName: Publish results to the Tests tab
-    inputs:
-      testResultsFormat: JUnit
-      testResultsFiles: reports/junit/results.xml
-      searchFolder: $(System.DefaultWorkingDirectory)
-      testRunTitle: Playwright build $(Build.BuildId)
-      mergeTestResults: true
-      failTaskOnFailedTests: true
-
   - bash: |
       if [[ -f "$HARNESSDELIVERY-html/index.html" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
         echo "##vso[task.setvariable variable=nativeReady]true"
@@ -100,7 +89,24 @@ steps:
       if [[ -f "$HARNESSDELIVERY/index.html" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
         echo "##vso[task.setvariable variable=deliveryReady]true"
       fi
+      if [[ -s "$HARNESSDELIVERY-junit/results.xml" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=junitReady]true"
+      fi
+      if [[ -s "$HARNESSDELIVERY-ctrf/ctrf-report.json" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=ctrfReady]true"
+      fi
     condition: always()
+  - task: PublishTestResults@2
+    condition: and(always(), eq(variables['junitReady'], 'true'), eq(variables['harnessJUnitPending'], 'True'))
+    displayName: Publish results to the Tests tab
+    inputs:
+      testResultsFormat: JUnit
+      testResultsFiles: $(harnessDelivery)-junit/results.xml
+      searchFolder: $(System.DefaultWorkingDirectory)
+      testRunTitle: Playwright build $(Build.BuildId)
+      mergeTestResults: true
+      failTaskOnFailedTests: true
+
   - publish: $(harnessDelivery)-html
     artifact: playwright-report
     condition: and(always(), eq(variables['nativeReady'], 'true'), eq(variables['harnessHTMLPending'], 'True'))
@@ -111,15 +117,15 @@ steps:
     condition: and(always(), eq(variables['deliveryReady'], 'true'), eq(variables['harnessAllurePending'], 'True'))
     displayName: Publish current Allure report
 
-  - publish: ctrf
+  - publish: $(harnessDelivery)-ctrf
     artifact: ctrf-report
-    condition: and(always(), eq(variables['harnessCTRFPending'], 'True'))
+    condition: and(always(), eq(variables['ctrfReady'], 'true'), eq(variables['harnessCTRFPending'], 'True'))
     displayName: Publish CTRF results
 
   # Round-trip to ADO test points (opt-in). Run this once in the single publishing job.
   # Supply a configured ADO credential with Build Read and Test Management Write
   # and a case map such as {"101":{"test":"exact CTRF test name","pointId":11}}.
-  # - script: npx --no pom-harness publish-results --plan <planId> --suite <suiteId> --ctrf ctrf/ctrf-report.json --point-map .harness/ci-test-points.json --build "$(Build.BuildId)" --execute
+  # - script: npx --no pom-harness publish-results --plan <planId> --suite <suiteId> --ctrf $(harnessDelivery)-ctrf/ctrf-report.json --point-map .harness/ci-test-points.json --build "$(Build.BuildId)" --execute
   #   displayName: Publish outcomes to Azure Test Plans
   #   condition: always()
   #   env:

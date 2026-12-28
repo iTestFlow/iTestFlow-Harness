@@ -37,7 +37,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
   try {
     if (text.length > inputLimit) return omitted;
     if (level === 'off') return text;
-    for (const secret of known) if (secret && secret.length >= 4) text = text.replaceAll(secret, '***');
+    for (const secret of known.length > 1 ? [...known].sort((a, b) => b.length - a.length) : known) if (secret && secret.length >= 4) text = text.replaceAll(secret, '***');
     if (!/[:=/@%]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return text;
     const clean = text
       .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
@@ -50,7 +50,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
       });
     // Match keys before values so a harmless "Error:" prefix cannot hide a credential.
     let result = '', last = 0;
-    const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^\s&,;<>?"']+/y;
+    const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^&,;<>\r\n"']+/y;
     for (const field of clean.matchAll(/([\w.%_-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
       if (field.index! < last || !sensitive(decodeURIComponent(field[1]), level)) continue;
       const start = field.index! + field[0].length;
@@ -80,7 +80,12 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
     if (value == null || value === '') return value;
     if (depth > 16 || --remaining < 0) return omitted;
     if (typeof value !== 'object') {
-      if (mask) return '***';
+      if (mask) {
+        // Remember bounded, operation-local credential echoes only. No persistent state.
+        if (typeof value === 'string' && value.length >= 4 && value.length <= 4096 &&
+            known.length < 32 && !known.includes(value)) known.push(value);
+        return '***';
+      }
       if (typeof value === 'string') return (chars -= value.length) < 0 ? omitted : safeText(value, level, known);
       if (typeof value === 'bigint') return String(value);
       if (typeof value === 'number' && !Number.isFinite(value)) return '<non-finite>';
