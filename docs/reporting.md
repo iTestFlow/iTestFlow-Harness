@@ -514,6 +514,18 @@ limit strings to 524,288 code units, traversal to 16 levels and 4,096 units
 omission and truncation notices. No native response is disposed. Request details
 retain grouped query values and add `queryOrder` when interleaved or integer keys could change order.
 
+Native API and DB step failures retain their original exceptions and stacks,
+including errors caught by the test. Restrict access to these originals. Only
+Harness reporting copies apply filtering. Simple XML credential elements are
+masked and complex sensitive elements may cause the copy to be omitted.
+
+The reporter checks time before optional work. Playwright 1.66.1 associates an
+in-memory attachment with the active step before awaiting body normalization.
+There is no native attachment cancellation. An admitted write is awaited in that
+step. Avoid wrapping TestInfo.attach in slow or never-settling custom I/O. The
+Harness cannot cancel such wrappers or promise an absolute memory or time bound.
+Late image or body reads are discarded without starting a new attachment.
+
 Before delivery, capture checks the pinned Allure reporter's per-attempt UUIDs,
 durations and referenced attachments against the flushed inventory. Recheck
 the reporter's UUID mapping on upgrades. Missing associations withhold delivery.
@@ -555,8 +567,15 @@ generated Allure HTML pair the updated reporter with the matching installed
 Harness and pinned Allure dependencies. Older combinations may lack protection
 or delivery. Verify before enabling CI uploads.
 
+A new reporter and old helper, or an old copied reporter with the new helper,
+cannot prove attempt ownership for fresh ordinary capture. Update them together.
+Existing sealed reports and receipts remain readable.
+
 Use the pipeline examples to select a fresh `HARNESS_ALLURE_DELIVERY` directory
-for each invocation. Scope native HTML, JUnit and CTRF to sibling paths using that same identity. Upload only the verified single-file copy. Never substitute
+for each invocation. The starter scopes Playwright outputDir, HTML, JSON, JUnit and
+CTRF to sibling paths using that same identity. Concurrent same-workspace runs
+must each use a separate delivery ID or independently isolated output paths.
+Do not share native test-results, raw result folders or reporter overrides. Upload only the verified single-file copy. Never substitute
 the current HTML after failure. Retain previous reports and clean completed
 staging directories only when no writer owns them. Run scoped verification twice
 with retries disabled. For rollback restore the previous package and lock using

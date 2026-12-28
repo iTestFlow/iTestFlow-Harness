@@ -248,9 +248,7 @@ export class ApiActions {
       let work: Promise<APIResponse> | undefined;
       const once = () => work ??= run();
       try {
-        await test.step(title, async () => {
-          try { await once(); } catch { throw new Error('API operation failed'); }
-        });
+        await test.step(title, async () => { await once(); });
       } catch { /* Return the original native outcome below. */ }
       return once();
     };
@@ -441,7 +439,24 @@ function reportHeaders(headers: Record<string, string>, known: string[]) {
   return copy;
 }
 
+// Protect simple XML leaves. Do not guess at mixed content or parse arbitrary markup.
+function xmlEvidence(text: string, known: string[]) {
+  const level = sensitivity();
+  let previous = 0, copy = '';
+  for (const opening of text.matchAll(/<([a-z_][\w.:-]*)(?:\s[^<>]*)?>/gi)) {
+    const name = opening[1];
+    if (!sensitive(name.split(':').pop()!, level) || opening[0].endsWith('/>')) continue;
+    const start = opening.index! + opening[0].length;
+    const end = text.indexOf('<', start);
+    if (end < 0 || !text.startsWith('</' + name + '>', end)) return '<XML omitted: complex sensitive field>';
+    copy += text.slice(previous, start) + (end === start ? '' : '***');
+    previous = end;
+  }
+  return safeText(copy + text.slice(previous), level, known);
+}
+
 function structured(text: string, redact: boolean, known: string[] = []): unknown {
+  if (redact && /^\s*</.test(text)) return xmlEvidence(text, known);
   try { return reportValue(JSON.parse(text), sensitivity(), known); }
   catch {
     return redact && /^\s*[\[{]/.test(text) ? '<malformed body omitted>' : safeText(text, sensitivity(), known);
@@ -452,7 +467,7 @@ function requestBody(options: FetchOptions, redact: boolean, known: string[]) {
   try {
     const data = options.data ?? options.form ?? options.multipart;
     if (typeof data === 'string' && data.length > inputLimit) return '<body omitted: evidence limit>';
-    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact, known);
+    if (typeof data === 'string' && /^\s*[\[{<]/.test(data)) return structured(data, redact, known);
     if (typeof data === 'string' && redact) {
       const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
       const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
@@ -473,7 +488,7 @@ async function responseBody(response: APIResponse, headers: Record<string, strin
   if (!headers['content-encoding'] && !headers['transfer-encoding'] && Number(headers['content-length']) > inputLimit)
     return '<body omitted: declared size exceeds evidence limit>';
   const type = headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
-  if (type && !textual.test(type)) return '<binary body omitted: ' + type + '>';
+  if (type && !textual.test(type)) return '<binary body omitted>';
   try {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const bytes = await Promise.race([

@@ -39,7 +39,8 @@ import { Logger } from './Logger.js';
 /** Renders an expected value for a step title: strings quoted, arrays compact ("[] (empty)" when empty), regexes verbatim, objects as clipped single-line JSON. Never throws. */
 function fmt(value: unknown, subject = ''): string {
   try {
-    if (sensitive(subject.replace(/^the /i, ''))) return formatCopy(reportValue(value, undefined, [], true));
+    const words = subject.trim().split(/\s+/).slice(-4);
+    if (words.some((_, i) => sensitive(words.slice(i).join(' ')))) return formatCopy(reportValue(value, undefined, [], true));
     if (types.isRegExp(value)) {
       // RegExp.toString reads source and flags through the instance.
       if (Object.getPrototypeOf(value) !== RegExp.prototype || Object.getOwnPropertyNames(value).some(key => key !== 'lastIndex'))

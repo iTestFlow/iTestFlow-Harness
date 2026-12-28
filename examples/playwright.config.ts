@@ -11,13 +11,15 @@ import { TEST_DEFAULT_MS, EXPECT_DEFAULT_MS, ACTION_DEFAULT_MS, NAVIGATION_DEFAU
  */
 dotenv.config({ path: path.resolve(__dirname, '.env') });
 const screenshots = resolveScreenshots();
-const delivery = process.env.HARNESS_ALLURE_DELIVERY;
+const destination = process.env.HARNESS_ALLURE_DELIVERY;
+const delivery = destination && /^reports\/delivery-[a-f0-9-]{36}$/.test(destination) ? destination : undefined;
 
 /**
  * See https://playwright.dev/docs/test-configuration.
  */
 export default defineConfig({
   metadata: {screenshots},
+  ...(delivery ? {outputDir: delivery + '-results'} : {}),
   testDir: './tests',
   /* Default testMatch already recurses into subfolders — a one-folder-deep spec
    * layout (tests/<Suite Folder>/<Feature>Tests.spec.ts, design-conventions.md
@@ -47,8 +49,8 @@ export default defineConfig({
       environmentInfo: allureEnvironmentInfo,
       // Configure literal links.tms / links.issue templates when linking is requested (harness-setup).
     }],
-    ['html', { open: 'always', outputFolder: 'reports/playwright-report' }],
-    ['json', { outputFile: 'reports/json-report/test-results.json' }],
+    ['html', { open: 'always', outputFolder: delivery ? delivery + '-html' : 'reports/playwright-report' }],
+    ['json', { outputFile: delivery ? delivery + '-json/test-results.json' : 'reports/json-report/test-results.json' }],
     // consumed by Azure Pipelines' PublishTestResults task — feeds the run's Tests tab
     ['junit', { outputFile: delivery ? delivery + '-junit/results.xml' : 'reports/junit/results.xml' }],
     ['playwright-ctrf-json-reporter', delivery ? {outputDir: delivery + '-ctrf'} : {}]

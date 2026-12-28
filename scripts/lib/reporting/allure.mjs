@@ -61,6 +61,7 @@ export function allureInventory(directory, expected) {
 
 /** Capture ordinary reporter output after every native reporter has flushed. */
 export function captureAllureResults(inputRoots, directory, resultsDirectory, expected) {
+  requireThat(expected instanceof Map && expected.size > 0, 'Missing Allure producer association. Update the copied reporter.');
   const roots = consumerRoots(inputRoots.projectRoot, inputRoots.packageRoot), run = readAllureRun(roots, directory);
   const source = consumerPath(roots, resultsDirectory), artifacts = allureInventory(source, expected);
   const target = consumerPath(roots, `${directory}/allure-results`); mkdirSync(target, {mode: 0o700});
@@ -73,6 +74,9 @@ export function captureAllureResults(inputRoots, directory, resultsDirectory, ex
   requireThat(tests > 0, 'Allure capture is empty.');
   writeFileSync(join(run.path, 'capture.json'), JSON.stringify({version: 1, source: 'playwright-native', status: 'CAPTURED', reporter: '3.13.0', tests, artifacts}, null, 2), {flag: 'wx', mode: 0o600, flush: true});
 }
+
+// Copied reporters require this capability before starting a new capture.
+export const verifiesAllureAttempts = true;
 
 /** Separate idempotent report job after native flush; never a verdict engine. */
 export async function generateAllure(inputRoots, directory, {configuration} = {}) {

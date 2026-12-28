@@ -54,7 +54,6 @@ async function visibleTargets(locator: Locator, fullPage: boolean, collection: b
 
 export async function captureUi(kind: 'Action' | 'Assertion', title: string, receiver: Page | Locator,
   failed: boolean, target?: Locator, collection = false): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     title = safeText(title);
     const info = test.info();
@@ -69,6 +68,7 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
     const budget = remainingBudget(info);
     if (budget <= 0) return;
     const deadline = performance.now() + budget;
+    // Bound only preparation of in-memory pixels. An expired read has no persistence path.
     const capture = async () => {
       const fullPage = settings.area === 'full-page';
       const highlight = failed && settings.annotated && affected;
@@ -101,13 +101,14 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
         try { bytes = annotateScreenshot(bytes, caption, info.config.configFile, stable?.boxes, label); }
         catch { /* Attach the original PNG. */ }
       }
-      if (performance.now() < deadline)
-        await info.attach(kind + (failed ? ' failed' : ' passed') + ' — ' + title, {body: bytes, contentType: 'image/png'});
+      return bytes;
     };
-    await Promise.race([
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bytes = await Promise.race([
       capture(),
-      new Promise<void>(done => { timer = setTimeout(done, budget); }),
-    ]);
+      new Promise<undefined>(done => { timer = setTimeout(() => done(undefined), budget); }),
+    ]).finally(() => clearTimeout(timer));
+    if (bytes && performance.now() < deadline && remainingBudget(info) > 0)
+      await info.attach(kind + (failed ? ' failed' : ' passed') + ' — ' + title, {body: bytes, contentType: 'image/png'});
   } catch { /* Evidence is best effort, including after a page closes. */ }
-  finally { clearTimeout(timer); }
 }

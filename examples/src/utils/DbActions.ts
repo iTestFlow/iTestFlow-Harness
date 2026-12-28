@@ -159,9 +159,7 @@ export class DbActions {
     let work: Promise<R> | undefined;
     const once = () => work ??= fn(eligible(info));
     try {
-      await test.step(safeText(title), async () => {
-        try { await once(); } catch { throw new Error('Database operation failed'); }
-      });
+      await test.step(safeText(title), async () => { await once(); });
     } catch { /* Return or throw the original outcome even if the reporter failed. */ }
     return once();
   }
@@ -372,7 +370,8 @@ export class DbActions {
 
   private toErrorInfo(failure: unknown, attach: boolean, phase: 'connect' | 'query' | 'close', echoes: string[] = []): NonNullable<DbQueryLog['error']> {
     const code = own(failure, 'code');
-    if (!attach) return {phase, message: '', code: typeof code === 'string' && /^E[A-Z_]{2,24}$/.test(code) ? code : undefined};
+    const info = attach && this.currentTestInfo();
+    if (!info || !eligible(info)) return {phase, message: '', code: typeof code === 'string' && /^E[A-Z_]{2,24}$/.test(code) ? code : undefined};
     const message = typeof failure === 'string' ? failure : own(failure, 'message');
     const known = ['password','server','user','database'].map(key => own(this.config, key)).filter((item): item is string => typeof item === 'string').concat(echoes);
     return {

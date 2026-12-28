@@ -73,7 +73,8 @@ function diagnosticText(message) {
   const clean = message.replace(/https?:\/\/\S+|(?:[\w.%\[\]-]{1,128})?\/\S+/gi, value => {
     if (!/^https?:\/\//i.test(value)) return diagnosticPath({pathname:value.split(/[?#]/)[0]});
     try {const url = new URL(value); return url.origin + diagnosticPath(url);} catch {return '[url]';}
-  }).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***');
+  }).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***')
+    .replace(/(?<![\w.+%-])[\w.+%-]+(?:@|%40)[\w.-]{1,255}\.[a-z]{2,}/gi, '***');
   for (const match of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?\s*[:=]/g)) {
     const prefix = clean.slice(Math.max(0, match.index - 64), match.index).match(/(?:[a-z]+ ){1,3}$/i)?.[0] ?? '';
     if (privateField(match[1]) || prefix.trim().split(' ').some((_, i, words) => privateField(words.slice(i).join('') + match[1])))

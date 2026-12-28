@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cpSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync} from 'node:fs';
+import {cpSync, renameSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {spawnSync} from 'node:child_process';
+import {promisify} from 'node:util';
+import {captureAllureResults} from '../scripts/lib/reporting/allure.mjs';
+import {spawnSync,execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {fixture} from './fixtures/execution-core.mjs';
 import {linkExampleDependencies} from './fixtures/example-dependencies.mjs';
@@ -21,7 +23,7 @@ function consumer(t, reporter) {
     assert.equal(result.status, 0, result.stdout + result.stderr);
     return result.stdout + result.stderr;
   }
-  return {root, run};
+  return {root, run, example};
 }
 
 test('policy, native pixels, bounded data, original outcomes and optional reporter faults', t => {
@@ -43,7 +45,12 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       expect(sensitivity('off','high')).toBe('off');
       expect(eligible({})).toBe(false);
       let timedCalls=0;
-      await deliver({timeout:350,_startWallTime:Date.now(),attach(){timedCalls++;return new Promise(()=>{})}},'test',{},100);
+      await deliver({timeout:200,_startWallTime:Date.now(),attach(){timedCalls++;return new Promise(()=>{})}},'expired',{},100);
+      expect(timedCalls).toBe(0);
+      // A write already admitted to the owner step must settle there, even across the soft cutoff.
+      await deliver({timeout:350,_startWallTime:Date.now(),async attach(){
+        await new Promise(done=>setTimeout(done,125));timedCalls++;
+      }},'delayed',{},100);
       expect(timedCalls).toBe(1);
       const sparse=[];
       sparse[4096]=1;
@@ -121,6 +128,20 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(details.sql.includes('hidden')).toBe(level==='off');
         expect(details.params.otp).toBe(level==='off'?'hidden':'***');
         const response={status:()=>200,headers:()=>({}),url:()=>'/orders',body(){getters++;}};
+        const xml='<order><password>'+marker+'</password><status>APPROVED</status></order>';
+        let dispatched=0,read=0;
+        const document={...response,headers:()=>({'content-type':'application/xml'}),body:async()=>{read++;return Buffer.from(xml)}};
+        const xmlApi=new ApiActions({fetch:async()=>{dispatched++;return document}});
+        const offsetXml=info.attachments.length;
+        expect(await xmlApi.post('/orders',{data:xml})).toBe(document);
+        const protectedXml=level==='off'?xml:xml.replace(marker,'***');
+        expect(JSON.parse(info.attachments[offsetXml].body).body).toBe(protectedXml);
+        expect(JSON.parse(info.attachments.at(-1).body)).toBe(protectedXml);
+        expect([dispatched,read]).toEqual([1,1]);
+        document.headers=()=>({'content-type':'application/' + ['password',marker].join('=')});
+        expect(await xmlApi.get('/orders')).toBe(document);
+        expect(JSON.parse(info.attachments.at(-1).body)).toBe('<binary body omitted>');
+        expect([dispatched,read]).toEqual([2,1]);
         const suppressed=new ApiActions({fetch:async()=>response},{redactResponseBody:true});
         expect(await suppressed.get('/orders')).toBe(response);
         if(level!=='off'){
@@ -132,6 +153,12 @@ test('policy, native pixels, bounded data, original outcomes and optional report
           expect(JSON.stringify(request)).not.toContain('hidden');
         }
       }
+      const statement='UPDATE dbo.Users SET password = @password, otp = @otp WHERE id = @id';
+      const sqlStart=info.attachments.length;
+      await db.query(statement,{password:marker,otp:marker,id:42});
+      expect(JSON.parse(info.attachments[sqlStart].body).sql).toBe(statement);
+      await db.query("SELECT 'hidden', 123456 FROM dbo.Users WHERE id = @id");
+      expect(JSON.parse(info.attachments.at(-2).body).sql).toBe("SELECT '***', *** FROM dbo.Users WHERE id = @id");
       const echoStart=info.attachments.length;
       const echo=new ApiActions({fetch:async()=>({status:()=>200,url:()=>'/orders',headers:()=>({'x-echo':marker}),body:async()=>Buffer.from(JSON.stringify({message:marker}))})},{bearerTokenProvider:async()=>marker});
       await echo.post('/orders',{headers:{'x-echo':marker},data:{message:marker}});
@@ -169,7 +196,7 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         failure=undefined;
         expect((await db.query('select @id')).rows[0] === data).toBe(true);
       }finally{info.attach=attach}
-      expect(calls).toBe(7);
+      expect(calls).toBe(9);
       expect(getters).toBe(0);
       const payload='雪'.repeat(300000), compressed=gzipSync(payload);
       let hits=0;
@@ -201,4 +228,83 @@ test('a failed later generation preserves the first report without delivering it
   assert.match(run(script,{HARNESS_ALLURE_DELIVERY:second}), /test outcomes are unchanged/);
   assert.deepEqual(readFileSync(current), bytes);
   assert.equal(existsSync(join(root,second,'index.html')), false);
+});
+
+test('simultaneous same-spec runs keep native files, steps, and Allure attachments with their producer', async t => {
+  const {root,example}=consumer(t,"[['list']]");
+  for(const file of ['playwright.config.ts','global-setup.ts']) cpSync(join(example,file),join(root,file));
+  writeFileSync(join(root,'tests/Evidence.spec.ts'),`
+    import {test,expect} from '@playwright/test';
+    import {writeFileSync,existsSync} from 'node:fs';
+    import {expectToBe} from '../src/utils/Expects';
+    import {ApiActions} from '../src/utils/ApiActions';
+    import {DbActions} from '../src/utils/DbActions';
+    test('same spec',async({},info)=>{
+      const owner=process.env.SAMPLE_OWNER;
+      const path=info.outputPath('sample.txt');
+      writeFileSync(path,owner);
+      writeFileSync(owner+'.ready','');
+      await expect.poll(()=>existsSync(process.env.PEER+'.ready'),{timeout:20000}).toBe(true);
+      await info.attach('Sample',{path,contentType:'text/plain'});
+      expectToBe('the user password',owner,owner);
+      expectToBe('the customer’s OTP',owner,owner);
+      expectToBe('the status code',42,42);
+      const network=new Error('Synthetic transport unavailable');
+      const driver=new Error('Synthetic query unavailable');
+      let requests=0,queries=0;
+      const api=new ApiActions({fetch:async()=>{requests++;throw network}});
+      const db=new DbActions({name:'Orders'});
+      db.pool={connected:true,request:()=>({query:async()=>{queries++;throw driver}})};
+      expect(await api.get('/order').catch(e=>e===network)).toBe(true);
+      expect(await db.query('select @id').catch(e=>e===driver)).toBe(true);
+      expect([requests,queries]).toEqual([1,1]);
+    });`);
+  const owners=['synthetic-left','synthetic-right'];
+  const paths=owners.map(()=> 'reports/delivery-'+randomUUID());
+  await Promise.all(owners.map(async (owner,i)=>{
+    const delivery=paths[i];
+    const {stdout}=await promisify(execFile)(process.execPath,[join(example,'node_modules/@playwright/test/cli.js'),'test','--retries=0'],{
+      cwd:root,timeout:90000,env:{...process.env,CI:'1',HARNESS_ALLURE_DELIVERY:delivery,DATA_SENSITIVITY:i?'high':'moderate',
+        SAMPLE_OWNER:owner,PEER:owners[1-i],EXPECT_CONSOLE_LOGS:'true',PW_TEST_HTML_REPORT_OPEN:'never',PLAYWRIGHT_HTML_OUTPUT_DIR:join(root,delivery+'-html')}});
+    assert(!stdout.includes(owner));
+    assert.match(stdout,/the user password to be "\*\*\*"/);
+    assert.match(stdout,/the customer’s OTP to be "\*\*\*"/);
+    assert.match(stdout,/the status code to be 42/);
+    assert(existsSync(join(root,delivery,'index.html')));
+    assert(existsSync(join(root,delivery+'-html/index.html')));
+    const report=JSON.parse(readFileSync(join(root,delivery+'-json/test-results.json'),'utf8'));
+    const result=report.suites[0].specs[0].tests[0].results[0];
+    const sample=result.attachments.find(item=>item.name==='Sample');
+    assert(sample.path.includes(delivery.split('/')[1]+'-results'));
+    assert.equal(readFileSync(sample.path,'utf8'),owner);
+  }));
+  const raw=join(root,'reports/allure-results');
+  const found=readdirSync(raw).map(id=>{
+    const folder=join(raw,id);
+    const result=JSON.parse(readFileSync(join(folder,readdirSync(folder).find(f=>f.endsWith('-result.json'))),'utf8'));
+    const steps=result.steps;
+    assert.equal(result.status,'passed');
+    assert.match(steps.find(s=>s.name==='GET /order').statusDetails.message,/Synthetic transport unavailable/);
+    assert.match(steps.find(s=>s.name.startsWith('DB QUERY')).statusDetails.message,/Synthetic query unavailable/);
+    assert(steps.some(s=>s.name.includes('the user password to be "***"')));
+    const sample=[...result.attachments,...steps.flatMap(s=>s.attachments)].find(item=>item.name==='Sample');
+    return readFileSync(join(folder,sample.source),'utf8');
+  });
+  assert.deepEqual(found.sort(),owners);
+});
+
+test('mixed reporter versions withhold unverifiable delivery and retain native pass',t=>{
+  const {root,run}=consumer(t,"[['./src/utils/AllureReport.ts']]");
+  const delivery='reports/delivery-'+randomUUID();
+  const env={HARNESS_ALLURE_DELIVERY:delivery};
+  const script="import {test} from '@playwright/test';test('original',async()=>{});";
+  // Prior copied reporter calls the three-argument interface.
+  assert.throws(()=>captureAllureResults({projectRoot:root},'reports/mixed','reports/allure-results'),/producer association/);
+  // Older installed package has no attempt-verification capability.
+  const link=join(root,'node_modules/playwright-pom-harness');
+  renameSync(link,link+'-installed');
+  mkdirSync(join(link,'scripts/lib/reporting'),{recursive:true});
+  writeFileSync(join(link,'scripts/lib/reporting/allure.mjs'),"export function reserveAllureReport(){throw Error('old helper')}");
+  assert.match(run(script,env),/test outcomes are unchanged/);
+  assert(!existsSync(join(root,delivery,'index.html')));
 });

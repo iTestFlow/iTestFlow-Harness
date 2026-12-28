@@ -177,6 +177,7 @@ test('network context retains observations without exposing path values or decid
   assert(!JSON.stringify(entries).includes('hidden'));
   assert(entries.every(e => !('cause' in e || 'effect' in e)));
   assert.deepEqual(diagnosticDelta('requests',reply,state).entries, []);
+  assert(!JSON.stringify(diagnosticDelta('console',{result:'[ERROR] hidden@example.invalid'},{})).includes('hidden'));
   const log = diagnosticDelta('console',{result:'[ERROR] https://app.test/refresh_token/hidden accessToken=hidden Bearer hidden'},{});
   assert(!JSON.stringify(log.entries).includes('hidden'));
   for (const message of ['GET token/hidden','GET /password/hidden','../token/hidden','failed:/token/hidden',"/orders?"+['password',"x'hidden"].join('=')+'&x=2', 'Card Number: hidden', 'API Key: hidden']) {

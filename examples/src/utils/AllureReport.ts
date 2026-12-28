@@ -110,6 +110,7 @@ export default class AllureReport extends AllureReporter {
     try {
       await super.onExit();
       const helper = await import(pathToFileURL(require.resolve('playwright-pom-harness/scripts/lib/reporting/allure.mjs')).href);
+      if (helper.verifiesAllureAttempts !== true) throw new Error('Update the installed Harness before reporting.');
       const roots = {projectRoot: process.cwd()};
       const results = this.options.resultsDir!;
       const run = helper.reserveAllureReport(roots, {historyRoot: process.env.HARNESS_ALLURE_HISTORY ?? allureConfig.historyDir});

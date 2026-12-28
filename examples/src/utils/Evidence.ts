@@ -72,6 +72,9 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
       const prefix = clean.slice(Math.max(0, field.index! - 64), field.index).match(/(?:[a-z]+ ){1,3}$/i)?.[0] ?? '';
       if (!sensitive(key, level) && !prefix.trim().split(' ').some((_, i, words) => sensitive(words.slice(i).join('') + key, level))) continue;
       const start = field.index! + field[0].length;
+      // Preserve parameter references in protected SQL, including a following WHERE clause.
+      if (clean[start] === '@' && /\b(?:SELECT|UPDATE|DELETE|INSERT|EXEC)\b/i.test(clean.slice(0, 160)) &&
+          /^@[a-z_]\w*(?=\s|,|;|\)|$)/i.test(clean.slice(start, start + 130))) continue;
       if (clean[start] === '[' || clean[start] === '{') return '<omitted: embedded sensitive collection>';
       if (clean.startsWith('***&', start) && /[?&]/.test(clean[field.index! - 1])) continue;
       scalar.lastIndex = start;
@@ -193,12 +196,8 @@ export async function attach(info: TestInfo, name: string, value: unknown, limit
     const truncated = text.length > limit;
     const body = truncated ? text.slice(0, Math.max(0, limit)).replace(/[\uD800-\uDBFF]$/, '') +
       '\n…[truncated ' + (text.length - limit) + ' of ' + text.length + ' chars]' : text;
-    const remaining = budget(info);
-    if (!(remaining > 0)) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      info.attach(name, { body, contentType: truncated ? 'text/plain' : 'application/json' }),
-      new Promise<void>(done => { timer = setTimeout(done, remaining); }),
-    ]).finally(() => clearTimeout(timer));
+    // Playwright associates a body attachment synchronously and completes it in a
+    // microtask. There is no cancellation API. Never detach an admitted write.
+    if (eligible(info)) await info.attach(name, {body, contentType: truncated ? 'text/plain' : 'application/json'});
   } catch { warn?.(); }
 }
