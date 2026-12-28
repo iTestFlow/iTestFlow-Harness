@@ -131,19 +131,26 @@ export class ApiActions {
     let rejected: Promise<string> | undefined;
     const path = endpoint(url);
     const attempt = async (number: 1 | 2) => {
-      const title = label + ' ' + path + (number === 2 ? ' (401 recovery)' : '');
-      const run = async () => {
-        let submitted, timestamp, query;
-        const order: string[] = [];
-        const known: string[] = [];
-        if (info && eligible(info)) {
-          try {
-            timestamp = new Date().toISOString();
-            const redact = sensitivity() !== 'off';
-            if (!customParams) query = requestQuery(url, options.params, known, order);
-            submitted = requestBody(options, redact, known);
-          } catch { reportWarning(); }
+      const known: string[] = [];
+      let submitted: unknown, timestamp: string | undefined, query: unknown;
+      const order: string[] = [];
+      try {
+        // Reuse the dispatch snapshot. Never acquire a token just to label a step.
+        const level = sensitivity();
+        for (const key in options.headers) {
+          if (known.length >= 32) break;
+          const value = options.headers[key];
+          if (typeof value === 'string' && value.length <= 4096 && sensitive(key, level))
+            known.push(value.replace(/^(Bearer|Basic) /i, ''));
         }
+        if (info && eligible(info)) {
+          timestamp = new Date().toISOString();
+          if (!customParams) query = requestQuery(url, options.params, known, order);
+          submitted = requestBody(options, level !== 'off', known);
+        }
+      } catch { reportWarning(); }
+      const title = label + ' ' + safeText(path, sensitivity(), known) + (number === 2 ? ' (401 recovery)' : '');
+      const run = async () => {
         let started: number | undefined;
         try { started = performance.now(); } catch { /* Timing is optional. */ }
         let status: number | undefined;
@@ -159,6 +166,7 @@ export class ApiActions {
             const token = await generation;
             if (rejected) this.refreshByGeneration.delete(rejected);
             options.headers = { ...options.headers, authorization: 'Bearer ' + token };
+            if (typeof token === 'string' && token.length <= 4096) known.unshift(token);
           }
           options.signal?.throwIfAborted();
           // Native serialization can replace or delete a getter on its first read.
@@ -202,15 +210,12 @@ export class ApiActions {
             let category: string | undefined;
             try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
             try {
-              if (!response) Logger.error('API', title + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
-              else if (this.shouldConsoleLog()) Logger.info('API', title + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
+              const logTitle = safeText(title, sensitivity(), known);
+              if (!response) Logger.error('API', logTitle + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
+              else if (this.shouldConsoleLog()) Logger.info('API', logTitle + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
             } catch { /* Still attempt the attachment. */ }
             if (info && eligible(info)) {
               const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-              for (const [key, value] of Object.entries(options.headers)) {
-                if (sensitive(key) && typeof value === 'string' && value.length <= 4096)
-                  known.push(value.replace(/^(Bearer|Basic) /i, ''));
-              }
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
                 endpoint: safeText(path, sensitivity(), known), query: reportValue(query, sensitivity(), known), queryOrder: order.length ? order : undefined, auth,
@@ -321,7 +326,7 @@ function failureMessage(error: unknown): string | undefined {
 }
 
 function failureCategory(error: unknown, message?: string): string | undefined {
-  if (!(error instanceof Error)) return undefined;
+  if (!types.isNativeError(error)) return undefined;
   const name = own(error, 'name');
   if (name === 'AbortError' || name === 'TimeoutError') return name;
   const code = own(error, 'code');

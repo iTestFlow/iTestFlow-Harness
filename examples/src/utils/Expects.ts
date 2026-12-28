@@ -40,7 +40,12 @@ import { Logger } from './Logger.js';
 function fmt(value: unknown, subject = ''): string {
   try {
     if (sensitive(subject.replace(/^the /i, ''))) return formatCopy(reportValue(value, undefined, [], true));
-    if (types.isRegExp(value)) return RegExp.prototype.toString.call(value);
+    if (types.isRegExp(value)) {
+      // RegExp.toString reads source and flags through the instance.
+      if (Object.getPrototypeOf(value) !== RegExp.prototype || Object.getOwnPropertyNames(value).some(key => key !== 'lastIndex'))
+        return '<custom regex>';
+      return RegExp.prototype.toString.call(value);
+    }
     return formatCopy(reportValue(value));
   } catch { return '<unavailable>'; }
 }

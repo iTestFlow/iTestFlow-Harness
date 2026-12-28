@@ -151,6 +151,25 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(calls.length, 1);
   });
 
+  await t.test('step and console protect caller credentials without probing thrown proxies', async t => {
+    const titles = [], lines = [];
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async()=>{}}));
+    t.mock.method(runner,'step',(title,body)=>{titles.push(title); return body();});
+    t.mock.method(Logger,'info',(_,line)=>lines.push(line));
+    const {api,calls}=sequence([response(200)],{consoleLogs:true});
+    await api.get('/orders/known-marker',{headers:{authorization:'Bearer known-marker'}});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].url,'/orders/known-marker');
+    assert.deepEqual(titles,['GET /orders/***']);
+    assert(lines[0].includes('/orders/***') && !lines[0].includes('known-marker'));
+    let traps=0;
+    const failure=new Proxy({}, {getPrototypeOf(){traps++;return null;}});
+    const failing=new ApiActions({fetch:async()=>{throw failure;}});
+    const caught=await failing.get('/probe').catch(error=>error===failure);
+    assert.equal(caught,true);
+    assert.equal(traps,0);
+  });
+
   await t.test('destination guards report only the unsent error without inspecting rejected data', async t => {
     const errors = [], lines = [];
     t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => errors.push([name, JSON.parse(o.body)])}));

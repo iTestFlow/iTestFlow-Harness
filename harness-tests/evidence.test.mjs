@@ -35,6 +35,7 @@ test('policy, native pixels, bounded data, original outcomes and optional report
     import {DbActions} from '../src/utils/DbActions';
     import {gzipSync} from 'node:zlib';
     import {Readable} from 'node:stream';
+    import {expectToBe} from '../src/utils/Expects';
     import {createServer} from 'node:http';
     test('protected copies',async({page,request},info)=>{
       expect(sensitivity('invalid','off')).toBe('moderate');
@@ -47,6 +48,10 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       const sparse=[];
       sparse[4096]=1;
       expect(JSON.stringify(reportValue(Array(100).fill(sparse))).length).toBeLessThan(10000);
+      let regexReads=0;
+      const customized=Object.defineProperty(/example/,'source',{get(){regexReads++;return 'example'}});
+      expectToBe('the pattern',customized,customized);
+      expect(regexReads).toBe(0);
       const stream=new Readable({objectMode:true,read(){throw Error('unexpected read')}});
       stream.push('stream-private');
       stream.push(null);
