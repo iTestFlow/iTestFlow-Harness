@@ -168,3 +168,13 @@ test('D8: recovered acknowledgement must match operation and exact request finge
   assert.equal(acknowledgedId({projectRoot: root}, receipt, 'upload-attachment', 'attachmentId', 'unknown'), undefined);
   assert.equal(acknowledgedId({projectRoot: root}, receipt, 'create-bug', 'attachmentId', 'one'), undefined);
 });
+
+test('network context retains observations without exposing path values or deciding business effects', () => {
+  const reply = {result: '1. [GET] https://app.test/users/example?private=hidden => [401]\n2. [POST] https://app.test/submit/token/hidden => [503]\n3. [GET] https://other.test/items/123 => [FAILED]'};
+  const state = {}, {entries} = diagnosticDelta('requests',reply,state);
+  assert.deepEqual(entries.map(e => [e.method,e.path,e.status]), [['GET','/users/***',401],['POST','/submit/token/***',503],['GET','/items/***','FAILED']]);
+  assert.equal(entries[2].origin, 'https://other.test');
+  assert(!JSON.stringify(entries).includes('hidden'));
+  assert(entries.every(e => !('cause' in e || 'effect' in e)));
+  assert.deepEqual(diagnosticDelta('requests',reply,state).entries, []);
+});

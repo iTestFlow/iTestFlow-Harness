@@ -1,3 +1,4 @@
+import { budget as remainingBudget, safeText, sensitivity } from './Evidence.js';
 import { test, type Locator, type Page } from '@playwright/test';
 import type { ScreenshotSettings } from '../config/reporting.js';
 import { annotateScreenshot, type Box } from './ScreenshotImage.js';
@@ -55,6 +56,7 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
   failed: boolean, target?: Locator, collection = false): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    title = safeText(title);
     const info = test.info();
     const settings: ScreenshotSettings | undefined = info.project.metadata.screenshots ?? info.config.metadata.screenshots;
     if (!settings || (!failed && (settings.mode === 'only-on-failure' || (kind === 'Action' && settings.mode === 'on-expect')))) return;
@@ -64,8 +66,7 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
     const affected = target ?? (kind === 'Action' && isLocator ? receiver : undefined);
     // TestInfo exposes the configured timeout but only its pinned runner exposes the start time.
     // Reserve time to return the action result or rethrow its original error.
-    const started = (info as typeof info & {_startWallTime?: number})._startWallTime;
-    const budget = info.timeout ? Math.min(5000, (started ?? 0) + info.timeout - Date.now() - 250) : 5000;
+    const budget = remainingBudget(info);
     if (budget <= 0) return;
     const deadline = performance.now() + budget;
     const capture = async () => {
@@ -74,7 +75,16 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
       const before = highlight ? await visibleTargets(highlight, fullPage, collection) : undefined;
       const remaining = Math.ceil(deadline - performance.now());
       if (remaining <= 0) return;
-      let bytes = await page.screenshot({fullPage, scale: 'css', timeout: remaining});
+      const level = sensitivity();
+      const selectors = ['input[type=password]', '[autocomplete~=current-password]', '[autocomplete~=new-password]',
+        '[autocomplete~=one-time-code]', '[autocomplete~=cc-number]', '[autocomplete~=cc-csc]',
+        'input[name=otp i]', 'input[name=cvv i]', 'input[name=cardNumber i]', 'input[name=password i]'];
+      if (level === 'high') selectors.push('input[type=email]', 'input[type=tel]', '[autocomplete~=email]',
+        '[autocomplete~=tel]', '[autocomplete~=name]', '[autocomplete~=given-name]', '[autocomplete~=family-name]',
+        '[autocomplete~=street-address]', '[autocomplete~=bday]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]');
+      const mask = level === 'off' ? [] : page.frames().map(frame => frame.locator(selectors.join(',')));
+      let bytes = await page.screenshot({fullPage, scale: 'css', timeout: remaining, mask});
+      if (bytes.length > 16_000_000 || bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 16_000_000) return;
       if (performance.now() >= deadline) return;
       if (failed && settings.annotated) {
         const after = before?.boxes.length && highlight ? await visibleTargets(highlight, fullPage, collection) : undefined;

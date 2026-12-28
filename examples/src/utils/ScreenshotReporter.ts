@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { sensitivity } from './Evidence.js';
+import { statSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Reporter, TestCase, TestResult } from '@playwright/test/reporter';
 import { annotateScreenshot } from './ScreenshotImage.js';
@@ -12,11 +13,12 @@ export default class ScreenshotReporter implements Reporter {
 
   onTestEnd(test: TestCase, result: TestResult): void {
     const settings = test.parent.project()?.metadata.screenshots ?? this.config.metadata.screenshots;
-    if (!settings?.annotated) return;
+    if (!settings?.annotated || sensitivity() !== 'off') return;
     for (const image of result.attachments) {
       if (image.name !== 'screenshot' || image.contentType !== 'image/png' || !image.path ||
           !/^test-failed-\d+\.png$/.test(basename(image.path))) continue;
       try {
+        if (statSync(image.path).size > 16_000_000) continue;
         const original = readFileSync(image.path);
         const annotated = annotateScreenshot(original, 'End of test · Test failed', this.config.configFile);
         if (annotated === original) continue;

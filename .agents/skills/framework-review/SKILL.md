@@ -5,6 +5,8 @@ description: "Use to review framework changes against the skill-library conventi
 
 # Framework Review (Conventions Verdict)
 
+For diagnosis, start with authorized compact facts. Retrieve one verified artifact only for a specific gap or mandatory check. Follow [evidence boundaries](../../../docs/reporting.md#protected-evidence) before disclosure. Off grants no access.
+
 For UI changes flag business replay, stale confirmations, redundant waits and bypassed ui.goto defaults on new starter pages. See [UI migration](../../../docs/reference/ui-readiness.md).
 
 Use the shared [tracker provider contract](../../../docs/tracker-providers.md) for

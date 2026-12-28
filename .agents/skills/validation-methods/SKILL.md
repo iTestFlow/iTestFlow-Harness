@@ -5,6 +5,8 @@ description: "Use when writing, naming, reviewing, or refactoring a validation m
 
 # Validation Methods
 
+When adopting or reviewing reporting, follow [global sensitivity and manual v6 adoption](../../../docs/reporting.md#protected-evidence). Keep business calls free of local sensitivity flags.
+
 Resolve this skill to its real path before following references. Read the
 [package and consumer boundaries](../ROOTS.md); mutable state belongs to the consumer.
 

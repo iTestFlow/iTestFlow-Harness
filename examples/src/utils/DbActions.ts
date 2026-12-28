@@ -1,3 +1,4 @@
+import { attach, eligible, own, reportValue, safeText, sensitivity } from './Evidence.js';
 import { test, type TestInfo } from '@playwright/test';
 import * as sql from 'mssql';
 import { loggingDefaults } from '../config/logging.js';
@@ -34,8 +35,6 @@ export interface DBActionsOptions {
   consoleLogs?: boolean;
   /** Max characters of any attached payload before truncation. Default 50000. */
   maxBodyLength?: number;
-  /** Set false to disable redaction of credential-like param names / row keys in report attachments. Default true. */
-  redact?: boolean;
 }
 
 /** Pass { type, value } as a param to force an explicit sql type (e.g. { type: sql.DateTime2, value: d }). */
@@ -71,12 +70,16 @@ interface DbQueryLog {
   recordsetCount?: number;
   rows?: unknown;
   durationMs: number;
-  error?: { message: string; code?: string; phase: 'connect' | 'query' | 'close'; stack?: string };
+  error?: { message: string; code?: string; phase: 'connect' | 'query' | 'close' };
 }
 
-const REDACTED_KEYS = new Set([
-  'password', 'token', 'access_token', 'refresh_token', 'client_secret', 'secret', 'apikey', 'api_key',
-]);
+function sqlEvidence(text: string): string {
+  if (text.length > 50000) return '<SQL omitted: evidence limit>';
+  if (sensitivity() === 'off') return text;
+  if (/--|\/\*|["\x60]/.test(text)) return '<SQL omitted: unsupported quoting or comments>';
+  const statement = text.replace(/'(?:''|[^'])*'/g, "'***'").replace(/\b\d+(?:\.\d+)?\b/g, '***');
+  return statement.replaceAll("'***'", '').includes("'") ? '<SQL omitted: incomplete literal>' : safeText(statement);
+}
 
 /**
  * Logging facade over an mssql ConnectionPool — the database sibling of ApiActions.
@@ -133,7 +136,7 @@ export class DbActions {
     this.pool = undefined;
     if (!pool) return;
 
-    return this.dispatch(`DB CLOSE ${this.label()} (${this.serverLabel()}/${this.config.database})`, async attach => {
+    return this.dispatch(`DB CLOSE ${this.label()}`, async attach => {
       const timestamp = new Date().toISOString();
       const start = Date.now();
       let failure: { cause: unknown } | undefined;
@@ -151,9 +154,16 @@ export class DbActions {
 
   /** Routes an operation through a named `test.step` when inside a test; runs it plainly otherwise. */
   private async dispatch<R>(title: string, fn: (attach: boolean) => Promise<R>): Promise<R> {
-    const inTest = this.currentTestInfo() !== undefined;
-    if (!inTest) return fn(false);
-    return test.step(title, () => fn(true));
+    const info = this.currentTestInfo();
+    if (!info) return fn(false);
+    let work: Promise<R> | undefined;
+    const once = () => work ??= fn(eligible(info));
+    try {
+      await test.step(safeText(title), async () => {
+        try { await once(); } catch { throw new Error('Database operation failed'); }
+      });
+    } catch { /* Return or throw the original outcome even if the reporter failed. */ }
+    return once();
   }
 
   /** Runs the query, measures duration, builds the log entry, reports it, then returns the result or rethrows. */
@@ -176,15 +186,18 @@ export class DbActions {
     const durationMs = Date.now() - start;
 
     const entry = this.baseEntry('QUERY', timestamp, durationMs);
-    entry.sql = queryText;
-    entry.params = this.redactParams(params);
-    if (result) {
-      entry.rowCount = result.recordset?.length ?? 0;
-      entry.rowsAffected = result.rowsAffected;
-      entry.recordsetCount = result.recordsets.length;
-      entry.rows = this.redactDeep(
-        result.recordsets.length > 1 ? (result.recordsets as T[][]).map(rs => [...rs]) : [...(result.recordset ?? [])],
-      );
+    if (result) entry.rowCount = result.recordset?.length ?? 0;
+    const context = attach && this.currentTestInfo();
+    if (context && eligible(context)) {
+      try {
+        entry.sql = sqlEvidence(queryText);
+        entry.params = reportValue(params) as DbQueryLog['params'];
+        if (result) {
+          entry.rowsAffected = reportValue(result.rowsAffected) as number[];
+          entry.recordsetCount = result.recordsets.length;
+          entry.rows = reportValue(result.recordsets.length > 1 ? result.recordsets : result.recordset);
+        }
+      } catch { entry.rows = '<results unavailable>'; }
     }
     if (failure) entry.error = this.toErrorInfo(failure.cause, phase);
 
@@ -213,7 +226,7 @@ export class DbActions {
 
   /** Opens the pool inside its own 'DB CONNECT' step and reports the outcome. */
   private async openPool(): Promise<sql.ConnectionPool> {
-    return this.dispatch(`DB CONNECT ${this.label()} (${this.serverLabel()}/${this.config.database})`, async attach => {
+    return this.dispatch(`DB CONNECT ${this.label()}`, async attach => {
       const timestamp = new Date().toISOString();
       const start = Date.now();
       let pool: sql.ConnectionPool | undefined;
@@ -268,7 +281,7 @@ export class DbActions {
   /** Best-effort reporting — must never throw, so it can never mask the operation's own outcome. */
   private async report(entry: DbQueryLog, attach: boolean): Promise<void> {
     const operation = entry.operation[0] + entry.operation.slice(1).toLowerCase();
-    const databaseLabel = this.config.name || entry.database;
+    const databaseLabel = entry.db;
     const timing = databaseLabel ? `(${databaseLabel}, ${entry.durationMs} ms)` : `(${entry.durationMs} ms)`;
     try {
       if (entry.error) {
@@ -313,7 +326,7 @@ export class DbActions {
             timestamp: entry.timestamp,
             server: entry.server,
             database: entry.database,
-            user: this.config.user,
+            user: sensitivity() === 'off' ? this.config.user : '***',
             durationMs: entry.durationMs,
           });
         } else {
@@ -333,67 +346,9 @@ export class DbActions {
 
   /** Attaches a payload as pretty-printed JSON to the current step (text/plain when truncated). */
   private async attachJson(name: string, payload: unknown): Promise<void> {
-    const { text, truncated } = this.clip(this.safeStringify(payload, 2));
-    await test.info().attach(name, {
-      body: text,
-      contentType: truncated ? 'text/plain' : 'application/json',
-    });
+    await attach(test.info(), name, payload, this.maxBodyLength);
   }
 
-  /** Masks credential-like param names with `***` and summarizes typed params as '<TypeName> value'. */
-  private redactParams(params?: DBParams): Record<string, unknown> | undefined {
-    if (!params) return undefined;
-    return Object.fromEntries(
-      Object.entries(params).map(([name, raw]) => {
-        const value = raw !== null && typeof raw === 'object' && 'type' in raw && 'value' in raw
-          ? (raw as DBTypedParam).value
-          : raw;
-        if (this.options.redact !== false && REDACTED_KEYS.has(name.toLowerCase())) return [name, '***'];
-        return [name, this.redactDeep(value)];
-      }),
-    );
-  }
-
-  /** Recursively masks secret-like keys (password, token, ...) in plain objects/arrays, up to 6 levels deep. */
-  private redactDeep(value: unknown, depth = 0): unknown {
-    if (this.options.redact === false || value === null || typeof value !== 'object' || depth > 6) return value;
-    if (Array.isArray(value)) return value.map(v => this.redactDeep(v, depth + 1));
-    if (Object.getPrototypeOf(value) !== Object.prototype) return value;
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([k, v]) =>
-        [k, REDACTED_KEYS.has(k.toLowerCase()) ? '***' : this.redactDeep(v, depth + 1)],
-      ),
-    );
-  }
-
-  /** JSON.stringify that never throws — handles circular references, BigInt, and Buffers. */
-  private safeStringify(value: unknown, indent = 0): string {
-    const seen = new WeakSet<object>();
-    try {
-      return JSON.stringify(value, (_key, val) => {
-        if (typeof val === 'bigint') return val.toString();
-        if (Buffer.isBuffer(val)) return `<Buffer ${val.length} bytes>`;
-        if (typeof val === 'object' && val !== null) {
-          if (seen.has(val)) return '<circular>';
-          seen.add(val);
-        }
-        return val;
-      }, indent) ?? String(value);
-    } catch (err) {
-      return `<unserializable: ${err instanceof Error ? err.message : String(err)}>`;
-    }
-  }
-
-  /** Caps a string at maxBodyLength, appending a note with how much was cut. */
-  private clip(text: string): { text: string; truncated: boolean } {
-    if (text.length <= this.maxBodyLength) return { text, truncated: false };
-    return {
-      text: `${text.slice(0, this.maxBodyLength)}\n…[truncated ${text.length - this.maxBodyLength} of ${text.length} chars]`,
-      truncated: true,
-    };
-  }
-
-  /** The constructor option, environment and project metadata can override the file default, in that order. */
   private shouldConsoleLog(): boolean {
     if (this.options.consoleLogs !== undefined) return this.options.consoleLogs;
     if (process.env.DB_CONSOLE_LOGS) return process.env.DB_CONSOLE_LOGS === 'true';
@@ -406,26 +361,29 @@ export class DbActions {
       timestamp,
       operation,
       db: this.label(),
-      server: this.serverLabel(),
-      database: this.config.database,
+      server: sensitivity() === 'off' ? this.serverLabel() : '***',
+      database: sensitivity() === 'off' ? this.config.database : '***',
       rowCount: null,
       durationMs,
     };
   }
 
   private toErrorInfo(failure: unknown, phase: 'connect' | 'query' | 'close'): NonNullable<DbQueryLog['error']> {
+    const message = typeof failure === 'string' ? failure : own(failure, 'message');
+    const code = own(failure, 'code');
+    const known = ['password','server','user'].map(key => own(this.config, key)).filter((item): item is string => typeof item === 'string');
     return {
-      message: failure instanceof Error ? failure.message : String(failure),
-      code: (failure as { code?: string })?.code,
+      message: typeof message === 'string' ? safeText(message, sensitivity(), known) : '<driver message unavailable>',
+      code: typeof code === 'string' ? safeText(code, sensitivity(), known) : undefined,
       phase,
-      stack: failure instanceof Error ? failure.stack : undefined,
     };
   }
 
   /** Display label for steps: config.name when set, otherwise 'server:port/database'. */
   private label(asPrefix = false): string {
-    const label = this.config.name ?? `${this.serverLabel()}/${this.config.database}`;
-    return asPrefix ? (this.config.name ? `[${this.config.name}] ` : '') : label;
+    const name = own(this.config, 'name');
+    const label = typeof name === 'string' && name ? safeText(name) : 'database';
+    return asPrefix ? (name ? '[' + label + '] ' : '') : label;
   }
 
   private serverLabel(): string {
@@ -434,7 +392,7 @@ export class DbActions {
 
   /** Collapses whitespace and caps the query text for use in step titles. */
   private stepTitle(queryText: string): string {
-    const collapsed = queryText.replace(/\s+/g, ' ').trim();
+    const collapsed = sqlEvidence(queryText).replace(/\s+/g, ' ').trim();
     return collapsed.length > 80 ? `${collapsed.slice(0, 80)}…` : collapsed;
   }
 

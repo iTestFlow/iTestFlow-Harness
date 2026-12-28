@@ -50,7 +50,10 @@ steps:
   - script: npx --no pom-harness check-conventions
     displayName: Check POM conventions
 
-  - script: CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
+  - script: |
+      export HARNESS_ALLURE_DELIVERY="reports/delivery-$(node -p 'crypto.randomUUID()')"
+      echo "##vso[task.setvariable variable=harnessDelivery]$HARNESS_ALLURE_DELIVERY"
+      CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
     displayName: Run Playwright specs
     # Keep the failed step failed; condition: always() below still publishes reports.
     # env:                # uncomment with the variable group (secrets need explicit mapping)
@@ -94,9 +97,14 @@ steps:
     condition: and(always(), eq(variables['harnessHTMLPending'], 'True'))
     displayName: Publish HTML report
 
-  - publish: reports/allure-report/index.html
+  - bash: |
+      if [[ -f "$HARNESSDELIVERY/index.html" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=deliveryReady]true"
+      fi
+    condition: always()
+  - publish: $(harnessDelivery)/index.html
     artifact: allure-report
-    condition: and(always(), eq(variables['harnessAllurePending'], 'True'))
+    condition: and(always(), eq(variables['deliveryReady'], 'true'), eq(variables['harnessAllurePending'], 'True'))
     displayName: Publish current Allure report
 
   - publish: ctrf

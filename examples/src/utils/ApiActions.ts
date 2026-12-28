@@ -1,3 +1,4 @@
+import { attach, budget, eligible, inputLimit, own, reportValue, safeText, sensitive, sensitivity } from './Evidence.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { STATUS_CODES } from 'node:http';
 import { ReadStream } from 'node:fs';
@@ -16,8 +17,6 @@ export interface ApiActionsOptions {
   bearerTokenProvider?: () => Promise<string>;
   /** Maximum characters per serialized attachment before truncation. Default 50000. */
   maxBodyLength?: number;
-  /** Set false to disable credential masking in attachments. */
-  redact?: boolean;
   /** Replace the response body with *** without reading it. */
   redactResponseBody?: boolean;
 }
@@ -92,9 +91,9 @@ export class ApiActions {
     const rejectPreparation = async (error: unknown): Promise<never> => {
       try { Logger.error('API', label + ' API ' + operationId); } catch { /* Still attach. */ }
       try {
-        if (info) await attach(info, 'Request error', {
-          operationId, attempt: 1, message: failureMessage(error), diagnostic: 'The business request was not sent.',
-        }, this.options.maxBodyLength ?? 50_000);
+        if (info && eligible(info)) await attach(info, 'Request error', {
+          operationId, attempt: 1, message: safeText(failureMessage(error) ?? ''), diagnostic: 'The business request was not sent.',
+        }, this.options.maxBodyLength ?? 50_000, reportWarning);
       } catch { reportWarning(); }
       throw error;
     };
@@ -135,11 +134,11 @@ export class ApiActions {
       const title = label + ' ' + path + (number === 2 ? ' (401 recovery)' : '');
       const run = async () => {
         let submitted, timestamp, query;
-        if (info) {
+        if (info && eligible(info)) {
           try {
             timestamp = new Date().toISOString();
-            const redact = this.options.redact !== false;
-            if (!customParams) query = requestQuery(url, options.params, redact);
+            const redact = sensitivity() !== 'off';
+            if (!customParams) query = requestQuery(url, options.params);
             submitted = requestBody(options, redact);
           } catch { reportWarning(); }
         }
@@ -204,12 +203,13 @@ export class ApiActions {
               if (!response) Logger.error('API', title + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
               else if (this.shouldConsoleLog()) Logger.info('API', title + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
             } catch { /* Still attempt the attachment. */ }
-            if (info) {
+            if (info && eligible(info)) {
               const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-              const redact = this.options.redact !== false;
+              const known = Object.entries(options.headers).filter(([key]) => sensitive(key))
+                .map(([, value]) => value.replace(/^(Bearer|Basic) /i, ''));
               const limit = this.options.maxBodyLength ?? 50_000;
               await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
-                endpoint: path, query, auth, headers: reportHeaders(options.headers, redact), body: submitted }, limit);
+                endpoint: path, query, auth, headers: reportHeaders(options.headers), body: submitted }, limit, reportWarning);
               const result = { operationId, attempt: number, status, durationMs, authentication };
               if (response) {
                 let headers = {}, returnedEndpoint;
@@ -219,12 +219,12 @@ export class ApiActions {
                 } catch { /* Partial native metadata. */ }
                 const statusText = status && STATUS_CODES[status];
                 await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
-                  headers: reportHeaders(headers, redact) }, limit);
-                await attach(info, 'Response body', await responseBody(response, headers, this.options), limit);
+                  headers: reportHeaders(headers) }, limit, reportWarning);
+                await attach(info, 'Response body', await responseBody(response, headers, this.options, info, known), limit, reportWarning);
               } else {
                 const diagnostic = dispatched ? undefined : number === 1
                   ? 'The business request was not sent.' : 'This attempt was not sent.';
-                await attach(info, 'Request error', { ...result, category, message, diagnostic }, limit);
+                await attach(info, 'Request error', { ...result, category, message: message && safeText(message, sensitivity(), known), diagnostic }, limit, reportWarning);
               }
             }
           } catch {
@@ -310,17 +310,17 @@ function providerOrigin(url: string): string {
 // Keep native call logs in the attachment only. Never serialize the thrown object.
 function failureMessage(error: unknown): string | undefined {
   try {
-    const message = typeof error === 'string' ? error : (error as { message?: unknown } | null)?.message;
+    const message = typeof error === 'string' ? error : own(error, 'message');
     return typeof message === 'string' ? message : undefined;
   } catch { return undefined; }
 }
 
 function failureCategory(error: unknown, message?: string): string | undefined {
   if (!(error instanceof Error)) return undefined;
-  const name = error.name;
+  const name = own(error, 'name');
   if (name === 'AbortError' || name === 'TimeoutError') return name;
-  const code = (error as NodeJS.ErrnoException).code;
-  if (code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
+  const code = own(error, 'code');
+  if (typeof code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
   if (typeof message !== 'string') return undefined;
   if (message.startsWith('apiRequestContext.fetch: socket hang up')) return 'ECONNRESET';
   return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1];
@@ -328,15 +328,6 @@ function failureCategory(error: unknown, message?: string): string | undefined {
 
 function reportWarning(): void {
   try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
-}
-
-async function attach(info: TestInfo, name: string, value: unknown, limit: number): Promise<void> {
-  try {
-    const text = JSON.stringify(value, null, 2);
-    const truncated = text.length > limit;
-    const body = truncated ? text.slice(0, limit) + '\n…[truncated ' + (text.length - limit) + ' of ' + text.length + ' chars]' : text;
-    await info.attach(name, { body, contentType: truncated ? 'text/plain' : 'application/json' });
-  } catch { reportWarning(); }
 }
 
 /** Mirror Playwright 1.66.1 for comparison and evidence only. Never rewrite the request. */
@@ -362,26 +353,18 @@ function submittedUrl(url: string, params: FetchOptions['params'], base?: string
   } catch { /* Unverifiable destination or query. */ }
 }
 
-function requestQuery(url: string, params: FetchOptions['params'], redact: boolean) {
+function requestQuery(url: string, params: FetchOptions['params']) {
   // Empty and fragment-only references inherit the context's unobservable base query.
   if (typeof url !== 'string' || /^[\x00-\x20]*(?:#|$)/.test(url)) return;
+  if (url.length > inputLimit || (typeof params === 'string' && params.length > inputLimit)) return '<query omitted>';
   const submitted = submittedUrl(url, params, 'https://example.invalid');
-  if (submitted?.search) return reportValue(submitted.searchParams, redact);
+  if (submitted?.search) return reportValue(submitted.searchParams);
 }
 
 function endpoint(url: string): string {
   if (typeof url !== 'string') return '(invalid URL)';
-  try { return new URL(url, 'https://example.invalid').pathname; }
+  try { return url.length > inputLimit ? '<endpoint omitted>' : safeText(new URL(url, 'https://example.invalid').pathname); }
   catch { return '(invalid URL)'; }
-}
-
-const credentials = new Set([
-  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'xapikey', 'apikey', 'xauthtoken',
-  'password', 'token', 'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret', 'secret',
-]);
-
-function sensitive(key: string): boolean {
-  return credentials.has(key.toLowerCase().replace(/[-_]/g, ''));
 }
 
 // Keep navigation paths and relation names, never the original target or its query.
@@ -394,53 +377,28 @@ function reportLinks(value: string): string {
   return links.join(', ') || '<link omitted>';
 }
 
-function reportHeaders(headers: Record<string, string>, redact: boolean) {
-  return Object.fromEntries(Object.entries(headers).map(([name, value]) =>
-    [name, name.toLowerCase() === 'link' ? reportLinks(value) : /^(location|content-location|referer)$/i.test(name) ? endpoint(value) :
-      redact && sensitive(name) ? '***' : value]));
-}
-
-// Copy enumerable data without invoking caller getters, toJSON or stream readers.
-function reportValue(value: unknown, redact: boolean, seen = new WeakSet<object>(), depth = 0): unknown {
-  if (typeof value === 'bigint') return String(value);
-  if (value === null || typeof value !== 'object') return typeof value === 'function' ? undefined : value;
-  if (depth > 64 || types.isProxy(value)) return '<unsupported or deeply nested value>';
-  if (Buffer.isBuffer(value)) return '<Buffer ' + value.length + ' bytes>';
-  if (value instanceof ReadStream) return '<file stream>';
-  if (value instanceof Blob) return '<file ' + value.size + ' bytes>';
-  if (types.isDate(value)) {
-    return Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
+function reportHeaders(headers: Record<string, string>) {
+  const copy = reportValue(headers) as Record<string, string>;
+  if (!copy || typeof copy !== 'object') return '<headers unavailable>';
+  for (const [key, value] of Object.entries(copy)) {
+    if (typeof value !== 'string') continue;
+    if (key.toLowerCase() === 'link') copy[key] = reportLinks(value);
+    else if (/^(location|content-location|referer)$/i.test(key)) copy[key] = endpoint(value);
   }
-  if (value instanceof FormData || value instanceof URLSearchParams) {
-    const fields = Object.create(null);
-    for (const [key, item] of value.entries()) {
-      const entry = redact && sensitive(key) ? '***' : reportValue(item, redact);
-      if (!(key in fields)) fields[key] = entry;
-      else if (Array.isArray(fields[key])) fields[key].push(entry);
-      else fields[key] = [fields[key], entry];
-    }
-    return fields;
-  }
-  if (seen.has(value)) return '<circular>';
-  seen.add(value);
-  const copy = Array.isArray(value) ? [] : Object.create(null);
-  for (const key of Object.keys(value)) {
-    const field = Object.getOwnPropertyDescriptor(value, key);
-    if (!field || !('value' in field)) continue;
-    copy[key] = redact && sensitive(key) ? '***' : reportValue(field.value, redact, seen, depth + 1);
-  }
-  seen.delete(value);
   return copy;
 }
 
-function structured(text: string, redact: boolean): unknown {
-  try { return JSON.parse(text, redact ? (key, item) => sensitive(key) ? '***' : item : undefined); }
-  catch (error) { return error instanceof SyntaxError ? text : '<response body unavailable>'; }
+function structured(text: string, redact: boolean, known: string[] = []): unknown {
+  try { return reportValue(JSON.parse(text), sensitivity(), known); }
+  catch {
+    return redact && /^\s*[\[{]/.test(text) ? '<malformed body omitted>' : safeText(text, sensitivity(), known);
+  }
 }
 
 function requestBody(options: FetchOptions, redact: boolean) {
   try {
     const data = options.data ?? options.form ?? options.multipart;
+    if (typeof data === 'string' && data.length > inputLimit) return '<body omitted: evidence limit>';
     if (typeof data === 'string' && redact) {
       const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
       const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
@@ -451,27 +409,37 @@ function requestBody(options: FetchOptions, redact: boolean) {
       }
       if (encoded || (!type && data.includes('='))) {
         const fields = new URLSearchParams(data);
-        if (encoded || Array.from(fields.keys()).some(sensitive)) return reportValue(fields, true);
+        if (encoded || Array.from(fields.keys()).some(key => sensitive(key))) return reportValue(fields);
       }
     }
     if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact);
-    return reportValue(data, redact);
+    return reportValue(data);
   } catch { return '<request body unavailable>'; }
 }
 
 const textual = /json|text|xml|html|x-www-form-urlencoded|csv|javascript/i;
 
-async function responseBody(response: APIResponse, headers: Record<string, string>, options: ApiActionsOptions) {
+async function responseBody(response: APIResponse, headers: Record<string, string>, options: ApiActionsOptions, info: TestInfo, known: string[]) {
   if (options.redactResponseBody) return '***';
+  if (!eligible(info)) return;
+  if (!headers['content-encoding'] && !headers['transfer-encoding'] && Number(headers['content-length']) > inputLimit)
+    return '<body omitted: declared size exceeds evidence limit>';
   const type = headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
   if (type && !textual.test(type)) return '<binary body omitted: ' + type + '>';
   try {
-    const bytes = await response.body();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bytes = await Promise.race([
+      response.body(),
+      new Promise<undefined>(done => { timer = setTimeout(() => done(undefined), budget(info)); }),
+    ]).finally(() => clearTimeout(timer));
+    if (!bytes) return '<body omitted: time limit>';
+    if (bytes.length > inputLimit) return '<body omitted: ' + bytes.length + ' bytes exceeds evidence limit>';
+    if (!eligible(info)) return;
     if (!type && bytes.includes(0)) return '<binary body omitted>';
     const text = bytes.toString('utf8');
-    if (type === 'application/x-www-form-urlencoded' && options.redact !== false) {
-      return reportValue(new URLSearchParams(text), true);
+    if (type === 'application/x-www-form-urlencoded' && sensitivity() !== 'off') {
+      return reportValue(new URLSearchParams(text));
     }
-    return structured(text, options.redact !== false);
+    return structured(text, sensitivity() !== 'off', known);
   } catch { return '<response body unavailable>'; }
 }

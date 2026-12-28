@@ -1,0 +1,125 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {cpSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync} from 'node:fs';
+import {join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {fixture} from './fixtures/execution-core.mjs';
+import {linkExampleDependencies} from './fixtures/example-dependencies.mjs';
+
+function consumer(t, reporter) {
+  const {roots} = fixture(t), root = roots.projectRoot, example = join(roots.packageRoot, 'examples');
+  linkExampleDependencies(root, roots.packageRoot);
+  cpSync(join(example, 'src'), join(root, 'src'), {recursive: true});
+  cpSync(join(example, 'allurerc.json'), join(root, 'allurerc.json'));
+  mkdirSync(join(root, 'tests'));
+  writeFileSync(join(root, 'playwright.config.ts'), "export default {testDir:'tests',workers:1,retries:0,metadata:{screenshots:{mode:'always-on',area:'viewport',annotated:false}},reporter:" + reporter + "}");
+  function run(script, env = {}) {
+    writeFileSync(join(root, 'tests/Evidence.spec.ts'), script);
+    const result = spawnSync(process.execPath, [join(example, 'node_modules/@playwright/test/cli.js'), 'test'],
+      {cwd:root, encoding:'utf8', env:{...process.env,CI:'1',...env},timeout:90000});
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout + result.stderr;
+  }
+  return {root, run};
+}
+
+test('policy, native pixels, bounded data, original outcomes and optional reporter faults', t => {
+  const {run} = consumer(t, "[['list']]");
+  run(String.raw`
+    import {test,expect} from '@playwright/test';
+    import {PNG} from 'pngjs';
+    import {sensitivity,reportValue,safeText,eligible} from '../src/utils/Evidence';
+    import {captureUi} from '../src/utils/UiScreenshot';
+    import {ApiActions} from '../src/utils/ApiActions';
+    import {DbActions} from '../src/utils/DbActions';
+    import {gzipSync} from 'node:zlib';
+    import {createServer} from 'node:http';
+    test('protected copies',async({page,request},info)=>{
+      expect(sensitivity('invalid','off')).toBe('moderate');
+      expect(sensitivity('invalid','high')).toBe('high');
+      expect(sensitivity('off','high')).toBe('off');
+      expect(eligible({timeout:1})).toBe(false);
+      expect(eligible({timeout:1,_startWallTime:1})).toBe(false);
+      await page.setContent('<style>input{position:absolute;top:0;width:90px;height:60px;background:white}</style><input style="left:0" autocomplete=one-time-code><input style="left:120px" type=email>');
+      const record={ACCESS_TOKEN:['hidden',null,'',{},[],{a:'hidden'}],email:'user@example.invalid',productId:42,code:'DENIED'};
+      let getters=0;
+      const data={record, repeated:record,get unsafe(){getters++;throw Error()},opaque:new Proxy({},{ownKeys(){getters++;throw Error()}})};
+      data.cycle=data;
+      const marker='hidden';
+      const driver={message:'otp='+marker,code:'EREQUEST'};
+      const db=new DbActions({server:'internal',database:'sales',name:'Orders',user:'fixture',password:marker});
+      let failure, calls=0;
+      db.pool={connected:true,request:()=>({input(){},async query(){calls++;if(failure)throw failure;return {recordset:[data],recordsets:[[data]],rowsAffected:[1]}}})};
+      for(const level of ['off','moderate','high']){
+        process.env.DATA_SENSITIVITY=level;
+        const copy=reportValue(data);
+        expect(copy.record.ACCESS_TOKEN).toEqual(level==='off'?record.ACCESS_TOKEN:['***',null,'',{},[],{a:'***'}]);
+        expect(copy.repeated).toEqual(copy.record);
+        expect(copy.cycle).toBe('<circular>');
+        expect(copy.record.email).toBe(level==='high'?'***':record.email);
+        expect(copy.record.productId).toBe(42);
+        expect(copy.record).not.toHaveProperty('absent');
+        expect(safeText('/access_token/hidden?otp=hidden')).toBe(level==='off'?'/access_token/hidden?otp=hidden':'/access_token/***?otp=***');
+        await captureUi('Action','Click',page,false);
+        const image=PNG.sync.read(info.attachments.at(-1).body);
+        const pixel=x=>Array.from(image.data.subarray(4*(image.width*25+x),4*(image.width*25+x)+3));
+        expect(pixel(25)).toEqual(level==='off'?[255,255,255]:[255,0,255]);
+        expect(pixel(155)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
+        const start=info.attachments.length;
+        expect((await db.query("select 'hidden', @otp",{otp:'hidden'})).rows[0] === data).toBe(true);
+        const [details,results]=info.attachments.slice(start).map(a=>JSON.parse(a.body));
+        expect(results.rows[0].record).toEqual(copy.record);
+        expect(results.rowCount).toBe(1);
+        expect(details.sql.includes('hidden')).toBe(level==='off');
+        expect(details.params.otp).toBe(level==='off'?'hidden':'***');
+        const response={status:()=>200,headers:()=>({}),url:()=>'/orders',body(){getters++;}};
+        expect(await new ApiActions({fetch:async()=>response},{redactResponseBody:true}).get('/orders')).toBe(response);
+      }
+      const original=page.screenshot, count=info.attachments.length;
+      page.screenshot=async()=>{throw Error('mask unavailable')};
+      await captureUi('Action','Click',page,false);
+      page.screenshot=async()=>{const bytes=Buffer.alloc(24);bytes.writeUInt32BE(5000,16);bytes.writeUInt32BE(5000,20);return bytes};
+      await captureUi('Action','Click',page,false);
+      page.screenshot=original;
+      expect(info.attachments.length).toBe(count);
+      failure=driver;
+      await expect(db.query('select @id')).rejects.toBe(driver);
+      const fault=JSON.parse(info.attachments.at(-1).body);
+      expect(fault.error).toEqual({code:'EREQUEST',message:'otp=***',phase:'query'});
+      const attach=info.attach;
+      try {
+        info.attach=async()=>{throw Error('offline')};
+        failure={get message(){getters++;throw Error()}};
+        expect(await db.query('select @id').catch(error => error === failure)).toBe(true);
+        failure=undefined;
+        expect((await db.query('select @id')).rows[0] === data).toBe(true);
+      }finally{info.attach=attach}
+      expect(calls).toBe(6);
+      expect(getters).toBe(0);
+      const payload='雪'.repeat(300000), compressed=gzipSync(payload);
+      let hits=0;
+      const server=createServer((req,res)=>{hits++;res.writeHead(200,{'Content-Encoding':'gzip','Content-Length':compressed.length,'Content-Type':'text/plain'});res.end(compressed)});
+      await new Promise(done=>server.listen(0,'127.0.0.1',done));
+      try {
+        const result=await new ApiActions(request).get('http://127.0.0.1:'+server.address().port+'/large');
+        expect(info.attachments.at(-1).body.toString()).toContain('900000 bytes');
+        expect(await result.text()).toBe(payload);
+        expect(hits).toBe(1);
+      }finally{server.close()}
+    });`);
+});
+
+test('a failed later generation preserves the first report without delivering it again', t => {
+  const {root,run} = consumer(t, "[['./src/utils/AllureReport.ts']]");
+  const first = 'reports/delivery-' + randomUUID(), second = 'reports/delivery-' + randomUUID();
+  const script = "import {test} from '@playwright/test';test('native pass',async()=>{});";
+  run(script, {HARNESS_ALLURE_DELIVERY:first});
+  const current = join(root, 'reports/allure-report/index.html'), bytes = readFileSync(current);
+  assert(existsSync(join(root,first,'index.html')));
+  writeFileSync(join(root,'allurerc.json'), 'invalid');
+  assert.match(run(script,{HARNESS_ALLURE_DELIVERY:second}), /test outcomes are unchanged/);
+  assert.deepEqual(readFileSync(current), bytes);
+  assert.equal(existsSync(join(root,second,'index.html')), false);
+  assert.equal(readdirSync(join(root,'reports/allure-results')).length, 2);
+});

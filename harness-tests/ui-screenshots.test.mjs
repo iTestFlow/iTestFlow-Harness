@@ -84,7 +84,8 @@ test('UI screenshots reach the matching report step and the native failure repor
     cwd: root, encoding: 'utf8', timeout: 165000, windowsHide: true, env: {...process.env, CI: '1', AUTO_ALLURE_OPEN: 'false'},
   });
   assert.equal(run.status, 1, String(run.error ?? '') + run.stdout + run.stderr);
-  const directory = join(root, 'allure-results');
+  const staging = join(root, 'allure-results');
+  const directory = join(staging, readdirSync(staging)[0]);
   const results = readdirSync(directory).filter(path => path.endsWith('-result.json')).map(path => JSON.parse(readFileSync(join(directory, path))));
   const names = ['passing action and two checks', 'collection mismatch', 'action fails before validation', 'passing distinct actions'];
   assert.equal(results.length, projects.length * names.length);
@@ -116,7 +117,7 @@ test('UI screenshots reach the matching report step and the native failure repor
       const scale = manual || native ? 2 : 1;
       const baseHeight = (!manual && area === 'full-page' ? (collection ? 800 : 816) : 180) * scale;
       assert.equal(png.width, 320 * scale);
-      if (annotated && !passing && !manual) assert.ok(png.height > baseHeight);
+      if (annotated && !passing && !manual && !native) assert.ok(png.height > baseHeight);
       else assert.equal(png.height, baseHeight);
       if (image.name.startsWith('Assertion')) assert.ok(image.parents.includes(collection ? 'Verify collection' : 'Verify order'));
       if (image.name.startsWith('Action')) {

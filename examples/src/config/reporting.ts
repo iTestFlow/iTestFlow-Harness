@@ -51,3 +51,6 @@ export const allureEnvironmentInfo: Record<string, string> = {
   os_version: os.version(),
   node_version: process.version,
 };
+
+/** Global reporting policy. Off exposes eligible data and requires explicit adoption. */
+export const reportingDefaults = {dataSensitivity: 'moderate'} as const;

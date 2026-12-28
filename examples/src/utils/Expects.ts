@@ -1,3 +1,5 @@
+import { safeText, reportValue } from './Evidence.js';
+import { types } from 'node:util';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { infoEnabled, loggingDefaults } from '../config/logging.js';
 import { captureUi } from './UiScreenshot.js';
@@ -36,11 +38,17 @@ import { Logger } from './Logger.js';
 
 /** Renders an expected value for a step title: strings quoted, arrays compact ("[] (empty)" when empty), regexes verbatim, objects as clipped single-line JSON. Never throws. */
 function fmt(value: unknown): string {
+  try {
+    if (types.isRegExp(value)) return RegExp.prototype.toString.call(value);
+    return formatCopy(reportValue(value));
+  } catch { return '<unavailable>'; }
+}
+
+function formatCopy(value: unknown): string {
   if (typeof value === 'string') return `"${value}"`;
-  if (value instanceof RegExp) return String(value);
   if (Array.isArray(value)) {
     if (value.length === 0) return '[] (empty)';
-    return `[${value.map((entry) => fmt(entry)).join(', ')}]`;
+    return `[${value.map((entry) => formatCopy(entry)).join(', ')}]`;
   }
   if (value !== null && typeof value === 'object') {
     try {
@@ -73,7 +81,7 @@ function logAssertion(title: string, passed: boolean): void {
 
 function runAssertion(title: string, check: (title: string) => void): void {
   try {
-    check(title);
+    check(safeText(title));
   } catch (error) {
     logAssertion(title, false);
     throw error;
@@ -82,6 +90,7 @@ function runAssertion(title: string, check: (title: string) => void): void {
 }
 
 async function runAsyncAssertion(receiver: Locator | Page, title: string, check: (title: string) => Promise<void>, collection = false): Promise<void> {
+  title = safeText(title);
   const target = 'page' in receiver ? receiver : undefined;
   const subject = target ? title.split(' →')[0] : 'Check the page URL';
   try {

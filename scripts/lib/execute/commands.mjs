@@ -57,7 +57,17 @@ export function redact(value, privateValues = []) {
   return visit(value);
 }
 export const countSelectors = Object.freeze({button: 'button,input[type="button"],input[type="submit"],input[type="reset"]', textbox: 'textarea,input:not([type]):not([list]),input[type="text"]:not([list]),input[type="email"]:not([list]),input[type="tel"]:not([list]),input[type="url"]:not([list])', link: 'a[href],area[href]', checkbox: 'input[type="checkbox"]'});
-const stripQueries = text => text.replace(/https?:\/\/[^\s<>"']+/g, value => {try {const url = new URL(value); return `${url.origin}${url.pathname}`;} catch {return '[url]';}});
+// Keep route context but never copy credential, customer or opaque URL segments.
+function diagnosticPath(url) {
+  const parts = url.pathname.split('/');
+  return parts.map((part, i) => {
+    if (!part) return '';
+    if (!/^[a-z-]{1,40}$/i.test(part) ||
+        /^(?:users?|customers?|email|phone|password|otp|secrets?|(?:access[-_]?)?token|api[-_]?key)$/i.test(parts[i - 1])) return '***';
+    return part;
+  }).join('/');
+}
+const stripQueries = text => text.replace(/https?:\/\/[^\s<>"']+/g, value => {try {const url = new URL(value); return `${url.origin}${diagnosticPath(url)}`;} catch {return '[url]';}});
 export function diagnosticDelta(kind, reply, state) {
   const text = typeof reply.result === 'string' ? reply.result : JSON.stringify(reply), lines = text.split('\n'), entries = [];
   if (kind === 'console') {
@@ -65,7 +75,7 @@ export function diagnosticDelta(kind, reply, state) {
     for (const [key, selected] of [['console', messages.filter(message => /^\[ERROR\]/i.test(message))], ['exceptions', messages.filter(message => !/^\[ERROR\]/i.test(message))]]) {
       const signatures = selected.map(message => fingerprint(message)), previous = state[`${key}Signatures`] ?? [];
       if (selected.length < (state[key] ?? 0) || previous.some((value, index) => signatures[index] !== value)) state[key] = 0;
-      for (const message of selected.slice(state[key] ?? 0)) entries.push({kind: 'console', detail: stripQueries(message).slice(0, 4000)});
+      for (const message of selected.slice(state[key] ?? 0)) entries.push({kind: 'console', detail: stripQueries(message).replace(/\b(?:authorization|cookie|password|api[-_]?key|token|otp)\s*[:=][^\n]*/gi, '***').slice(0, 4000)});
       state[key] = selected.length; state[`${key}Signatures`] = signatures;
     }
     return {entries, clear: Number(text.match(/Total messages:\s*(\d+)/)?.[1] ?? 0) > 2000};
@@ -77,7 +87,7 @@ export function diagnosticDelta(kind, reply, state) {
     const match = line.match(/^\s*(\d+)\.\s+\[([A-Z]+)\]\s+(https?:\/\/\S+)\s+=>\s+\[(\d+|FAILED)\]/); if (!match) continue;
     maximum = Math.max(maximum, Number(match[1])); const signature = `${match[1]}:${match[2]}:${match[3]}:${match[4]}`;
     if (state.requests.has(signature) || match[4] !== 'FAILED' && Number(match[4]) < 400) continue;
-    const url = new URL(match[3]); state.requests.add(signature); entries.push({kind: 'request', method: match[2], origin: url.origin, path: url.pathname, status: match[4] === 'FAILED' ? 'FAILED' : Number(match[4])});
+    const url = new URL(match[3]); state.requests.add(signature); entries.push({kind: 'request', method: match[2], origin: url.origin, path: diagnosticPath(url), status: match[4] === 'FAILED' ? 'FAILED' : Number(match[4])});
   }
   state.requestMaximum = maximum; return {entries, clear: maximum > 2000};
 }

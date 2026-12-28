@@ -14,7 +14,7 @@ export function linkExampleDependencies(root, packageRoot, names) {
 
 /** Copy the starter facade with its actual logging, timing and capture dependencies. */
 export function copyUiActions(root, packageRoot) {
-  const files = ['utils/UiActions.ts', 'utils/UiScreenshot.ts', 'utils/ScreenshotImage.ts', 'utils/Logger.ts',
+  const files = ['utils/UiActions.ts', 'utils/UiScreenshot.ts', 'utils/ScreenshotImage.ts', 'utils/Evidence.ts', 'utils/Logger.ts',
     'config/logging.ts', 'config/reporting.ts', 'config/timeouts.ts'];
   for (const file of files)
     cpSync(join(packageRoot, 'examples/src', file), join(root, 'src', file));

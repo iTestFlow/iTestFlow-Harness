@@ -106,7 +106,7 @@ Practice 15 extends this contract to process level in the lifecycle scripts.
 ## 6. Redact secrets before anything leaves the facade
 
 Mask recognized API credential headers and structured keys by default. Keep payloads
-out of console logs. Respect caller redaction options and protect confidential reports.
+out of console logs. Respect global sensitivity and explicit body suppression and protect confidential reports.
 Keep the DB facade’s selected key masking. Console tags name the subsystem
 (`UI`, `API`, `DB`, `Expect`). Use fixed transport categories or driver codes.
 
@@ -138,7 +138,7 @@ and `shouldConsoleLog` branch on it.
 **Rule:** every routine logging toggle lives in a `<Facade>Options` interface; resolve it as
 explicit constructor option, then env var, then `test.info().project.metadata` — and
 default every knob. API and DB reporting default to 50,000 characters for `maxBodyLength`
-and `redact: true`.
+and share the consumer’s global Moderate default. Sensitivity has no per-instance override.
 
 **Why:** callers get per-instance control, CI gets env-level control,
 `playwright.config.ts` projects get per-project control — no layer hardcodes anything.
@@ -170,7 +170,7 @@ create a generic utility just to relocate those few decisions. Reviewed public
 fixtures may own technical lifecycle handling through existing exceptions.
 
 **Why:** concentrating complexity in one reviewed, JSDoc'd layer keeps every other file
-readable as plain business prose. ✅ `DbActions.redactDeep()` (recursion, depth cap),
+readable as plain business prose. ✅ `Evidence.reportValue()` (recursion, depth cap),
 `ApiActions.dispatch()` (bounded bearer recovery and token invalidation). ❌ The same constructs in
 `src/pages/LoginPage.ts` or a spec file.
 
@@ -260,8 +260,7 @@ context** — never `test.step()`, `test.info()`, or an Allure attachment.
 **Why:** they execute once per run, outside any worker — before the first test and
 after the last.
 
-Scope is strictly run hygiene. ✅ Clear stale raw staging before the run
-(`global-setup.ts`); after all reporters flush, preserve the invocation's raw
+Scope is strictly run hygiene. ✅ Stage raw results per invocation. Only after all reporters flush, preserve the invocation's raw
 results and generate immutable native HTML under
 `.harness/runs/allure/YYYY-MM-DD_HH-mm-ssZ[-NNN]/`
 (`src/utils/AllureReport.ts`, reporter `onExit`). After HTML and receipt completion,
@@ -288,12 +287,7 @@ the independent authority of harness verdicts.
 
 **Rule:** practice 5, extended to process level: a teardown that only generates/opens
 reports never `process.exit(1)`s or throws — catch, `console.warn`, return. Reserve
-non-zero exits for failures that make the test results themselves untrustworthy. Setup
-side, the same split: rethrow only when the failure would corrupt report integrity
-(stale `allure-results` not cleared → the report silently mixes runs);
-warn-and-continue for cosmetic preparation. (The shipped examples implement both
-halves; a `global-setup.ts` scaffolded from an older package carries a deferred
-"you might want to rethrow" comment — delete it, this rule is the answer it deferred.)
+non-zero exits for failures that make the test results themselves untrustworthy. A staging failure withholds delivery. Never clear another invocation’s results.
 
 ❌ (illustrative counterexample) `catch { …; process.exit(1); }` around `allure generate`/open: on a
 headless CI runner the failed `open` command fails the whole build after every test
@@ -448,8 +442,7 @@ distinct shape worth pattern-matching:
 
 API attachments include business content. Facades mask selected credential
 headers and structured keys by default.
-They do not sanitize every payload: arbitrary strings, nested values beyond the depth
-limit, URLs/query strings and copied errors may remain visible. Secret assertion
+They do not sanitize every payload: arbitrary strings, custom field names, URLs/query strings and copied errors may remain visible. Secret assertion
 variants omit a value from the custom title only; the native matcher still receives it.
 
 Native Playwright action titles/parameters, assertion expected values and call logs,

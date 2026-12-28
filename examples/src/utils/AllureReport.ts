@@ -1,3 +1,6 @@
+import { safeText } from './Evidence.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import type { TestCase, TestResult, TestStep } from '@playwright/test/reporter';
 import AllureReporter from 'allure-playwright';
 import { execFileSync } from 'node:child_process';
@@ -9,12 +12,15 @@ import { Logger } from './Logger.js';
 /** Records locator-bearing Allure steps and generates HTML after every reporter has flushed. */
 export default class AllureReport extends AllureReporter {
   private readonly stepViews = new WeakMap<TestStep, TestStep>();
+  private completed = 0;
   private reportJob?: Promise<void>;
   private readonly attachVideo: boolean;
 
   /** Allure attachment selection does not mutate Playwright's results or recording policy. */
-  constructor(options: ConstructorParameters<typeof AllureReporter>[0] & { attachVideo?: boolean } = {}) {
-    const { attachVideo, ...nativeOptions } = options;
+  constructor(options: ConstructorParameters<typeof AllureReporter>[0] & { attachVideo?: boolean; scoped?: boolean } = {}) {
+    const { attachVideo, scoped, ...nativeOptions } = options;
+    // Scoped jobs already own an exclusive raw directory. Never clear shared staging.
+    if (!scoped) nativeOptions.resultsDir = path.join(nativeOptions.resultsDir ?? allureConfig.resultsDir, randomUUID());
     super(nativeOptions);
     this.attachVideo = attachVideo ?? (process.env.ALLURE_ATTACH_VIDEO === undefined
       ? allureConfig.attachVideo : process.env.ALLURE_ATTACH_VIDEO === 'true');
@@ -28,6 +34,7 @@ export default class AllureReport extends AllureReporter {
 
   /** Forward a separate result view so other reporters still receive videos. */
   async onTestEnd(test: TestCase, result: TestResult): Promise<void> {
+    this.completed++;
     await super.onTestEnd(test, { ...result, attachments: this.reportAttachments(result.attachments) });
   }
 
@@ -42,7 +49,7 @@ export default class AllureReport extends AllureReporter {
     const appendLocator = ['pw:api', 'expect'].includes(step.category)
       && typeof locator === 'string' && locator.length > 0 && !step.title.endsWith(` ${locator}`);
     Object.assign(view, step, {
-      title: appendLocator ? `${step.title} ${locator}` : step.title,
+      title: safeText(appendLocator ? `${step.title} ${locator}` : step.title),
       parent: step.parent ? this.allureStep(step.parent) : undefined,
       ...(step.attachments ? { attachments: this.reportAttachments(step.attachments) } : {}),
     });
@@ -71,14 +78,28 @@ export default class AllureReport extends AllureReporter {
       await super.onExit();
       const helper = await import(pathToFileURL(require.resolve('playwright-pom-harness/scripts/lib/reporting/allure.mjs')).href);
       const roots = {projectRoot: process.cwd()};
+      const results = this.options.resultsDir!;
+      const count = helper.allureInventory(path.resolve(results)).filter((item: {path: string}) => item.path.endsWith('-result.json')).length;
+      if (!this.completed || count !== this.completed) throw new Error('Incomplete report.');
       const run = helper.reserveAllureReport(roots, {historyRoot: process.env.HARNESS_ALLURE_HISTORY ?? allureConfig.historyDir});
       helper.captureAllureResults(roots, run.directory, this.options.resultsDir ?? allureConfig.resultsDir);
       const receipt = await helper.generateAllure(roots, run.directory, {configuration: allureConfig.generatorConfig});
       if (receipt.status !== 'GENERATED') throw new Error('Allure report generation failed.');
+      const artifact = receipt.artifact;
+      if (artifact.path !== run.directory + '/index.html') throw new Error('Report ownership mismatch.');
+      const html = readFileSync(artifact.path);
+      if (html.length !== artifact.bytes || createHash('sha256').update(html).digest('hex') !== artifact.sha256)
+        throw new Error('Report integrity mismatch.');
+      // CI creates an empty, invocation-private directory and uploads only this file.
+      const delivery = process.env.HARNESS_ALLURE_DELIVERY;
+      if (delivery && /^reports\/delivery-[a-f0-9-]{36}$/.test(delivery)) {
+        mkdirSync(delivery, {mode: 0o700});
+        writeFileSync(path.join(delivery, 'index.html'), html, {flag: 'wx', mode: 0o600});
+      }
       if (receipt.latest?.status === 'FAILED') Logger.warn('Allure', receipt.latest.reason);
       if (process.env.AUTO_ALLURE_OPEN !== 'false' && !process.env.CI) {
         const command = process.platform === 'win32' ? 'rundll32.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-        const reportFile = path.resolve(roots.projectRoot, receipt.latest?.status === 'WRITTEN' ? receipt.latest.path : receipt.artifact.path);
+        const reportFile = path.resolve(roots.projectRoot, receipt.artifact.path);
         const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', pathToFileURL(reportFile).href] : [reportFile];
         execFileSync(command, args, { stdio: 'ignore', windowsHide: true, timeout: 15000 });
       }

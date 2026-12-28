@@ -211,7 +211,7 @@ for (const [status, body] of [['PASS', 'await expect(2).toBe(2);'], ['FAIL', 'aw
 });
 
 test('scoped Allure reuses the maintained class in an ESM consumer without generating normal HTML', async t => {
-  const files = Object.fromEntries(['src/utils/AllureReport.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts']
+  const files = Object.fromEntries(['src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts']
     .map(file => [file, readFileSync(join(packageRoot, 'examples', file), 'utf8')]));
   const f = await nativeFixture(t, undefined, '', false, {files});
   put(f.roots.projectRoot, 'allure-report/index.html', 'Existing normal report');
@@ -323,7 +323,7 @@ if (process.env.HARNESS_ALLURE_LOCATOR_PROOF === '1') for (const fails of [false
         await test.info().attach('Synthetic locator attachment',{body:'unchanged',contentType:'text/plain'});
         ${fails ? "await checks.expectToHaveText('the message',message,'Wrong',{timeout:100});" : ''}
       });});`;
-    const files = Object.fromEntries(['src/utils/Expects.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/ScreenshotReporter.ts', 'src/utils/AllureReport.ts', 'src/utils/Logger.ts', 'src/config/logging.ts', 'src/config/reporting.ts', 'allurerc.json']
+    const files = Object.fromEntries(['src/utils/Expects.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/ScreenshotReporter.ts', 'src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/logging.ts', 'src/config/reporting.ts', 'allurerc.json']
       .map(file => [file, readFileSync(join(packageRoot, 'examples', file), 'utf8')]));
     const f = await nativeFixture(t, body, '', false, {files, fixtures: '{page}', packageType: 'commonjs',
       imports: "import * as allure from 'allure-js-commons';import * as checks from '../src/utils/Expects';",

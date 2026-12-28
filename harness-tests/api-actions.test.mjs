@@ -360,7 +360,8 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     await sequence([original],{redactResponseBody:true}).api.get(url);
     assert.equal(entries.at(-1)[1],'***');
     assert.equal(reads,5);
-    await sequence([original],{redact:false}).api.post(url,{headers:{Authorization:exposed},form:{password:exposed}});
+    process.env.DATA_SENSITIVITY='off';
+    await sequence([original]).api.post(url,{headers:{Authorization:exposed},form:{password:exposed}});
     assert.equal(entries.at(-3)[1].headers.Authorization,'test-only');
     assert.equal(entries.at(-3)[1].body.password,'test-only');
     assert.equal(entries.at(-1)[1].access_token,'private-marker');
@@ -369,8 +370,10 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       assert.equal(entries.at(-3)[1].body,text);
     }
     const encoded = new URLSearchParams({client_secret:marker}).toString();
-    await sequence([original],{redact:false}).api.post(url,{data:encoded});
+    process.env.DATA_SENSITIVITY='off';
+    await sequence([original]).api.post(url,{data:encoded});
     assert.equal(entries.at(-3)[1].body,encoded);
+    delete process.env.DATA_SENSITIVITY;
     await sequence([original],{maxBodyLength:10}).api.get(url);
     assert.equal(entries.at(-1)[2],'text/plain');
     assert.match(entries.at(-1)[1],/^.{10}\n…\[truncated /s);
@@ -388,10 +391,12 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     const url = '/gateway/users?filter=one&access%5Ftoken=demo&filter=two&access_token=sample&empty=#section';
     const params = Object.freeze({nationalId:'ID 42',page:2,active:true});
     for (const redact of [true,false]) {
-      const {api}=sequence([response(200)],{redact});
+      process.env.DATA_SENSITIVITY=redact?'moderate':'off';
+      const {api}=sequence([response(200)]);
       await api.get(url,{params});
       assert.deepEqual(entries.at(-1).query,{filter:['one','two'],access_token:redact?['***','***']:['demo','sample'],
-        empty:'',nationalId:'ID 42',page:'2',active:'true'});
+        empty:'',nationalId:redact?'***':'ID 42',page:'2',active:'true'});
+      delete process.env.DATA_SENSITIVITY;
     }
     let reads=0;
     await sequence([response(200)]).api.get(url,{params:{get page(){reads++;return 1;}}});
@@ -842,7 +847,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     assert.equal(acquired,2);
     let redactReads=0;
     await new ApiActions(ctx,{get redact(){redactReads++;return true;}}).post(base+'/plain',{data:{plan:'basic'}});
-    assert.equal(redactReads,3);
+    assert.equal(redactReads,0);
   });
 
   await t.test('multipart accessors run only in native fetch and FormData retains recovery', async t => {

@@ -7,9 +7,14 @@ import {packageRoot} from '../scripts/lib/consumer-paths.mjs';
 
 // Load the real class in memory for step tests; generation is covered by the native runner tests.
 const reportPath = join(packageRoot, 'examples/src/utils/AllureReport.ts');
+const evidence = stripTypeScriptTypes(readFileSync(join(packageRoot, 'examples/src/utils/Evidence.ts'), 'utf8'))
+  .replace("import { reportingDefaults } from '../config/reporting.js';", "const reportingDefaults = {dataSensitivity: 'moderate'};")
+  .replace(/import (.+) from '(node:[^']+)';/g, (_, bindings, name) => 'const ' + bindings + ' = require(' + JSON.stringify(name) + ');')
+  .replace(/\bexport /g, '');
 const reportSource = stripTypeScriptTypes(readFileSync(reportPath, 'utf8'))
+  .replace("import { safeText } from './Evidence.js';", () => evidence)
   .replace("import AllureReporter from 'allure-playwright';", "const AllureReporter = require('allure-playwright').default;")
-  .replace("import { allureConfig } from '../config/reporting';", 'const allureConfig = {};')
+  .replace("import { allureConfig } from '../config/reporting';", 'const allureConfig = {resultsDir:"reports/allure-results"};')
   .replace("import { Logger } from './Logger.js';", 'const Logger = {warn() {}};')
   .replace(/import (.+) from '(node:[^']+)';/g, (_, bindings, name) => `const ${bindings.replace('* as ', '')} = require('${name}');`)
   .replace('export default class', 'module.exports = class');
@@ -56,6 +61,8 @@ test('all locator assertion wrappers retain their selector after the arrow in Al
   }});
   const source = readFileSync(sourcePath, 'utf8'), exported = [...source.matchAll(/export (?:async )?function (\w+)/g)].map(match => match[1]);
   const compiled = stripTypeScriptTypes(source).replace(/import\s*\{[^}]+\}\s*from\s*['"]@playwright\/test['"];?/, "const {expect}=require('@playwright/test');")
+    .replace("import { safeText, reportValue } from './Evidence.js';", () => evidence)
+    .replace("import { types } from 'node:util';", '')
     .replace("import { infoEnabled, loggingDefaults } from '../config/logging.js';", 'const loggingDefaults = {expects: false}, infoEnabled = () => false;')
     .replace("import { Logger } from './Logger.js';", 'const Logger = {info() {}, error() {}};')
     .replace("import { captureUi } from './UiScreenshot.js';", 'const captureUi = async () => {};')

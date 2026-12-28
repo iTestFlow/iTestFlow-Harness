@@ -55,7 +55,10 @@ jobs:
 
       - name: Run Playwright specs
         id: run_specs
-        run: CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
+        run: |
+          export HARNESS_ALLURE_DELIVERY="reports/delivery-$(node -p 'crypto.randomUUID()')"
+          echo "delivery=$HARNESS_ALLURE_DELIVERY" >> "$GITHUB_OUTPUT"
+          CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
         continue-on-error: true # reporting below must run even when tests fail
         # env:                  # uncomment after adding the repo secrets
         #   DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
@@ -81,12 +84,12 @@ jobs:
           path: reports/playwright-report
           retention-days: 30
 
-      - name: Publish current Allure report
-        if: always()
+      - name: Publish verified Allure report
+        if: always() && steps.run_specs.outputs.delivery != '' && hashFiles(format('{0}/index.html', steps.run_specs.outputs.delivery)) != ''
         uses: actions/upload-artifact@v4
         with:
           name: allure-report
-          path: reports/allure-report/index.html
+          path: ${{ steps.run_specs.outputs.delivery }}/index.html
           retention-days: 30
 
       # Fail the job if the run step failed (kept explicit because the run step

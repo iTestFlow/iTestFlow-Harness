@@ -28,7 +28,7 @@ export default class HarnessAllureReporter {
       }
       const linkInput = options.links ?? (process.env.HARNESS_ALLURE_LINKS ? JSON.parse(process.env.HARNESS_ALLURE_LINKS) : undefined);
       const links = linkInput === undefined ? undefined : validateAllureLinks(linkInput);
-      this.delegate = new Reporter({resultsDir: join(this.path, 'allure-results'), detail: true, suiteTitle: true,
+      this.delegate = new Reporter({scoped: true, resultsDir: join(this.path, 'allure-results'), detail: true, suiteTitle: true,
         attachVideo: this.attachVideo,
         ...(links === undefined ? {} : {links}),
         environmentInfo: {node_version: process.version, result_source: 'Native Playwright Test; harness execution verdicts are attached separately'}});
