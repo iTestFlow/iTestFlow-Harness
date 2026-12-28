@@ -1,4 +1,4 @@
-import { attach, budget, eligible, inputLimit, own, reportValue, safeText, sensitive, sensitivity } from './Evidence.js';
+import { attach, budget, eligible, inputLimit, inspectable, own, reportValue, safeText, sensitive, sensitivity } from './Evidence.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { STATUS_CODES } from 'node:http';
 import { ReadStream } from 'node:fs';
@@ -317,17 +317,25 @@ function providerOrigin(url: string): string {
   return target.origin;
 }
 
+// AbortSignal uses DOMException. Read its native slots without invoking custom getters.
+function errorField(error: unknown, key: 'message' | 'name'): unknown {
+  const value = own(error, key);
+  if (value !== undefined || !types.isNativeError(error)) return value;
+  try { return Object.getOwnPropertyDescriptor(DOMException.prototype, key)?.get?.call(error); }
+  catch { return undefined; }
+}
+
 // Keep native call logs in the attachment only. Never serialize the thrown object.
 function failureMessage(error: unknown): string | undefined {
   try {
-    const message = typeof error === 'string' ? error : own(error, 'message');
+    const message = typeof error === 'string' ? error : errorField(error, 'message');
     return typeof message === 'string' ? message : undefined;
   } catch { return undefined; }
 }
 
 function failureCategory(error: unknown, message?: string): string | undefined {
   if (!types.isNativeError(error)) return undefined;
-  const name = own(error, 'name');
+  const name = errorField(error, 'name');
   if (name === 'AbortError' || name === 'TimeoutError') return name;
   const code = own(error, 'code');
   if (typeof code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
@@ -367,8 +375,8 @@ function requestQuery(url: string, params: FetchOptions['params'], known: string
   // Empty and fragment-only references inherit the context's unobservable base query.
   if (typeof url !== 'string' || /^[\x00-\x20]*(?:#|$)/.test(url)) return;
   if (url.length > inputLimit || (typeof params === 'string' && params.length > inputLimit)) return '<query omitted>';
-  if (types.isProxy(params)) return;
   if (params && typeof params === 'object') {
+    if (!inspectable(params)) return;
     if (params instanceof URLSearchParams) {
       if (!standardParams(params)) return;
       let remaining = inputLimit - url.length, count = 0;

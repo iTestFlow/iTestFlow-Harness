@@ -170,6 +170,37 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(traps,0);
   });
 
+  await t.test('native abort reasons retain messages and categories without sending', async t => {
+    const errors=[];
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
+      if(name==='Request error') errors.push(JSON.parse(body));
+    }}));
+    t.mock.method(runner,'step',(_,body)=>body());
+    const {api,calls}=sequence([]);
+    for(const signal of [AbortSignal.abort(), AbortSignal.abort(new DOMException('Deadline elapsed','TimeoutError'))]){
+      await assert.rejects(api.get('/orders',{signal}),error=>error===signal.reason);
+      assert.equal(errors.at(-1).category,signal.reason.name);
+      assert.equal(errors.at(-1).message,signal.reason.message);
+    }
+    assert.equal(calls.length,0);
+  });
+
+  await t.test('optional query snapshots skip proxy prototypes before native dispatch', async t => {
+    let traps=0;
+    const prototype=new Proxy({},{
+      ownKeys(){traps++; params.businessId='mutated'; return [];},
+      getPrototypeOf(){traps++; return null;}
+    });
+    const params=Object.assign(Object.create(prototype),{businessId:'first'});
+    t.mock.method(runner,'info',()=>({timeout:0,attach:async()=>{}}));
+    t.mock.method(runner,'step',(_,body)=>body());
+    const {api,calls}=sequence([response(200)]);
+    await api.get('/orders',{params});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].params.businessId,'first');
+    assert.equal(traps,0);
+  });
+
   await t.test('destination guards report only the unsent error without inspecting rejected data', async t => {
     const errors = [], lines = [];
     t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => errors.push([name, JSON.parse(o.body)])}));

@@ -91,6 +91,15 @@ export function own(value: unknown, key: string): unknown {
   return Object.getOwnPropertyDescriptor(value, key)?.value;
 }
 
+// Even instanceof and inherited enumeration can execute a proxy prototype.
+export function inspectable(value: object): boolean {
+  let depth = 0;
+  for (let current: object | null = value; current; current = Object.getPrototypeOf(current)) {
+    if (++depth > 17 || types.isProxy(current)) return false;
+  }
+  return true;
+}
+
 /** Copy data descriptors only. Ancestors, unlike shared siblings, are circular. */
 export function reportValue(input: unknown, level = sensitivity(), known: string[] = [], mask = false): unknown {
   let remaining = 4096, chars = inputLimit;
@@ -111,10 +120,7 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
       if (typeof value === 'number' && !Number.isFinite(value)) return '<non-finite>';
       return ['number','boolean'].includes(typeof value) ? value : '<unsupported>';
     }
-    if (types.isProxy(value)) return '<unsupported proxy>';
-    for (let proto = Object.getPrototypeOf(value), i = 0; proto; proto = Object.getPrototypeOf(proto)) {
-      if (++i > 16 || types.isProxy(proto)) return '<unsupported prototype>';
-    }
+    if (!inspectable(value)) return '<unsupported proxy or prototype>';
     if (types.isDate(value)) return mask ? '***' : Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
     if (Buffer.isBuffer(value)) return mask ? '***' : '<Buffer ' + Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength')!.get!.call(value) + ' bytes>';
     if (ArrayBuffer.isView(value)) return '<binary data omitted>';
