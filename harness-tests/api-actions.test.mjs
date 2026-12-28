@@ -8,6 +8,11 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {fixture} from './fixtures/execution-core.mjs';
 
+// Playwright returns the same TestInfo object throughout a native attempt.
+function mockAttempt(t, runner, info) {
+  t.mock.method(runner, 'info', () => info);
+}
+
 const response = status => ({status: () => status, text: async () => 'readable'});
 
 test('consumer ApiActions on the pinned Playwright transport', async t => {
@@ -115,9 +120,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('caught provider failures retain messages without serializing arbitrary throws or stacks', async t => {
     const errors = [];
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, o) => {
       if (name === 'Request error') errors.push(o.body);
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     for (const thrown of [new Error('Account disabled'), 'Unavailable', null, {}, {message: 42},
       {get message() { throw new Error('unreadable'); }}, new Error('x'.repeat(1000))]) {
@@ -153,7 +158,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('step and console protect caller credentials without probing thrown proxies', async t => {
     const titles = [], lines = [];
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async()=>{}}));
+    mockAttempt(t, runner, {timeout:0,attach:async()=>{}});
     t.mock.method(runner,'step',(title,body)=>{titles.push(title); return body();});
     t.mock.method(Logger,'info',(_,line)=>lines.push(line));
     const {api,calls}=sequence([response(200)],{consoleLogs:true});
@@ -172,9 +177,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('native abort reasons retain messages and categories without sending', async t => {
     const errors=[];
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if(name==='Request error') errors.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     const {api,calls}=sequence([]);
     for(const signal of [AbortSignal.abort(), AbortSignal.abort(new DOMException('Deadline elapsed','TimeoutError'))]){
@@ -192,7 +197,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       getPrototypeOf(){traps++; return null;}
     });
     const params=Object.assign(Object.create(prototype),{businessId:'first'});
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async()=>{}}));
+    mockAttempt(t, runner, {timeout:0,attach:async()=>{}});
     t.mock.method(runner,'step',(_,body)=>body());
     const {api,calls}=sequence([response(200)]);
     await api.get('/orders',{params});
@@ -203,7 +208,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('destination guards report only the unsent error without inspecting rejected data', async t => {
     const errors = [], lines = [];
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => errors.push([name, JSON.parse(o.body)])}));
+    mockAttempt(t, runner, {timeout:0,attach: async (name, o) => errors.push([name, JSON.parse(o.body)])});
     t.mock.method(Logger, 'error', (_, line) => lines.push(line));
     let acquisitions = 0, reads = 0;
     const {api, calls} = sequence([], {bearerTokenProvider: async () => { acquisitions++; return 'private'; }});
@@ -231,9 +236,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('a throwing classification getter cannot suppress error evidence', async t => {
     const errors = [], lines = [];
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, o) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, o) => {
       if (name === 'Request error') errors.push(JSON.parse(o.body));
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     t.mock.method(Logger, 'error', (_, line) => lines.push(line));
     const failure = Object.defineProperty(new Error('Original message'), 'code', {get() { throw new Error('unreadable'); }});
@@ -299,9 +304,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('concurrent unverified 401s expire only their own generation', async t => {
     const details = [], late = Promise.withResolvers(), entered = Promise.withResolvers();
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Response details') details.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     let tokens = 0, sends = 0;
     const api = new ApiActions({async fetch(path, {headers}) {
@@ -370,9 +375,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('report copies avoid getters, proxies and stream reads and honor published options', async t => {
     const entries = [];
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body,contentType}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body,contentType}) => {
       entries.push([name, contentType === 'application/json' ? JSON.parse(body) : body,contentType]);
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     const url = 'https://service.test/orders';
     let reads = 0, getters = 0;
@@ -434,9 +439,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('submitted query preserves ordered values, masks credentials and avoids getters', async t => {
     const entries = [], titles = [];
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name === 'Request details') entries.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(title,body)=>{ titles.push(title); return body(); });
     const url = '/gateway/users?filter=one&access%5Ftoken=demo&filter=two&access_token=sample&empty=#section';
     const params = Object.freeze({nationalId:'ID 42',page:2,active:true});
@@ -474,7 +479,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     const url = 'http://127.0.0.1:' + server.address().port + '/orders?view=detail';
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => evidence.push([name, JSON.parse(body)])}));
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => evidence.push([name, JSON.parse(body)])});
     t.mock.method(runner, 'step', (_, body) => body());
     let original, reads;
     const api = new ApiActions({async fetch(...args) {
@@ -522,9 +527,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base = 'http://127.0.0.1:' + server.address().port;
     const ctx = await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name === 'Response details') details.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     let tokens = 0, sends = 0;
     const api = new ApiActions({async fetch(...args) {
@@ -601,9 +606,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext({baseURL:'http://127.0.0.1:' + server.address().port + inherited});
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') reports.push(JSON.parse(body));
-    }}));
+    }});
     let tokens = 0;
     const api = new ApiActions({async fetch(...args) {
       const response = await ctx.fetch(...args);
@@ -649,10 +654,10 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') requests.push(JSON.parse(body));
       if (name === 'Response details') decisions.push(JSON.parse(body));
-    }}));
+    }});
     for (const params of ['view=current', new URLSearchParams('view=current'), {view:'current'}]) {
       let tokens = 0;
       const responses = [], before = applied;
@@ -698,9 +703,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({timeout:0,attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') requests.push(JSON.parse(body));
-    }}));
+    }});
     const inline = '?tag=A%20B&token=one', encoded = 'tag=C%2bD&empty=&tag=E+F&token=two';
     for (const [search, params, expected] of [
       ['?part=2&part=1&sig=Demo%2B42%3D', undefined, '?part=2&part=1&sig=Demo%2B42%3D'],
@@ -750,9 +755,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base='http://127.0.0.1:'+server.address().port;
     const ctx=await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name !== 'Response body') evidence.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     for (const kind of ['ordinary','stable','deleting method','deleting getter','proxy','iterator']) {
       let params=new URLSearchParams('view=current');
@@ -853,9 +858,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base='http://127.0.0.1:'+server.address().port;
     const ctx=await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name !== 'Response body') evidence.push([name,JSON.parse(body)]);
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     t.mock.method(Logger,'error',(_,line)=>lines.push(line));
     let acquired=0;
@@ -919,9 +924,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base = 'http://127.0.0.1:' + server.address().port;
     const ctx = await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({timeout:0,attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name === 'Response details') details.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     for (const kind of ['fresh','single-use','buffered','cached','deleted','nested','form']) {
       const start = wire.length, opened = streams.length, responses = [];
