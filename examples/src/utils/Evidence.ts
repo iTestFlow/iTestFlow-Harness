@@ -112,6 +112,12 @@ export function inspectable(value: object): boolean {
   return true;
 }
 
+// Remember bounded, operation-local credential echoes only. No persistent state.
+export function rememberSecret(secret: string, known: string[]): void {
+  if (secret.length >= 2 && secret.length <= 4096 &&
+      known.length < 32 && !known.includes(secret)) known.push(secret);
+}
+
 /** Copy data descriptors only. Ancestors, unlike shared siblings, are circular. */
 export function reportValue(input: unknown, level = sensitivity(), known: string[] = [], mask = false): unknown {
   let remaining = 4096, chars = inputLimit;
@@ -121,10 +127,7 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
     if (depth > 16 || --remaining < 0) return omitted;
     if (typeof value !== 'object') {
       if (mask) {
-        // Remember bounded, operation-local credential echoes only. No persistent state.
-        const secret = typeof value === 'string' ? value : Number.isFinite(value) ? String(value) : '';
-        if (secret.length >= 2 && secret.length <= 4096 &&
-            known.length < 32 && !known.includes(secret)) known.push(secret);
+        rememberSecret(typeof value === 'string' ? value : Number.isFinite(value) ? String(value) : '', known);
         return '***';
       }
       if (typeof value === 'string') return (chars -= value.length) < 0 ? omitted : value;

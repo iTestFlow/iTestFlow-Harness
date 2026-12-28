@@ -1,4 +1,4 @@
-import { attach, budget, eligible, inputLimit, inspectable, own, reportValue, safeText, sensitive, sensitivity } from './Evidence.js';
+import { attach, budget, eligible, inputLimit, inspectable, own, rememberSecret, reportValue, safeText, sensitive, sensitivity } from './Evidence.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { STATUS_CODES } from 'node:http';
 import { ReadStream } from 'node:fs';
@@ -232,7 +232,9 @@ export class ApiActions {
                   // These are already bounded copies. Reapply masking only after learning a new secret.
                   query: known.length === querySecrets ? query : reportValue(query, level, known), queryOrder: order.length ? order : undefined, auth,
                   headers: reportHeaders(options.headers, known),
-                  body: known.length === bodySecrets ? submitted : reportValue(submitted, level, known) }, limit, reportWarning);
+                  body: known.length === bodySecrets ? submitted :
+                    typeof options.data === 'string' ? requestBody(options, level !== 'off', known) :
+                    reportValue(submitted, level, known) }, limit, reportWarning);
                 const result = { operationId, attempt: number, status, durationMs, authentication };
                 const active = activeOwner() && eligible(info);
                 if (active && response) {
@@ -465,6 +467,7 @@ function xmlEvidence(text: string, known: string[]) {
     const start = opening.index! + opening[0].length;
     const end = text.indexOf('<', start);
     if (end < 0 || !text.startsWith('</' + name + '>', end)) return '<XML omitted: complex sensitive field>';
+    rememberSecret(text.slice(start, end), known);
     copy += text.slice(previous, start) + (end === start ? '' : '***');
     previous = end;
   }
@@ -489,14 +492,20 @@ function csvEvidence(text: string, known: string[]): string {
   if (columns.length > 4096 || columns.some(key => !/^[a-z_][\w. -]*$/i.test(key.trim()))) return unavailable;
   const level = sensitivity();
   const mask = columns.map(key => sensitive(key.trim(), level));
+  const rows: string[][] = [];
   let cells = columns.length;
   for (let i = 1; i < lines.length; i++) {
-    if (!lines[i]) continue;
+    if (!lines[i]) { rows.push([]); continue; }
     const row = lines[i].split(',', columns.length + 1);
     if (row.length !== columns.length || (cells += row.length) > 4096) return unavailable;
-    lines[i] = row.map((value, j) => mask[j] && value ? '***' : value).join(',');
+    rows.push(row);
+    row.forEach((value, j) => { if (mask[j]) rememberSecret(value, known); });
   }
-  return safeText(lines.join(text.includes('\r\n') ? '\r\n' : '\n'), level, known);
+  // Collect echoes across rows first, then keep free-text masks inside each cell.
+  rows.forEach((row, i) => {
+    lines[i + 1] = row.map((value, j) => mask[j] && value ? '***' : safeText(value, level, known)).join(',');
+  });
+  return lines.join(text.includes('\r\n') ? '\r\n' : '\n');
 }
 
 function requestBody(options: FetchOptions, redact: boolean, known: string[]) {

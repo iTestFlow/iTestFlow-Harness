@@ -3,18 +3,18 @@ import { test, type Locator, type Page } from '@playwright/test';
 import type { ScreenshotSettings } from '../config/reporting.js';
 import { annotateScreenshot, type Box } from './ScreenshotImage.js';
 
-const credentials = ['input[type=password]', '[autocomplete~=current-password]', '[autocomplete~=new-password]',
-  '[autocomplete~=one-time-code]', '[autocomplete~=cc-number]', '[autocomplete~=cc-csc]',
-  '[autocomplete~=cc-exp]', '[autocomplete~=cc-exp-month]', '[autocomplete~=cc-exp-year]',
+const credentials = ['input[type=password]', '[autocomplete~=current-password i]', '[autocomplete~=new-password i]',
+  '[autocomplete~=one-time-code i]', '[autocomplete~=cc-number i]', '[autocomplete~=cc-csc i]',
+  '[autocomplete~=cc-exp i]', '[autocomplete~=cc-exp-month i]', '[autocomplete~=cc-exp-year i]',
   'input[name=card_number i]', 'input[name=cvc i]', 'input[name=otp i]', 'input[name=cvv i]', 'input[name=cardNumber i]', 'input[name=password i]'].join(',');
-const personal = [credentials, 'input[type=email]', 'input[type=tel]', '[autocomplete~=email]',
-  '[autocomplete~=cc-given-name]', '[autocomplete~=cc-additional-name]', '[autocomplete~=cc-family-name]',
-  '[autocomplete~=tel-country-code]', '[autocomplete~=tel-area-code]', '[autocomplete~=tel-local-prefix]',
-  '[autocomplete~=tel-local-suffix]', '[autocomplete~=tel-extension]', '[autocomplete~=tel]', '[autocomplete~=tel-national]', '[autocomplete~=tel-local]',
-  '[autocomplete~=additional-name]', '[autocomplete~=cc-name]', '[autocomplete~=name]', '[autocomplete~=given-name]', '[autocomplete~=family-name]',
-  '[autocomplete~=street-address]', '[autocomplete~=address-line1]', '[autocomplete~=address-line2]',
-  '[autocomplete~=address-line3]', '[autocomplete~=postal-code]', '[autocomplete~=bday-day]',
-  '[autocomplete~=bday-month]', '[autocomplete~=bday-year]', '[autocomplete~=bday]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]'].join(',');
+const personal = [credentials, 'input[type=email]', 'input[type=tel]', '[autocomplete~=email i]',
+  '[autocomplete~=cc-given-name i]', '[autocomplete~=cc-additional-name i]', '[autocomplete~=cc-family-name i]',
+  '[autocomplete~=tel-country-code i]', '[autocomplete~=tel-area-code i]', '[autocomplete~=tel-local-prefix i]',
+  '[autocomplete~=tel-local-suffix i]', '[autocomplete~=tel-extension i]', '[autocomplete~=tel i]', '[autocomplete~=tel-national i]', '[autocomplete~=tel-local i]',
+  '[autocomplete~=additional-name i]', '[autocomplete~=cc-name i]', '[autocomplete~=name i]', '[autocomplete~=given-name i]', '[autocomplete~=family-name i]',
+  '[autocomplete~=street-address i]', '[autocomplete~=address-line1 i]', '[autocomplete~=address-line2 i]',
+  '[autocomplete~=address-line3 i]', '[autocomplete~=postal-code i]', '[autocomplete~=bday-day i]',
+  '[autocomplete~=bday-month i]', '[autocomplete~=bday-year i]', '[autocomplete~=bday i]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]'].join(',');
 
 type Targets = {boxes: Box[]; visible: number};
 

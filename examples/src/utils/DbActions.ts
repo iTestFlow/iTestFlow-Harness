@@ -138,7 +138,7 @@ export class DbActions {
     this.pool = undefined;
     if (!pool) return;
 
-    return this.dispatch(owner, `DB CLOSE ${this.label()}`, async () => {
+    return this.dispatch(owner, owner && this.owns(owner) ? `DB CLOSE ${this.label()}` : 'DB CLOSE', async () => {
       const timestamp = new Date().toISOString();
       const start = Date.now();
       let failure: { cause: unknown } | undefined;
@@ -147,9 +147,11 @@ export class DbActions {
       } catch (err) {
         failure = { cause: err };
       }
-      const entry = this.baseEntry('CLOSE', timestamp, Date.now() - start);
-      if (failure) entry.error = this.toErrorInfo(failure.cause, owner, 'close');
-      await this.report(entry, owner);
+      if (!owner || this.owns(owner)) {
+        const entry = this.baseEntry('CLOSE', timestamp, Date.now() - start);
+        if (failure) entry.error = this.toErrorInfo(failure.cause, owner, 'close');
+        await this.report(entry, owner);
+      }
       if (failure) throw failure.cause;
     });
   }
@@ -190,23 +192,25 @@ export class DbActions {
       recordsets: (result.recordsets as T[][]).map(rs => [...rs]),
       rowsAffected: result.rowsAffected,
     };
-    const entry = this.baseEntry('QUERY', timestamp, durationMs);
-    if (business) entry.rowCount = business.rows.length;
-    const known: string[] = [];
-    if (this.owns(owner)) {
-      try {
-        entry.sql = sqlEvidence(queryText);
-        entry.params = reportValue(params, sensitivity(), known) as DbQueryLog['params'];
-        if (business) {
-          entry.rowsAffected = reportValue(business.rowsAffected) as number[];
-          entry.recordsetCount = business.recordsets.length;
-          entry.rows = reportValue(business.recordsets.length > 1 ? business.recordsets : business.rows, sensitivity(), known);
-        }
-      } catch { entry.rows = '<results unavailable>'; }
-    }
-    if (failure) entry.error = this.toErrorInfo(failure.cause, owner, phase, known);
+    if (!owner || this.owns(owner)) {
+      const entry = this.baseEntry('QUERY', timestamp, durationMs);
+      if (business) entry.rowCount = business.rows.length;
+      const known: string[] = [];
+      if (owner) {
+        try {
+          entry.sql = sqlEvidence(queryText);
+          entry.params = reportValue(params, sensitivity(), known) as DbQueryLog['params'];
+          if (business) {
+            entry.rowsAffected = reportValue(business.rowsAffected) as number[];
+            entry.recordsetCount = business.recordsets.length;
+            entry.rows = reportValue(business.recordsets.length > 1 ? business.recordsets : business.rows, sensitivity(), known);
+          }
+        } catch { entry.rows = '<results unavailable>'; }
+      }
+      if (failure) entry.error = this.toErrorInfo(failure.cause, owner, phase, known);
 
-    await this.report(entry, owner);
+      await this.report(entry, owner);
+    }
 
     if (failure) throw failure.cause;
     if (!business) throw new Error(`DB query failed without a result: ${this.stepTitle(queryText)}`);
@@ -238,9 +242,11 @@ export class DbActions {
       } catch (err) {
         failure = { cause: err };
       }
-      const entry = this.baseEntry('CONNECT', timestamp, Date.now() - start);
-      if (failure) entry.error = this.toErrorInfo(failure.cause, owner, 'connect');
-      await this.report(entry, owner);
+      if (!owner || this.owns(owner)) {
+        const entry = this.baseEntry('CONNECT', timestamp, Date.now() - start);
+        if (failure) entry.error = this.toErrorInfo(failure.cause, owner, 'connect');
+        await this.report(entry, owner);
+      }
 
       if (failure) throw failure.cause;
       if (!pool) throw new Error(`DB connect failed: ${this.serverLabel()}/${this.config.database}`);

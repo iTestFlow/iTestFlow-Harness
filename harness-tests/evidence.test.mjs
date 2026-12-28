@@ -84,9 +84,9 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       await page.evaluate(attrs=>attrs.forEach((attr,i)=>{
         const node=document.createElement('input');
         node.setAttribute('autocomplete',attr);
-        node.style.cssText='top:100px;left:'+i*115+'px';
+        node.style.cssText='top:'+(100+100*Math.floor(i/8))+'px;left:'+(i%8)*115+'px';
         document.body.append(node);
-      }),controls);
+      }),[...controls,'ONE-TIME-CODE','billing CC-NUMBER','New-Password','TEL-LOCAL-PREFIX','CC-GIVEN-NAME','off']);
       const record={ACCESS_TOKEN:['hidden',null,'',{},[],{a:'hidden'}],email:'user@example.invalid',productId:42,code:'DENIED'};
       let getters=0;
       const data={record, repeated:record,get unsafe(){getters++;throw Error()},opaque:new Proxy({},{ownKeys(){getters++;throw Error()}})};
@@ -96,6 +96,7 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       const db=new DbActions({server:'internal',database:'sales',name:'Orders',user:'fixture',password:marker});
       let failure, calls=0;
       db.pool={connected:true,request:()=>({input(){},async query(){calls++;if(failure)throw failure;return {recordset:[data],recordsets:[[data]],rowsAffected:[1]}}})};
+      const assignment=value=>['password',value].join('=');
       for(const level of ['off','moderate','high']){
         process.env.DATA_SENSITIVITY=level;
         const protectedLevel=level!=='off';
@@ -200,6 +201,10 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(pixel(155)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
         expect(pixel(270)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
         for(let i=0;i<controls.length;i++)expect(pixel(i*115+20+100*image.width)).toEqual(level==='high'?[255,0,255]:[255,255,255]);
+        for(let i=0;i<6;i++){
+          const masked=i<3?protectedLevel:i<5&&level==='high';
+          expect(pixel(i*115+20+200*image.width)).toEqual(masked?[255,0,255]:[255,255,255]);
+        }
         const start=info.attachments.length;
         expect((await db.query("select 'hidden', @otp",{otp:'hidden'})).rows[0] === data).toBe(true);
         const [details,results]=info.attachments.slice(start).map(a=>JSON.parse(a.body));
@@ -220,6 +225,41 @@ test('policy, native pixels, bounded data, original outcomes and optional report
           expect(JSON.parse(info.attachments.at(-1).body)).toBe(expected);
           expect(calls).toBe(1);
           expect((await native.body()).toString()).toBe(csv);
+        }
+        const sentinel='csvSentinel88';
+        for(const [type,data] of [
+          ['text/csv','orderId,password,reason,quantity\n127,csvSentinel88,invalid csvSentinel88,5\n128,,invalid '+assignment('hidden')+',6\n'],
+          ['application/csv','reason,password,quantity\r\ninvalid csvSentinel88,,5\r\n,csvSentinel88,6\r\n'],
+          ['application/xml','<order><reason>invalid csvSentinel88</reason><password>csvSentinel88</password><password></password></order>']
+        ]){
+          const headers={'content-type':type};
+          let sent=0, reads=0;
+          const native={...response,headers:()=>headers,body:async()=>{reads++;return Buffer.from(data)}};
+          const error=new Error('invalid '+sentinel+'\nCall log: POST /orders');
+          const stack=error.stack;
+          const api=new ApiActions({fetch:async(path,options)=>{
+            if(options.data!==undefined && options.data!==data)throw Error("Request changed");
+            sent++;
+            if(path==='/failure')throw error;
+            return native;
+          }});
+          const expected=protectedLevel?data.replaceAll(sentinel,'***').replace('=hidden','=***'):data;
+          const start=info.attachments.length;
+          expect(await api.post('/orders',{headers,data})).toBe(native);
+          expect(JSON.parse(info.attachments[start].body).body).toBe(expected);
+          expect(JSON.parse(info.attachments.at(-1).body)).toBe(expected);
+          await api.get('/orders');
+          expect(JSON.parse(info.attachments.at(-1).body)).toBe(expected);
+          await expect(api.post('/failure',{headers,data})).rejects.toBe(error);
+          expect(error.stack).toBe(stack);
+          expect(JSON.parse(info.attachments.at(-1).body).message).toBe(protectedLevel?error.message.replace(sentinel,'***'):error.message);
+          native.headers=()=>({'content-type':'application/json'});
+          native.body=async()=>{reads++;return Buffer.from(JSON.stringify({reason:'invalid '+sentinel}))};
+          await api.post('/orders',{headers,data});
+          expect(JSON.parse(info.attachments.at(-1).body).reason).toBe('invalid '+(protectedLevel?'***':sentinel));
+          await api.get('/orders');
+          expect(JSON.parse(info.attachments.at(-1).body).reason).toBe('invalid '+sentinel);
+          expect([sent,reads]).toEqual([5,4]);
         }
         const xml='<order><password>'+marker+'</password><status>APPROVED</status></order>';
         let dispatched=0,read=0;
@@ -266,6 +306,10 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       const copies=info.attachments.slice(echoStart).map(a=>a.body.toString());
       expect(copies).toHaveLength(3);
       expect(copies.join('')).not.toContain(marker);
+      const table='orderId,password,reason,quantity\n127,csvSentinel88,invalid '+assignment('hidden')+',5\n128,,invalid '+marker+',6';
+      const tableStart=info.attachments.length;
+      await echo.post('/orders',{headers:{'content-type':'text/csv'},data:table});
+      expect(JSON.parse(info.attachments[tableStart].body).body).toBe('orderId,password,reason,quantity\n127,***,invalid '+assignment('***')+',5\n128,,invalid ***,6');
       const query=new URLSearchParams('businessId=first');
       Object.defineProperty(query,'size',{get(){getters++;query.set('businessId','mutated');return 1}});
       const observe=new ApiActions({fetch:async(url,options)=>{
@@ -340,6 +384,7 @@ test('late database, API and UI work cannot report into another native attempt',
       await ready;
     });
     test('second',async({},info)=>{
+      process.env.DATA_SENSITIVITY='invalid';
       release();
       const [result,failure,native,,,apiError,uiError,assertion]=await work;
       expect(apiError).toBe(error);

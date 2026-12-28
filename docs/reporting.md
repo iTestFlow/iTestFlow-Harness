@@ -37,7 +37,7 @@ When a new report completes, the previous current HTML is archived under
 `reports/allure-history/<timestamp>[-NNN].html`. The history root may be selected
 with `HARNESS_ALLURE_HISTORY` (or the starter's `allureConfig.historyDir`); it must
 remain separate from the current report and raw staging. Consumer GitHub Actions
-uploads only the verified invocation copy and `reports/playwright-report/`, including
+uploads only the verified invocation copy and `reports/delivery-<uuid>-html/`, including
 Playwright's supporting assets. It does not upload or restore report history or raw
 Allure results. The harness's own validation/release workflows are unchanged.
 
