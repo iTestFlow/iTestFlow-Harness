@@ -203,7 +203,14 @@ export async function runBrowserScenario(run, roots, {target, storageState, secr
                 catch (error) {if (!error.refused) {dispatched ||= error.dispatched === true; failure ??= error;} throw error;}
               })(), true);
             },
-            evidence: (kind, value) => {requireActive(); return track(observe(current, kind, publicObservation(value), () => {if (!active) throw new Error('The browser attempt context has ended.');}));},
+            evidence: (kind, value) => {
+              requireActive();
+              const write = observe(current, kind, publicObservation(value), () => {if (!active) throw new Error('The browser attempt context has ended.');});
+              // Only optional diagnostic delivery may fail before track records an attempt failure.
+              if (kind === 'observation' && value?.partOfVerdict === false && Array.isArray(value.diagnostics))
+                return track(write.catch(() => {requireActive(); return undefined;}));
+              return track(write);
+            },
             verifyEvidence: () => {
               requireActive(); const ids = new Set(current.evidenceIds);
               for (const record of observations.evidence) if (ids.has(record.id)) {verifyEvidence(run, roots, record); ids.delete(record.id);}

@@ -341,7 +341,9 @@ if (process.env.HARNESS_ALLURE_LOCATOR_PROOF === '1') for (const fails of [false
     const required = ["Click locator('#submit')", "Fill \"synthetic-user\" locator('#field')", "Expect the message to be visible → locator('#message')",
       "Expect the rows to show as many item(s) as the reference set → locator('#actual li') (reference: locator('#reference li'))",
       'Expect the total to be 2', 'Expect the page URL to be "about:blank"'];
-    for (const directory of ['allure-results', `${scoped.reporting.directory}/allure-results`]) {
+    const root = join(f.roots.projectRoot, 'allure-results');
+    const [invocation] = readdirSync(root);
+    for (const directory of [join('allure-results', invocation), `${scoped.reporting.directory}/allure-results`]) {
       const result = allureResults(join(f.roots.projectRoot, directory))[0], steps = flatten(result.steps);
       assert.equal(result.status, fails ? 'failed' : 'passed');
       for (const title of required) assert(steps.some(step => step.name === title), title);
@@ -353,7 +355,8 @@ if (process.env.HARNESS_ALLURE_LOCATOR_PROOF === '1') for (const fails of [false
         assert.equal(images.length, 2);
         for (const image of images) {
           const png = readFileSync(join(f.roots.projectRoot, directory, image.source));
-          assert(png.readUInt32BE(20) > 720, 'Both immediate and end-of-test PNGs include a caption.');
+          if (image.name === 'screenshot') assert.equal(png.readUInt32BE(20),720,'Native pixels remain untouched.');
+          else assert(png.readUInt32BE(20) > 720,'Only the protected immediate image includes a caption.');
         }
       }
       const business = result.steps.find(step => step.name === 'Business locator checks');

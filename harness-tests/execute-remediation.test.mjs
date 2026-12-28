@@ -179,6 +179,12 @@ test('network context retains observations without exposing path values or decid
   assert.deepEqual(diagnosticDelta('requests',reply,state).entries, []);
   const log = diagnosticDelta('console',{result:'[ERROR] https://app.test/refresh_token/hidden accessToken=hidden Bearer hidden'},{});
   assert(!JSON.stringify(log.entries).includes('hidden'));
+  for (const key of ['x-api-key','authorization','cookie','nationalId','secret','pwd','cvv']) {
+    const text = '[ERROR] ' + JSON.stringify({[key]:'hidden'});
+    assert(!JSON.stringify(diagnosticDelta('console',{result:text},{})).includes('hidden'));
+    const url = '1. [GET] https://app.test/' + key + '/hidden => [401]';
+    assert(!JSON.stringify(diagnosticDelta('requests',{result:url},{})).includes('hidden'));
+  }
 });
 
 test('malformed optional diagnostics and failed delivery cannot suppress or replay a reload', async t => {

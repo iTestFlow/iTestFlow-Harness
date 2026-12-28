@@ -37,9 +37,16 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
   try {
     if (text.length > inputLimit) return omitted;
     if (level === 'off') return text;
-    for (const secret of known.length > 1 ? [...known].sort((a, b) => b.length - a.length) : known) if (secret && secret.length >= 4) text = text.replaceAll(secret, '***');
-    if (!/[:=/@%]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return text;
+    // Mask names first. An echoed value such as "token" can itself be part of a key.
+    const protectEchoes = (value: string) => {
+      for (const secret of known.length > 1 ? [...known].sort((a, b) => b.length - a.length) : known)
+        if (secret.length >= 4) value = value.replaceAll(secret, '***');
+      return value;
+    };
+    if (!/[:=/@%]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return protectEchoes(text);
     const clean = text
+      .replace(/([?&])([\w.%_-]{1,80})=([^&#\s"'<>]+)/g, (part, sep, key) =>
+        sensitive(decodeURIComponent(key), level) ? sep + key + '=***' : part)
       .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
       .replace(/\b(Bearer|Basic)\s+[\w+./~=-]+/gi, '$1 ***')
       .replace(/\b(authorization|proxy-authorization|cookie|set-cookie):[ \t]*[^\r\n]+/gi, '$1: ***')
@@ -51,7 +58,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
     // Match keys before values so a harmless "Error:" prefix cannot hide a credential.
     let result = '', last = 0;
     const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^&,;<>\r\n"']+/y;
-    for (const field of clean.matchAll(/([\w.%_-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
+    for (const field of clean.matchAll(/(?<![\w.%_-])([\w.%_-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
       if (field.index! < last || !sensitive(decodeURIComponent(field[1]), level)) continue;
       const start = field.index! + field[0].length;
       if (clean[start] === '[' || clean[start] === '{') return '<omitted: embedded sensitive collection>';
@@ -63,7 +70,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
       last = start + value.length;
     }
     result += clean.slice(last);
-    return level === 'high' ? result.replace(/[\w.+%-]{1,128}(?:@|%40)[\w.-]{1,255}\.[a-z]{2,}/gi, '***') : result;
+    return protectEchoes(level === 'high' ? result.replace(/(?<![\w.+%-])[\w.+%-]+(?:@|%40)[\w.-]{1,255}\.[a-z]{2,}/gi, '***') : result);
   } catch { return '<unavailable: unsafe text>'; }
 }
 

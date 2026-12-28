@@ -72,6 +72,8 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(copy.record).not.toHaveProperty('absent');
         expect(safeText('/access_token/hidden?otp=hidden')).toBe(level==='off'?'/access_token/hidden?otp=hidden':'/access_token/***?otp=***');
         if(level!=='off'){
+          expect(safeText('/orders?password=abc;hidden&token=abc,hidden&id=2')).toBe('/orders?password=***&token=***&id=2');
+          expect(safeText('Error: access_token=hidden',level,['token'])).not.toContain('hidden');
           expect(safeText('Error: otp=123 456')).toBe('Error: otp=***');
           expect(safeText('/orders?token=abc?tail')).toBe('/orders?token=***');
           expect(safeText('{"password":["a","hidden"]}')).not.toContain('hidden');

@@ -67,14 +67,14 @@ jobs:
         #   APP_LOGIN_PASSWORD: ${{ secrets.APP_LOGIN_PASSWORD }}
 
       # GitHub has no built-in Tests tab; the JUnit file the reporters already
-      # produce (reports/junit/results.xml) can feed a checks-annotating action —
+      # produce for this invocation can feed a checks-annotating action —
       # e.g. dorny/test-reporter — if your org allows third-party actions:
       # - name: Publish test results as a check
       #   uses: dorny/test-reporter@v1
-      #   if: always()
+      #   if: always() && steps.run_specs.outputs.delivery != '' && hashFiles(format('{0}-junit/results.xml', steps.run_specs.outputs.delivery)) != ''
       #   with:
       #     name: Playwright results
-      #     path: reports/junit/results.xml
+      #     path: ${{ steps.run_specs.outputs.delivery }}-junit/results.xml
       #     reporter: java-junit
 
       - name: Publish HTML report

@@ -57,24 +57,24 @@ export function redact(value, privateValues = []) {
   return visit(value);
 }
 export const countSelectors = Object.freeze({button: 'button,input[type="button"],input[type="submit"],input[type="reset"]', textbox: 'textarea,input:not([type]):not([list]),input[type="text"]:not([list]),input[type="email"]:not([list]),input[type="tel"]:not([list]),input[type="url"]:not([list])', link: 'a[href],area[href]', checkbox: 'input[type="checkbox"]'});
-// Keep route context but never copy credential, customer or opaque URL segments.
+// Manual observations are independently protected, even when the starter policy is Off.
+function privateField(key) {
+  let name;
+  try {name = decodeURIComponent(key).replace(/[-_. ]/g, '');} catch {return true;}
+  return /^(?:users?|customers?|customerid|customername|(?:proxy)?authorization|(?:set)?cookies?|(?:x)?apikey|(?:xauth|access|refresh|id|identity)?token|password|pwd|passwd|(?:client)?secrets?|otp|onetime(?:password|code)|(?:credit)?cardnumber|pan|cvv|cvc|(?:card)?securitycode|nationalid(?:entity)?(?:number)?|ssn|email(?:address)?|(?:phone|mobile)(?:number)?|(?:first|last|full|given|family)?name|(?:street|shipping|billing)?address|dateofbirth|birthdate|dob)$/i.test(name);
+}
 function diagnosticPath(url) {
   const parts = url.pathname.split('/');
-  return parts.map((part, i) => {
-    if (!part) return '';
-    let previous;
-    try { previous = decodeURIComponent(parts[i - 1]).replace(/[-_]/g, ''); } catch { return '***'; }
-    if (!/^[a-z-]{1,40}$/i.test(part) ||
-        /^(?:users?|customers?|email|phone|password|otp|secrets?|(?:access|refresh|id|identity)?token|apikey|clientsecret)$/i.test(previous)) return '***';
-    return part;
-  }).join('/');
+  return parts.map((part, i) => !part || (/^[a-z-]{1,40}$/i.test(part) && !privateField(parts[i - 1])) ? part : '***').join('/');
 }
-const stripQueries = text => text.replace(/https?:\/\/[^\s<>"']+/g, value => {try {const url = new URL(value); return `${url.origin}${diagnosticPath(url)}`;} catch {return '[url]';}});
 function diagnosticText(message) {
-  return stripQueries(message)
-    .replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***')
-    .replace(/\b(?:authorization|cookie|password|api[-_]?key|(?:access|refresh|id|identity)?[-_]?token|client[-_]?secret|otp|card[-_]?number|cvv|cvc|national[-_]?id|email|phone|customer[-_]?id)["']?\s*[:=][^\n]*/gi, '***')
-    .slice(0, 4000);
+  const clean = message.replace(/https?:\/\/[^\s<>"']+/g, value => {
+    try {const url = new URL(value); return url.origin + diagnosticPath(url);} catch {return '[url]';}
+  }).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***');
+  for (const match of clean.matchAll(/([\w.%_-]{1,80})["']?\s*[:=]/g)) {
+    if (privateField(match[1])) return (clean.slice(0, match.index) + '***').slice(0, 4000);
+  }
+  return clean.slice(0, 4000);
 }
 export function diagnosticDelta(kind, reply, state) {
   const text = typeof reply.result === 'string' ? reply.result : JSON.stringify(reply), lines = text.split('\n'), entries = [];
@@ -271,7 +271,8 @@ export class BrowserCommands {
     }
     let artifactId;
     try {artifactId = await this.context.evidence('observation', {diagnostics: facts, partOfVerdict: false});}
-    catch {return [];}
+    catch (error) {if (this.interrupted || this.cancelled()) throw error; return [];}
+    if (!artifactId) return [];
     this.artifacts.set(artifactId, {id: artifactId, kind: 'observation', stateVersion: this.ledger.stateVersion}); return facts;
   }
   async finalize(effect, {interrupted = false} = {}) {
