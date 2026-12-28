@@ -439,20 +439,15 @@ function requestBody(options: FetchOptions, redact: boolean, known: string[]) {
   try {
     const data = options.data ?? options.form ?? options.multipart;
     if (typeof data === 'string' && data.length > inputLimit) return '<body omitted: evidence limit>';
+    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact, known);
     if (typeof data === 'string' && redact) {
       const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
       const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
-      // A URL inside JSON can resemble form data. Try masked JSON before guessing an inherited form type.
-      if (!type && /^\s*[\[{]/.test(data)) {
-        const masked = structured(data, true, known);
-        if (typeof masked !== 'string') return masked;
-      }
       if (encoded || (!type && data.includes('='))) {
         const fields = new URLSearchParams(data);
         if (encoded || Array.from(fields.keys()).some(key => sensitive(key))) return reportValue(fields, sensitivity(), known);
       }
     }
-    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact, known);
     return reportValue(data, sensitivity(), known);
   } catch { return '<request body unavailable>'; }
 }
@@ -477,7 +472,7 @@ async function responseBody(response: APIResponse, headers: Record<string, strin
     if (!eligible(info)) return;
     if (!type && bytes.includes(0)) return '<binary body omitted>';
     const text = bytes.toString('utf8');
-    if (type === 'application/x-www-form-urlencoded' && sensitivity() !== 'off') {
+    if (type === 'application/x-www-form-urlencoded' && sensitivity() !== 'off' && !/^\s*[\[{]/.test(text)) {
       return reportValue(new URLSearchParams(text), sensitivity(), known);
     }
     return structured(text, sensitivity() !== 'off', known);

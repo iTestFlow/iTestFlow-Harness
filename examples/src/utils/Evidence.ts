@@ -1,5 +1,5 @@
 import { types } from 'node:util';
-import { ReadStream } from 'node:fs';
+import { Stream } from 'node:stream';
 import type { TestInfo } from '@playwright/test';
 import { reportingDefaults } from '../config/reporting.js';
 
@@ -44,9 +44,10 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
     if (level === 'off') return text;
     // Mask names first. An echoed value such as "token" can itself be part of a key.
     const protectEchoes = (value: string) => {
+      if (value === '***') return value;
       for (const secret of known.length > 1 ? [...known].sort((a, b) => b.length - a.length) : known)
-        if (secret.length >= 4) value = value.replaceAll(secret, '***');
-        else if (secret.length >= 2) value = value.replaceAll(secret, (match, index) =>
+        if (secret.length >= 4 && !/^\d+$/.test(secret)) value = value.replaceAll(secret, '***');
+        else if (secret.length >= 2 && secret !== '**') value = value.replaceAll(secret, (match, index) =>
           /\w/.test(value[index - 1] ?? '') || /\w/.test(value[index + match.length] ?? '') ? match : '***');
       return value;
     };
@@ -117,7 +118,7 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
     if (types.isDate(value)) return mask ? '***' : Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
     if (Buffer.isBuffer(value)) return mask ? '***' : '<Buffer ' + Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength')!.get!.call(value) + ' bytes>';
     if (ArrayBuffer.isView(value)) return '<binary data omitted>';
-    if (value instanceof ReadStream) return '<file stream>';
+    if (value instanceof Stream || value instanceof ReadableStream) return '<stream omitted>';
     if (value instanceof Blob) return '<file>';
     if (ancestors.has(value)) return '<circular>';
     ancestors.add(value);
@@ -150,6 +151,7 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
   // Format the bounded copy after discovering sibling credentials, regardless of field order.
   function format(value: unknown): unknown {
     if (typeof value === 'string') return safeText(value, level, known);
+    if (typeof value === 'number' && known.includes(String(value))) return '***';
     if (value && typeof value === 'object') {
       const copy = value as Record<string, unknown>;
       for (const key of Object.keys(copy)) copy[key] = format(copy[key]);

@@ -34,6 +34,7 @@ test('policy, native pixels, bounded data, original outcomes and optional report
     import {ApiActions} from '../src/utils/ApiActions';
     import {DbActions} from '../src/utils/DbActions';
     import {gzipSync} from 'node:zlib';
+    import {Readable} from 'node:stream';
     import {createServer} from 'node:http';
     test('protected copies',async({page,request},info)=>{
       expect(sensitivity('invalid','off')).toBe('moderate');
@@ -46,6 +47,11 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       const sparse=[];
       sparse[4096]=1;
       expect(JSON.stringify(reportValue(Array(100).fill(sparse))).length).toBeLessThan(10000);
+      const stream=new Readable({objectMode:true,read(){throw Error('unexpected read')}});
+      stream.push('stream-private');
+      stream.push(null);
+      expect(reportValue(stream)).toBe('<stream omitted>');
+      expect(stream.readableLength).toBe(1);
       const buffer=Buffer.alloc(8);
       Object.defineProperty(buffer,'length',{get(){throw Error('read length')}});
       expect(reportValue(buffer)).toBe('<Buffer 8 bytes>');
@@ -80,7 +86,9 @@ test('policy, native pixels, bounded data, original outcomes and optional report
           expect(reportValue(new URLSearchParams('password%5Bprimary%5D=hidden&user%5Bpassword%5D=hidden'))).toEqual({'password[primary]':'***','user[password]':'***'});
           expect(safeText('/login?api+key=hidden&card+number=hidden')).toBe('/login?api+key=***&card+number=***');
           expect(safeText('GET token/hidden')).toBe('GET token/***');
-          expect(reportValue({otp:123456,message:'invalid 123456'}).message).toBe('invalid ***');
+          expect(reportValue({otp:123456,echo:123456,message:'invalid 123456',productId:'123456789'}))
+            .toEqual({otp:'***',echo:'***',message:'invalid ***',productId:'123456789'});
+          expect(reportValue({password:'**'}).password).toBe('***');
           expect(reportValue({cvv:'123',message:'Bad CVV 123 for 12345'}).message).toBe('Bad CVV *** for 12345');
           expect(safeText("Login failed for 'sa' on sales",level,['sa'])).toBe("Login failed for '***' on sales");
           const key='token'+'[]'.repeat(8000)+'X';
@@ -106,7 +114,15 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(details.sql.includes('hidden')).toBe(level==='off');
         expect(details.params.otp).toBe(level==='off'?'hidden':'***');
         const response={status:()=>200,headers:()=>({}),url:()=>'/orders',body(){getters++;}};
-        expect(await new ApiActions({fetch:async()=>response},{redactResponseBody:true}).get('/orders')).toBe(response);
+        const suppressed=new ApiActions({fetch:async()=>response},{redactResponseBody:true});
+        expect(await suppressed.get('/orders')).toBe(response);
+        if(level!=='off'){
+          const offset=info.attachments.length;
+          await suppressed.post('/orders',{data:'{"password":"hidden","url":"?a=1&token=xyz"'});
+          const request=JSON.parse(info.attachments[offset].body);
+          expect(request.body).toBe('<malformed body omitted>');
+          expect(JSON.stringify(request)).not.toContain('hidden');
+        }
       }
       const echoStart=info.attachments.length;
       const echo=new ApiActions({fetch:async()=>({status:()=>200,url:()=>'/orders',headers:()=>({'x-echo':marker}),body:async()=>Buffer.from(JSON.stringify({message:marker}))})},{bearerTokenProvider:async()=>marker});
