@@ -1,4 +1,4 @@
-import { safeText, reportValue, sensitive } from './Evidence.js';
+import { own, safeText, reportValue, sensitive } from './Evidence.js';
 import { types } from 'node:util';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { infoEnabled, loggingDefaults } from '../config/logging.js';
@@ -39,23 +39,18 @@ import { Logger } from './Logger.js';
 /** Renders an expected value for a step title: strings quoted, arrays compact ("[] (empty)" when empty), regexes verbatim, objects as clipped single-line JSON. Never throws. */
 function fmt(value: unknown, subject = ''): string {
   try {
-    const words = subject.trim().split(/\s+/).slice(-4);
-    if (words.some((_, i) => sensitive(words.slice(i).join(' ')))) return formatCopy(reportValue(value, undefined, [], true));
-    if (types.isRegExp(value)) {
-      // RegExp.toString reads source and flags through the instance.
-      if (Object.getPrototypeOf(value) !== RegExp.prototype || Object.getOwnPropertyNames(value).some(key => key !== 'lastIndex'))
-        return '<custom regex>';
-      return RegExp.prototype.toString.call(value);
-    }
-    return formatCopy(reportValue(value));
+    const words = subject.trim().replace(/\s+(?:field|input|value|textbox)$/i, '').split(/\s+/).slice(-4);
+    const mask = words.some((_, i) => sensitive(words.slice(i).join(' ')));
+    return formatCopy(reportValue(value, undefined, [], mask), value);
   } catch { return '<unavailable>'; }
 }
 
-function formatCopy(value: unknown): string {
+function formatCopy(value: unknown, original: unknown): string {
+  if (typeof value === 'string' && types.isRegExp(original)) return value;
   if (typeof value === 'string') return `"${value}"`;
   if (Array.isArray(value)) {
     if (value.length === 0) return '[] (empty)';
-    return `[${value.map((entry) => formatCopy(entry)).join(', ')}]`;
+    return `[${value.map((entry, i) => formatCopy(entry, own(original, String(i)))).join(', ')}]`;
   }
   if (value !== null && typeof value === 'object') {
     try {

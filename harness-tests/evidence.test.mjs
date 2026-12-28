@@ -37,7 +37,8 @@ test('policy, native pixels, bounded data, original outcomes and optional report
     import {DbActions} from '../src/utils/DbActions';
     import {gzipSync} from 'node:zlib';
     import {Readable} from 'node:stream';
-    import {expectToBe} from '../src/utils/Expects';
+    import {expectToBe,expectToHaveText,expectToHaveAttribute,expectToHaveValue} from '../src/utils/Expects';
+    import {Logger} from '../src/utils/Logger';
     import {createServer} from 'node:http';
     test('protected copies',async({page,request},info)=>{
       expect(sensitivity('invalid','off')).toBe('moderate');
@@ -58,6 +59,8 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       let regexReads=0;
       const customized=Object.defineProperty(/example/,'source',{get(){regexReads++;return 'example'}});
       expectToBe('the pattern',customized,customized);
+      const patterns=[customized,/yes/i];
+      expectToBe('the patterns',patterns,patterns);
       expect(regexReads).toBe(0);
       const stream=new Readable({objectMode:true,read(){throw Error('unexpected read')}});
       stream.push('stream-private');
@@ -81,6 +84,40 @@ test('policy, native pixels, bounded data, original outcomes and optional report
       db.pool={connected:true,request:()=>({input(){},async query(){calls++;if(failure)throw failure;return {recordset:[data],recordsets:[[data]],rowsAffected:[1]}}})};
       for(const level of ['off','moderate','high']){
         process.env.DATA_SENSITIVITY=level;
+        const protectedLevel=level!=='off';
+        const logs=[];
+        const prior=console.info;
+        process.env.EXPECT_CONSOLE_LOGS='true';
+        console.info=line=>logs.push(line);
+        try {
+          await page.evaluate(value=>{
+            const input=document.querySelector('input');
+            input.value=value;input.setAttribute('password',value);
+            if(!document.querySelector('span'))document.body.insertAdjacentHTML('beforeend','<span>YES</span><span>OK</span>');
+          },marker);
+          const input=page.locator('input').first();
+          for(const label of ['Password field','OTP value','password input','Access token textbox','productId field']){
+            const masked=protectedLevel && label!=='productId field';
+            await expectToHaveValue(label,input,marker);
+            expect(info.attachments.at(-1).name.includes(marker)).toBe(!masked);
+            expect(logs.at(-1).includes(marker)).toBe(!masked);
+          }
+          await expectToHaveAttribute('the control',input,'password',marker);
+          expect(info.attachments.at(-1).name.includes(marker)).toBe(!protectedLevel);
+          expect(logs.at(-1).includes(marker)).toBe(!protectedLevel);
+          await expectToHaveText('the items',page.locator('span'),[/yes/i,/OK/]);
+          expect(info.attachments.at(-1).name).toContain('[/yes/i, /OK/]');
+          expect(logs.at(-1)).toContain('[/yes/i, /OK/]');
+          const message='SELECT failed: '+['password','@'+marker].join('=');
+          Logger.info('Driver',message);
+          expect(logs.at(-1).includes(marker)).toBe(!protectedLevel);
+          const abort=new DOMException(message,'AbortError');
+          const api=new ApiActions({fetch:async()=>{throw abort}});
+          await expect(api.get('/abort')).rejects.toBe(abort);
+          const error=JSON.parse(info.attachments.at(-1).body);
+          expect(error.category).toBe('AbortError');
+          expect(error.message).toBe(protectedLevel?message.replace('@'+marker,'***'):message);
+        } finally {console.info=prior}
         const copy=reportValue(data);
         expect(copy.record.ACCESS_TOKEN).toEqual(level==='off'?record.ACCESS_TOKEN:['***',null,'',{},[],{a:'***'}]);
         expect(copy.repeated).toEqual(copy.record);
@@ -138,10 +175,18 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         expect(JSON.parse(info.attachments[offsetXml].body).body).toBe(protectedXml);
         expect(JSON.parse(info.attachments.at(-1).body)).toBe(protectedXml);
         expect([dispatched,read]).toEqual([1,1]);
+        for(const body of ['<password value="'+marker+'"/>','<password value="'+marker+'">x</password>','<order value="ok"/>']){
+          document.body=async()=>{read++;return Buffer.from(body)};
+          const start=info.attachments.length;
+          expect(await xmlApi.post('/orders',{data:body})).toBe(document);
+          const expected=protectedLevel && body.includes(marker)?'<XML omitted: complex sensitive field>':body;
+          expect(JSON.parse(info.attachments[start].body).body).toBe(expected);
+          expect(JSON.parse(info.attachments.at(-1).body)).toBe(expected);
+        }
         document.headers=()=>({'content-type':'application/' + ['password',marker].join('=')});
         expect(await xmlApi.get('/orders')).toBe(document);
         expect(JSON.parse(info.attachments.at(-1).body)).toBe('<binary body omitted>');
-        expect([dispatched,read]).toEqual([2,1]);
+        expect([dispatched,read]).toEqual([5,4]);
         const suppressed=new ApiActions({fetch:async()=>response},{redactResponseBody:true});
         expect(await suppressed.get('/orders')).toBe(response);
         if(level!=='off'){

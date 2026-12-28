@@ -78,7 +78,7 @@ function sqlEvidence(text: string): string {
   if (sensitivity() === 'off') return text;
   if (/--|\/\*|["\x60]/.test(text)) return '<SQL omitted: unsupported quoting or comments>';
   const statement = text.replace(/'(?:''|[^'])*'/g, "'***'").replace(/\b(?:0x[\da-f]+|\d+(?:\.\d+)?(?:e[+-]?\d+)?)\b/gi, '***');
-  return statement.replaceAll("'***'", '').includes("'") ? '<SQL omitted: incomplete literal>' : safeText(statement);
+  return statement.replaceAll("'***'", '').includes("'") ? '<SQL omitted: incomplete literal>' : safeText(statement, sensitivity(), [], 'sql');
 }
 
 /**
@@ -159,7 +159,8 @@ export class DbActions {
     let work: Promise<R> | undefined;
     const once = () => work ??= fn(eligible(info));
     try {
-      await test.step(safeText(title), async () => { await once(); });
+      // The alias and SQL are already protected separately. Keep parameter references intact.
+      await test.step(title, async () => { await once(); });
     } catch { /* Return or throw the original outcome even if the reporter failed. */ }
     return once();
   }

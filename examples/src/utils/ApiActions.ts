@@ -445,7 +445,9 @@ function xmlEvidence(text: string, known: string[]) {
   let previous = 0, copy = '';
   for (const opening of text.matchAll(/<([a-z_][\w.:-]*)(?:\s[^<>]*)?>/gi)) {
     const name = opening[1];
-    if (!sensitive(name.split(':').pop()!, level) || opening[0].endsWith('/>')) continue;
+    if (!sensitive(name.split(':').pop()!, level)) continue;
+    if (!/^\s*\/?>$/.test(opening[0].slice(name.length + 1))) return '<XML omitted: complex sensitive field>';
+    if (opening[0].endsWith('/>')) continue;
     const start = opening.index! + opening[0].length;
     const end = text.indexOf('<', start);
     if (end < 0 || !text.startsWith('</' + name + '>', end)) return '<XML omitted: complex sensitive field>';

@@ -38,7 +38,7 @@ export function sensitive(key: string, level = sensitivity()): boolean {
 export const inputLimit = 512 * 1024;
 const omitted = '<omitted: evidence limit>';
 
-export function safeText(text: string, level = sensitivity(), known: string[] = []): string {
+export function safeText(text: string, level = sensitivity(), known: string[] = [], context?: 'sql'): string {
   try {
     if (text.length > inputLimit) return omitted;
     if (level === 'off') return text;
@@ -73,7 +73,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
       if (!sensitive(key, level) && !prefix.trim().split(' ').some((_, i, words) => sensitive(words.slice(i).join('') + key, level))) continue;
       const start = field.index! + field[0].length;
       // Preserve parameter references in protected SQL, including a following WHERE clause.
-      if (clean[start] === '@' && /\b(?:SELECT|UPDATE|DELETE|INSERT|EXEC)\b/i.test(clean.slice(0, 160)) &&
+      if (context === 'sql' && clean[start] === '@' &&
           /^@[a-z_]\w*(?=\s|,|;|\)|$)/i.test(clean.slice(start, start + 130))) continue;
       if (clean[start] === '[' || clean[start] === '{') return '<omitted: embedded sensitive collection>';
       if (clean.startsWith('***&', start) && /[?&]/.test(clean[field.index! - 1])) continue;
@@ -124,6 +124,14 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
       return ['number','boolean'].includes(typeof value) ? value : '<unsupported>';
     }
     if (!inspectable(value)) return '<unsupported proxy or prototype>';
+    if (types.isRegExp(value)) {
+      if (mask) return '***';
+      // Native toString reads source and flags through the instance.
+      if (Object.getPrototypeOf(value) !== RegExp.prototype || Object.getOwnPropertyNames(value).some(key => key !== 'lastIndex'))
+        return '<custom regex>';
+      const pattern = RegExp.prototype.toString.call(value);
+      return (chars -= pattern.length) < 0 ? omitted : pattern;
+    }
     if (types.isDate(value)) return mask ? '***' : Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
     if (Buffer.isBuffer(value)) return mask ? '***' : '<Buffer ' + Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength')!.get!.call(value) + ' bytes>';
     if (ArrayBuffer.isView(value)) return '<binary data omitted>';
