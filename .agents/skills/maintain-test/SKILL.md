@@ -5,6 +5,8 @@ description: Diagnose failed, flaky, changed or blocked tests. Support diagnose 
 
 # Maintain tests
 
+For diagnosis, start with authorized compact facts. Retrieve one verified artifact only for a specific gap or mandatory check. Follow [evidence boundaries](../../../docs/reporting.md#protected-evidence) before disclosure. Off grants no access.
+
 For UI repairs check readiness and stale results. Never replay uncertain effects. See [UI migration](../../../docs/reference/ui-readiness.md).
 
 Use the shared [tracker provider contract](../../../docs/tracker-providers.md) for

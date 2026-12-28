@@ -1,3 +1,4 @@
+import { safeText } from './Evidence.js';
 import { styleText } from 'node:util';
 
 /** Writes one best-effort console line with a colored severity label. */
@@ -28,7 +29,7 @@ export class Logger {
       const stream = level === 'info' ? process.stdout : process.stderr;
       const label = `[${level.toUpperCase()}]`;
       const prefix = process.env.NO_COLOR === undefined ? styleText(color, label, { stream }) : label;
-      console[level](`${prefix} [${source}] ${message}`.replace(/[\r\n\u2028\u2029]+/g, ' '));
+      console[level](`${prefix} [${safeText(source)}] ${safeText(message)}`.replace(/[\r\n\u2028\u2029]+/g, ' '));
     } catch {
       // Logging must never replace the operation's outcome.
     }

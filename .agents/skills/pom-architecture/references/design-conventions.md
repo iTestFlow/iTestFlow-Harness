@@ -29,7 +29,7 @@ deliberate adaptation from the Java originals, so reviewers can trace why a rule
     or `process.env`, never secrets (formerly `resources/config/`).
 - **Run-lifecycle scripts** (`global-setup.ts` / `global-teardown.ts`) belong to the
   technical family alongside `utils/` (`try`/`catch`, loops, console allowed). Scope is
-  strictly run hygiene: clear stale `reports/allure-results/` before the run; generate/open the
+  strictly run hygiene: isolate raw staging per invocation, then generate/open the
   Allure report after it, honoring `AUTO_ALLURE_OPEN`. NEVER business logic and NEVER
   data seeding/cleanup — global setup runs once per run, not per test (iron law 8).
   Detailed rules: [utility-classes](../../utility-classes/SKILL.md).

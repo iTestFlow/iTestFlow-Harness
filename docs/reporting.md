@@ -37,7 +37,7 @@ When a new report completes, the previous current HTML is archived under
 `reports/allure-history/<timestamp>[-NNN].html`. The history root may be selected
 with `HARNESS_ALLURE_HISTORY` (or the starter's `allureConfig.historyDir`); it must
 remain separate from the current report and raw staging. Consumer GitHub Actions
-uploads only the current Allure HTML and `reports/playwright-report/`, including
+uploads only the verified invocation copy and `reports/delivery-<uuid>-html/`, including
 Playwright's supporting assets. It does not upload or restore report history or raw
 Allure results. The harness's own validation/release workflows are unchanged.
 
@@ -46,7 +46,7 @@ Supporting artifacts are retained separately from the report inventory:
 | Artifact | Default consumer location | Purpose |
 |---|---|---|
 | QA companions | Beside each QA `index.html` | `summary.md`, `defects.md`, internal result records and final integrity `manifest.json` |
-| Ordinary Allure raw staging | `reports/allure-results/`, or the configured `resultsDir` | Native reporter output; copied into the run bundle after flush before the next setup clears staging |
+| Ordinary Allure raw staging | `reports/allure-results/`, or the configured `resultsDir` | Native reporter output; copied into the run bundle after flush from a separate UUID subdirectory |
 | Preserved Allure run evidence | `.harness/runs/allure/<timestamp>[-NNN]/` | Immutable native HTML, `run.json`, `allure-results/`, `capture.json`, optional `verification.json`, and `generation.json`; not a CI upload |
 | Native Playwright evidence | `test-results/`, according to configuration | Traces, screenshots and videos |
 | Generation verification receipts | `.harness/state/generation/<source-id>/<verification-id>/` | Collection/execution receipts, selected scope and native verification evidence |
@@ -407,10 +407,10 @@ existing action or verification step. A business action that calls `ui.fill()` a
 `ui.click()` adds two images in `always-on`. Calls made explicitly in a retry callback
 follow the same policy. Internal attempts and probes carry no screenshots of their own.
 Playwright also attaches its end-of-test failure screenshot when available.
-Captures above 16 megapixels use the original PNG to bound memory use. An exhausted
+Custom captures above 16 megapixels or 16 MB are omitted before rendering. An exhausted
 test deadline can leave only the native failure image.
 
-**Existing projects** should merge the starter’s reporting settings, Playwright config,
+**Existing projects** should follow [v6 adoption and rollback](#v6-adoption-and-rollback) and merge the starter’s reporting settings, Playwright config,
 `UiActions.ts` and `Expects.ts`. Copy `UiScreenshot.ts`, `ScreenshotImage.ts` and `ScreenshotReporter.ts` into
 `src/utils/` and install the starter versions of `@napi-rs/canvas`, `pngjs` and `@types/pngjs`.
 Resolve `metadata.screenshots` after dotenv loads, set the native screenshot area, and register
@@ -436,9 +436,9 @@ Merge `allureConfig.historyDir`, `resultsDir: 'reports/allure-results'` and
 `attachVideo` from the starter. Remove obsolete `reportDir`/`keepHistory` and
 `ALLURE_HISTORY` settings. To disable optional Allure output, remove the ordinary
 reporter or omit verification's `--allure`. The reporter preserves raw results in
-immutable evidence after flush before the next setup clears staging. Setup preserves
+immutable evidence after flush from a separate UUID subdirectory. Setup preserves
 customized consumer code and configuration; merge the updated utility explicitly.
-Update consumer CI to upload `reports/allure-report/index.html` and the current
+Update consumer CI to upload the verified invocation copy and the corresponding
 Playwright HTML folder only. Existing report folders are not migrated or deleted.
 
 Allure excludes `video/*` attachments by default, both at step and test level.
@@ -487,11 +487,115 @@ the limitation and does not rewrite config or verdicts.
 The [API attachments](reference/api-replay.md#evidence) pair Request details with
 Response details or Request error by operation ID. API steps show method and path. Request details include structured query values, which may contain confidential business data. Response body includes business fields, messages and readable text even for relative
 and parameterized calls. Recognized credentials are masked by default. Protect
-confidential payloads, paths and native artifacts separately. Request error shows a category only for recognized failures and explains when an attempt was never sent. It includes the original message and any inline call log, subject to maxBodyLength. Structured masking does not sanitize exception strings, which may include credentials, headers or business data. Full stacks remain in native reports when available.
-Other utilities redact selected headers/structured keys only. Arbitrary URLs/strings/errors,
-native actions, screenshots, traces, video and Allure artifacts are not comprehensively
-sanitized. Value-free titles protect titles only. Restrict access/retention, avoid
-unnecessary sensitive attachments and review before sharing. Reports are not automatically published.
+confidential payloads, paths and native artifacts separately. Request error shows a category only for recognized failures and explains when an attempt was never sent. It includes the original message and any inline call log, subject to maxBodyLength. Targeted masking covers recognized fragments. Full stacks remain native.
+
+## Protected evidence
+
+The fresh starter uses one consumer-owned `reportingDefaults.dataSensitivity` in
+`src/config/reporting.ts`. A valid `DATA_SENSITIVITY` overrides the file. Absent
+settings default to `moderate`. Invalid settings warn without echoing the value and
+use a protected file setting or Moderate. Select exactly one level for the run.
+
+- `moderate` replaces recognized credentials, cookies, passwords, tokens, API keys,
+  OTP, payment and national ID values with `***`. Business errors and results remain.
+- `high` also masks recognized personal fields such as email, phone, customer ID,
+  name, address and birthdate. Rows, repeated values, order, nulls, empty values
+  and missing properties remain distinguishable within technical limits.
+- `off` explicitly exposes eligible values across services. Only use with authorized
+  synthetic data. It does not expand collection, access, AI or publication rights.
+
+Use parameterized SQL. Protected SQL copies mask literals or explain omissions.
+API and database attachments remain available for successes and failures. Use
+`redactResponseBody: true` for a bare token endpoint even under Off. Reporting
+skips the body read. Native Playwright can already buffer the full response. A
+512 KiB byte check before decoding avoids parsing large expanded bodies. Copies
+limit strings to 524,288 code units, traversal to 16 levels and 4,096 units
+(fields and nonempty values), then apply `maxBodyLength` in characters. Inspect
+omission and truncation notices. No native response is disposed. Request details
+retain grouped query values and add `queryOrder` when interleaved or integer keys could change order.
+
+Native API and DB step failures retain their original exceptions and stacks,
+including errors caught by the test. Restrict access to these originals. Only
+Harness reporting copies apply filtering. Simple XML credential elements are
+masked and complex sensitive elements may cause the copy to be omitted.
+
+The reporter checks time before optional work. Playwright 1.66.1 associates an
+in-memory attachment with the active step before awaiting body normalization.
+There is no native attachment cancellation. An admitted write is awaited in that
+step. Avoid wrapping TestInfo.attach in slow or never-settling custom I/O. The
+Harness cannot cancel such wrappers or promise an absolute memory or time bound.
+Late image or body reads are discarded without starting a new attachment.
+
+Before delivery, capture checks the pinned Allure reporter's per-attempt UUIDs,
+durations and referenced attachments against the flushed inventory. Recheck
+the reporter's UUID mapping on upgrades. Missing associations withhold delivery.
+
+Playwright masks standard controls before custom screenshot annotation. High adds
+personal controls. If masking fails the capture is withheld. Failed rendering can
+reuse only eligible pixels. Protected modes leave native end-of-test screenshots
+unannotated and potentially **unmasked**. In Off a captioned copy can accompany
+the native original on disk. Preserve source identity and review derivatives
+under the [annotation rules](bug-annotations.md). Arbitrary text, custom fields,
+HTML, traces, videos, native assertion data, application-specific controls and
+third-party artifacts can still expose data. Restrict storage, access and retention.
+
+For CSV, use a simple comma-separated header and consistent unquoted rows.
+Protected copies omit ambiguous quoting or row shapes and tables beyond 4,096
+cells. Big integers beyond 4,096 decimal digits are omitted before conversion.
+Smaller decimal representations count against the shared text budget.
+
+The allure-playwright 3.13.0 adapter supplies its own start timestamp when the reporter receives a test.
+The Harness checks the written result against that producer timestamp, the native
+duration, the attempt UUID and ordered attachment references in each step. This
+avoids assuming the worker and reporter clocks agree. The pinned adapter writes
+hooks inside results. Unassociated standalone containers prevent delivery.
+These checks cannot detect an already incorrect producer or prove the origin of
+bytes substituted before the first inventory. Preserve the existing access and
+receipt checks. Failed optional staging still runs native scoped verification.
+
+### Investigate only the relevant attempt
+
+Start with approved compact observations. Match run, test, step and operation ID
+before comparing nested attempts. Distinguish original failures, auth recovery,
+later reruns and cleanup. Expected 401s and observed 503s do not establish business
+effect. Timing alone cannot establish cause. Separate unrelated traffic and mark
+unavailable observations explicitly. Check the native verdict separately from
+mandatory verification and report delivery. Preserve manual state-bound observations
+and generated verification receipts. For an actual gap or required check, verify
+authorization, association and integrity before reading just that artifact. Stop on
+denial, stale or missing evidence. Never automatically load reports, traces or
+images. Preserve protected-state restrictions, preview, approval, delivery and
+recovery requirements. Skill instructions cannot isolate an independently authorized host.
+
+### v6 adoption and rollback
+
+Package setup updates managed guidance and scoped reporting. It leaves existing
+consumer copies, locks and automation under owner control. Locate API and DB
+`redact` callers and remove this option deliberately when merging the new utilities.
+Never translate a local `redact: false` into global Off. Save current files and
+lockfile first. Merge `Evidence.ts` and `Logger.ts` with the reporting config, API, DB,
+assertion, screenshot and Allure utilities and remove shared staging cleanup.
+Keep console, body suppression, length, screenshot and video settings. A global
+override is optional. Native Playwright runs without the package helper. For
+generated Allure HTML pair the updated reporter with the matching installed
+Harness and pinned Allure dependencies. Older combinations may lack protection
+or delivery. Verify before enabling CI uploads.
+
+A new reporter and old helper, or an old copied reporter with the new helper,
+cannot prove attempt ownership for fresh ordinary capture. Update them together.
+Existing sealed reports and receipts remain readable.
+
+Use the pipeline examples to select a fresh `HARNESS_ALLURE_DELIVERY` directory
+for each invocation. The starter scopes Playwright outputDir, HTML, JSON, JUnit and
+CTRF to sibling paths using that same identity. Concurrent same-workspace runs
+must each use a separate delivery ID or independently isolated output paths.
+Do not share native test-results, raw result folders or reporter overrides. Upload only the verified single-file copy. Never substitute
+the current HTML after failure. Retain previous reports and clean completed
+staging directories only when no writer owns them. Run scoped verification twice
+with retries disabled. For rollback restore the previous package and lock using
+the setup journal, then separately restore the saved consumer utilities, config,
+pipelines and callers together and repeat verification. Preserve the separate
+API, Playwright and UI migrations including legacy static waits.
 
 ## Tracker and metrics
 

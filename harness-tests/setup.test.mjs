@@ -261,6 +261,7 @@ test('API and UI guidance upgrade independently of customized consumer code and 
  const ownedUi='export class UiActions { gotoInteractive() { return "custom"; } }';
  const ownedTiming='export const ACTION_DEFAULT_MS = 7000;';
  put(root,ui,ownedUi);put(root,timing,ownedTiming);
+ for(const file of ['src/utils/Evidence.ts','src/config/reporting.ts']) put(root,file,shipped(file));
  function checkOwnedUi() {
   assert.equal(read(ui),ownedUi);assert.equal(read(timing),ownedTiming);
  }

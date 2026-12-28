@@ -155,7 +155,7 @@ Use one query source for new requests and disable redirects for sensitive writes
 Check **Response body** for the documented result, including error codes,
 messages and validation details when HTTP 200 hides a business rejection.
 Assert against the original response. A transport failure includes a category
-when recognized. If dispatch never started, the diagnostic identifies the unsent request or recovery attempt. A missing response does not establish whether the server applied a write. Request error includes the original message and any inline call log, subject to maxBodyLength. Structured masking does not sanitize exception strings, which may include credentials, headers or business data. Full stacks remain in native reports when available. Reconcile uncertain writes before taking further action.
+when recognized. If dispatch never started, the diagnostic identifies the unsent request or recovery attempt. A missing response does not establish whether the server applied a write. Request error includes the original message and any inline call log, subject to maxBodyLength. Protected levels mask recognized fragments in copied exception text. Review residual free text before sharing. Full stacks remain in native reports when available. Reconcile uncertain writes before taking further action.
 
 Reporting uses the same rules for relative, parameterized and redirected calls.
 It reads a completed textual body once from Playwright, including decoded or
@@ -171,7 +171,7 @@ not the memory required to read and format it.
 | Existing option | Behavior |
 | --- | --- |
 | `maxBodyLength` | Defaults to 50,000 characters per formatted attachment. Longer values become plain text with a truncation notice. |
-| `redact` | Defaults to true. Masks recognized headers and structured keys such as Authorization, cookies, API keys, passwords and tokens. False can expose credentials. |
+| Global [sensitivity](../reporting.md#protected-evidence) | Replaces the API and DB redact flags in v6. Never infer Off from a legacy override. |
 | `redactResponseBody` | Set true to replace the entire body with `***` without reading it, including when the endpoint returns a bare token. |
 | `consoleLogs` | Enables routine status and duration summaries without dumping payloads. |
 

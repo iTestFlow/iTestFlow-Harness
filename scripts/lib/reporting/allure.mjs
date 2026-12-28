@@ -21,8 +21,19 @@ export function installedAllure(roots, name) {
 }
 
 /** Bounded inventory after native reporter flush; no linked attachments or path escapes. */
-export function allureInventory(directory) {
-  const files = []; let total = 0;
+export function allureInventory(directory, expected) {
+  const files = [], sources = new Map(), attempts = new Set();
+  let total = 0;
+  function inspect(result, owner) {
+    const attachments = result.attachments ?? [], steps = result.steps ?? [];
+    requireThat(Array.isArray(attachments) && Array.isArray(steps), 'Incomplete Allure evidence.');
+    for (const {source} of attachments) {
+      requireThat(typeof source === 'string' && source.length, 'Incomplete Allure attachment association.');
+      requireThat(!sources.has(source) || sources.get(source) === owner, 'Allure attachment spans attempts.');
+      sources.set(source, owner);
+    }
+    for (const step of steps) inspect(step, owner);
+  }
   function walk(path, prefix = '') {
     requireThat(!lstatSync(path).isSymbolicLink(), 'Allure results cannot redirect.');
     for (const name of readdirSync(path).sort()) {
@@ -30,17 +41,44 @@ export function allureInventory(directory) {
       if (stat.isDirectory()) walk(file, prefix + name + '/');
       else {
         requireThat(stat.isFile() && stat.size <= 16 * 1024 * 1024 && files.length < 10000 && (total += stat.size) <= 128 * 1024 * 1024, 'Allure results exceed bounds.');
-        files.push({path: prefix + name, bytes: stat.size, sha256: digest(readFileSync(file))});
+        const bytes = readFileSync(file);
+        // The pinned Playwright adapter writes hooks inside results. A standalone
+        // container has no corresponding producer event and cannot be authenticated.
+        if (expected && name.endsWith('-container.json')) throw new Error('Unassociated Allure container.');
+        if (expected && name.endsWith('-result.json')) {
+          const text = bytes.toString('utf8'), record = JSON.parse(text), attempt = expected.get(record.uuid);
+          const producer = attempt?.record, duration = attempt?.duration;
+          // Allure starts on the reporter's clock, not the worker's. Compare that
+          // exact timestamp and the Playwright duration without assuming clock sync.
+          requireThat(typeof record.uuid === 'string' && record.uuid.trim() && producer?.uuid === record.uuid &&
+            !attempts.has(record.uuid) && Number.isFinite(duration) && duration >= 0 &&
+            Number.isFinite(record.start) && record.start > 0 && record.start === producer.start &&
+            record.stop === producer.stop && Number.isFinite(record.stop) && record.stop - record.start === duration,
+          'Unassociated Allure attempt.');
+          // The pinned FileSystemWriter writes JSON.stringify(record) as UTF-8.
+          // Bind the entire result including test identity, status, steps and references.
+          requireThat(text === JSON.stringify(producer), 'Incomplete Allure producer association.');
+          attempts.add(record.uuid);
+          inspect(record, record.uuid);
+        }
+        files.push({path: prefix + name, bytes: stat.size, sha256: digest(bytes)});
       }
     }
   }
-  walk(directory); return files;
+  walk(directory);
+  if (expected) {
+    const paths = new Set(files.map(file => file.path));
+    requireThat(attempts.size > 0 && attempts.size === expected.size &&
+      [...sources.keys()].every(source => paths.has(source) && !/-(result|container)\.json$/.test(source)), 'Incomplete Allure evidence.');
+  }
+  return files;
 }
 
 /** Capture ordinary reporter output after every native reporter has flushed. */
-export function captureAllureResults(inputRoots, directory, resultsDirectory) {
+export function captureAllureResults(inputRoots, directory, resultsDirectory, expected) {
+  requireThat(expected instanceof Map && expected.size > 0, 'Missing Allure producer association. Update the copied reporter.');
   const roots = consumerRoots(inputRoots.projectRoot, inputRoots.packageRoot), run = readAllureRun(roots, directory);
-  const source = consumerPath(roots, resultsDirectory), artifacts = allureInventory(source);
+  const source = consumerPath(roots, resultsDirectory), artifacts = allureInventory(source, expected);
   const target = consumerPath(roots, `${directory}/allure-results`); mkdirSync(target, {mode: 0o700});
   for (const artifact of artifacts) {
     const destination = consumerPath(roots, `${directory}/allure-results/${artifact.path}`);
@@ -51,6 +89,9 @@ export function captureAllureResults(inputRoots, directory, resultsDirectory) {
   requireThat(tests > 0, 'Allure capture is empty.');
   writeFileSync(join(run.path, 'capture.json'), JSON.stringify({version: 1, source: 'playwright-native', status: 'CAPTURED', reporter: '3.13.0', tests, artifacts}, null, 2), {flag: 'wx', mode: 0o600, flush: true});
 }
+
+// Copied reporters require this capability before starting a new capture.
+export const verifiesAllureAttempts = true;
 
 /** Separate idempotent report job after native flush; never a verdict engine. */
 export async function generateAllure(inputRoots, directory, {configuration} = {}) {

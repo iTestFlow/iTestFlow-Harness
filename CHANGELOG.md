@@ -4,6 +4,8 @@
 
 ### Upgrade actions
 
+- #214 replaces local API and DB redact flags. [Merge the evidence utilities and reporting settings together](docs/reporting.md#protected-evidence), preserve explicit body suppression, review native artifacts and move CI uploads to verified invocation copies. Never convert a local opt-out to global Off.
+
 - Review existing query sources and signed requests **before** changing Playwright. Upgrade the consumer's `@playwright/test`, `playwright`, lockfile, browser binaries and copied ApiActions together using the [migration checks](docs/reference/api-replay.md#upgrade-or-roll-back). Setup preserves existing frameworks. Verify generated tests twice with retries off.
 - Merge the [consumer API changes](docs/reference/api-replay.md#upgrade-or-roll-back) into existing copies. Review credential overrides, redirects, implicit 401 recovery and reports that depend on payload attachments. Setup preserves custom files.
 

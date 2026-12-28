@@ -8,6 +8,11 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {fixture} from './fixtures/execution-core.mjs';
 
+// Playwright returns the same TestInfo object throughout a native attempt.
+function mockAttempt(t, runner, info) {
+  t.mock.method(runner, 'info', () => info);
+}
+
 const response = status => ({status: () => status, text: async () => 'readable'});
 
 test('consumer ApiActions on the pinned Playwright transport', async t => {
@@ -115,9 +120,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('caught provider failures retain messages without serializing arbitrary throws or stacks', async t => {
     const errors = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, o) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, o) => {
       if (name === 'Request error') errors.push(o.body);
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     for (const thrown of [new Error('Account disabled'), 'Unavailable', null, {}, {message: 42},
       {get message() { throw new Error('unreadable'); }}, new Error('x'.repeat(1000))]) {
@@ -151,9 +156,59 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(calls.length, 1);
   });
 
+  await t.test('step and console protect caller credentials without probing thrown proxies', async t => {
+    const titles = [], lines = [];
+    mockAttempt(t, runner, {timeout:0,attach:async()=>{}});
+    t.mock.method(runner,'step',(title,body)=>{titles.push(title); return body();});
+    t.mock.method(Logger,'info',(_,line)=>lines.push(line));
+    const {api,calls}=sequence([response(200)],{consoleLogs:true});
+    await api.get('/orders/known-marker',{headers:{authorization:'Bearer known-marker'}});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].url,'/orders/known-marker');
+    assert.deepEqual(titles,['GET /orders/***']);
+    assert(lines[0].includes('/orders/***') && !lines[0].includes('known-marker'));
+    let traps=0;
+    const failure=new Proxy({}, {getPrototypeOf(){traps++;return null;}});
+    const failing=new ApiActions({fetch:async()=>{throw failure;}});
+    const caught=await failing.get('/probe').catch(error=>error===failure);
+    assert.equal(caught,true);
+    assert.equal(traps,0);
+  });
+
+  await t.test('native abort reasons retain messages and categories without sending', async t => {
+    const errors=[];
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
+      if(name==='Request error') errors.push(JSON.parse(body));
+    }});
+    t.mock.method(runner,'step',(_,body)=>body());
+    const {api,calls}=sequence([]);
+    for(const signal of [AbortSignal.abort(), AbortSignal.abort(new DOMException('Deadline elapsed','TimeoutError'))]){
+      await assert.rejects(api.get('/orders',{signal}),error=>error===signal.reason);
+      assert.equal(errors.at(-1).category,signal.reason.name);
+      assert.equal(errors.at(-1).message,signal.reason.message);
+    }
+    assert.equal(calls.length,0);
+  });
+
+  await t.test('optional query snapshots skip proxy prototypes before native dispatch', async t => {
+    let traps=0;
+    const prototype=new Proxy({},{
+      ownKeys(){traps++; params.businessId='mutated'; return [];},
+      getPrototypeOf(){traps++; return null;}
+    });
+    const params=Object.assign(Object.create(prototype),{businessId:'first'});
+    mockAttempt(t, runner, {timeout:0,attach:async()=>{}});
+    t.mock.method(runner,'step',(_,body)=>body());
+    const {api,calls}=sequence([response(200)]);
+    await api.get('/orders',{params});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].params.businessId,'first');
+    assert.equal(traps,0);
+  });
+
   await t.test('destination guards report only the unsent error without inspecting rejected data', async t => {
     const errors = [], lines = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, o) => errors.push([name, JSON.parse(o.body)])}));
+    mockAttempt(t, runner, {timeout:0,attach: async (name, o) => errors.push([name, JSON.parse(o.body)])});
     t.mock.method(Logger, 'error', (_, line) => lines.push(line));
     let acquisitions = 0, reads = 0;
     const {api, calls} = sequence([], {bearerTokenProvider: async () => { acquisitions++; return 'private'; }});
@@ -181,9 +236,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('a throwing classification getter cannot suppress error evidence', async t => {
     const errors = [], lines = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, o) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, o) => {
       if (name === 'Request error') errors.push(JSON.parse(o.body));
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     t.mock.method(Logger, 'error', (_, line) => lines.push(line));
     const failure = Object.defineProperty(new Error('Original message'), 'code', {get() { throw new Error('unreadable'); }});
@@ -198,7 +253,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('report faults cannot cause extra sends, expose secrets or rewrite outcomes', async t => {
     const marker = 'private-fixture-marker', evidence = [], titles = [];
-    const info = {attach: async (_, o) => { evidence.push(o.body); throw new Error(marker); }};
+    const info = {timeout:0,attach: async (_, o) => { evidence.push(o.body); throw new Error(marker); }};
     t.mock.method(runner, 'info', () => info);
     let created = 0;
     t.mock.method(runner, 'step', async (title, body) => {
@@ -249,9 +304,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('concurrent unverified 401s expire only their own generation', async t => {
     const details = [], late = Promise.withResolvers(), entered = Promise.withResolvers();
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Response details') details.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     let tokens = 0, sends = 0;
     const api = new ApiActions({async fetch(path, {headers}) {
@@ -320,9 +375,9 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('report copies avoid getters, proxies and stream reads and honor published options', async t => {
     const entries = [];
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body,contentType}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body,contentType}) => {
       entries.push([name, contentType === 'application/json' ? JSON.parse(body) : body,contentType]);
-    }}));
+    }});
     t.mock.method(runner, 'step', (_, body) => body());
     const url = 'https://service.test/orders';
     let reads = 0, getters = 0;
@@ -360,7 +415,8 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     await sequence([original],{redactResponseBody:true}).api.get(url);
     assert.equal(entries.at(-1)[1],'***');
     assert.equal(reads,5);
-    await sequence([original],{redact:false}).api.post(url,{headers:{Authorization:exposed},form:{password:exposed}});
+    process.env.DATA_SENSITIVITY='off';
+    await sequence([original]).api.post(url,{headers:{Authorization:exposed},form:{password:exposed}});
     assert.equal(entries.at(-3)[1].headers.Authorization,'test-only');
     assert.equal(entries.at(-3)[1].body.password,'test-only');
     assert.equal(entries.at(-1)[1].access_token,'private-marker');
@@ -369,8 +425,10 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
       assert.equal(entries.at(-3)[1].body,text);
     }
     const encoded = new URLSearchParams({client_secret:marker}).toString();
-    await sequence([original],{redact:false}).api.post(url,{data:encoded});
+    process.env.DATA_SENSITIVITY='off';
+    await sequence([original]).api.post(url,{data:encoded});
     assert.equal(entries.at(-3)[1].body,encoded);
+    delete process.env.DATA_SENSITIVITY;
     await sequence([original],{maxBodyLength:10}).api.get(url);
     assert.equal(entries.at(-1)[2],'text/plain');
     assert.match(entries.at(-1)[1],/^.{10}\n…\[truncated /s);
@@ -381,23 +439,28 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
 
   await t.test('submitted query preserves ordered values, masks credentials and avoids getters', async t => {
     const entries = [], titles = [];
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name === 'Request details') entries.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(title,body)=>{ titles.push(title); return body(); });
     const url = '/gateway/users?filter=one&access%5Ftoken=demo&filter=two&access_token=sample&empty=#section';
     const params = Object.freeze({nationalId:'ID 42',page:2,active:true});
     for (const redact of [true,false]) {
-      const {api}=sequence([response(200)],{redact});
+      process.env.DATA_SENSITIVITY=redact?'moderate':'off';
+      const {api}=sequence([response(200)]);
       await api.get(url,{params});
+      assert.deepEqual(entries.at(-1).queryOrder,['filter','access_token','filter','access_token','empty','nationalId','page','active']);
       assert.deepEqual(entries.at(-1).query,{filter:['one','two'],access_token:redact?['***','***']:['demo','sample'],
-        empty:'',nationalId:'ID 42',page:'2',active:'true'});
+        empty:'',nationalId:redact?'***':'ID 42',page:'2',active:'true'});
+      delete process.env.DATA_SENSITIVITY;
     }
     let reads=0;
     await sequence([response(200)]).api.get(url,{params:{get page(){reads++;return 1;}}});
     assert.equal(reads,0);
     assert(!('query' in entries.at(-1)));
     assert.deepEqual(titles,Array(3).fill('GET /gateway/users'));
+    await sequence([response(200)]).api.get('/orders?z=one&2=abc&1=def');
+    assert.deepEqual(entries.at(-1).queryOrder,['z','2','1']);
   });
 
   await t.test('separate params can redirect back to the positional URL without proving the submitted destination', async t => {
@@ -416,7 +479,7 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     const url = 'http://127.0.0.1:' + server.address().port + '/orders?view=detail';
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => evidence.push([name, JSON.parse(body)])}));
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => evidence.push([name, JSON.parse(body)])});
     t.mock.method(runner, 'step', (_, body) => body());
     let original, reads;
     const api = new ApiActions({async fetch(...args) {
@@ -464,9 +527,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base = 'http://127.0.0.1:' + server.address().port;
     const ctx = await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name === 'Response details') details.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     let tokens = 0, sends = 0;
     const api = new ApiActions({async fetch(...args) {
@@ -543,9 +606,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext({baseURL:'http://127.0.0.1:' + server.address().port + inherited});
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') reports.push(JSON.parse(body));
-    }}));
+    }});
     let tokens = 0;
     const api = new ApiActions({async fetch(...args) {
       const response = await ctx.fetch(...args);
@@ -591,10 +654,10 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') requests.push(JSON.parse(body));
       if (name === 'Response details') decisions.push(JSON.parse(body));
-    }}));
+    }});
     for (const params of ['view=current', new URLSearchParams('view=current'), {view:'current'}]) {
       let tokens = 0;
       const responses = [], before = applied;
@@ -640,9 +703,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const ctx = await request.newContext();
     t.after(() => ctx.dispose());
     t.mock.method(runner, 'step', (_, body) => body());
-    t.mock.method(runner, 'info', () => ({attach: async (name, {body}) => {
+    mockAttempt(t, runner, {timeout:0,attach: async (name, {body}) => {
       if (name === 'Request details') requests.push(JSON.parse(body));
-    }}));
+    }});
     const inline = '?tag=A%20B&token=one', encoded = 'tag=C%2bD&empty=&tag=E+F&token=two';
     for (const [search, params, expected] of [
       ['?part=2&part=1&sig=Demo%2B42%3D', undefined, '?part=2&part=1&sig=Demo%2B42%3D'],
@@ -692,9 +755,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base='http://127.0.0.1:'+server.address().port;
     const ctx=await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name !== 'Response body') evidence.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     for (const kind of ['ordinary','stable','deleting method','deleting getter','proxy','iterator']) {
       let params=new URLSearchParams('view=current');
@@ -795,9 +858,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base='http://127.0.0.1:'+server.address().port;
     const ctx=await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name !== 'Response body') evidence.push([name,JSON.parse(body)]);
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     t.mock.method(Logger,'error',(_,line)=>lines.push(line));
     let acquired=0;
@@ -842,7 +905,7 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     assert.equal(acquired,2);
     let redactReads=0;
     await new ApiActions(ctx,{get redact(){redactReads++;return true;}}).post(base+'/plain',{data:{plan:'basic'}});
-    assert.equal(redactReads,3);
+    assert.equal(redactReads,0);
   });
 
   await t.test('multipart accessors run only in native fetch and FormData retains recovery', async t => {
@@ -861,9 +924,9 @@ async function nativeChecks(t, ApiActions, request, root, runner, Logger) {
     const base = 'http://127.0.0.1:' + server.address().port;
     const ctx = await request.newContext();
     t.after(()=>ctx.dispose());
-    t.mock.method(runner,'info',()=>({attach:async(name,{body})=>{
+    mockAttempt(t, runner, {timeout:0,attach:async(name,{body})=>{
       if (name === 'Response details') details.push(JSON.parse(body));
-    }}));
+    }});
     t.mock.method(runner,'step',(_,body)=>body());
     for (const kind of ['fresh','single-use','buffered','cached','deleted','nested','form']) {
       const start = wire.length, opened = streams.length, responses = [];

@@ -50,7 +50,11 @@ steps:
   - script: npx --no pom-harness check-conventions
     displayName: Check POM conventions
 
-  - script: CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
+  - script: |
+      export HARNESS_ALLURE_DELIVERY="reports/delivery-$(node -p 'crypto.randomUUID()')"
+      export PLAYWRIGHT_HTML_OUTPUT_DIR="$HARNESS_ALLURE_DELIVERY-html"
+      echo "##vso[task.setvariable variable=harnessDelivery]$HARNESS_ALLURE_DELIVERY"
+      CI=true AUTO_ALLURE_OPEN=false PW_TEST_HTML_REPORT_OPEN=never npx playwright test --project=chromium
     displayName: Run Playwright specs
     # Keep the failed step failed; condition: always() below still publishes reports.
     # env:                # uncomment with the variable group (secrets need explicit mapping)
@@ -78,36 +82,50 @@ steps:
     env:
       ADO_BUILD_TOKEN: $(System.AccessToken)
 
+  - bash: |
+      if [[ -f "$HARNESSDELIVERY-html/index.html" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=nativeReady]true"
+      fi
+      if [[ -f "$HARNESSDELIVERY/index.html" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=deliveryReady]true"
+      fi
+      if [[ -s "$HARNESSDELIVERY-junit/results.xml" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=junitReady]true"
+      fi
+      if [[ -s "$HARNESSDELIVERY-ctrf/ctrf-report.json" && "$HARNESSDELIVERY" == reports/delivery-* ]]; then
+        echo "##vso[task.setvariable variable=ctrfReady]true"
+      fi
+    condition: always()
   - task: PublishTestResults@2
-    condition: and(always(), eq(variables['harnessJUnitPending'], 'True'))
+    condition: and(always(), eq(variables['junitReady'], 'true'), eq(variables['harnessJUnitPending'], 'True'))
     displayName: Publish results to the Tests tab
     inputs:
       testResultsFormat: JUnit
-      testResultsFiles: reports/junit/results.xml
+      testResultsFiles: $(harnessDelivery)-junit/results.xml
       searchFolder: $(System.DefaultWorkingDirectory)
       testRunTitle: Playwright build $(Build.BuildId)
       mergeTestResults: true
       failTaskOnFailedTests: true
 
-  - publish: reports/playwright-report
+  - publish: $(harnessDelivery)-html
     artifact: playwright-report
-    condition: and(always(), eq(variables['harnessHTMLPending'], 'True'))
+    condition: and(always(), eq(variables['nativeReady'], 'true'), eq(variables['harnessHTMLPending'], 'True'))
     displayName: Publish HTML report
 
-  - publish: reports/allure-report/index.html
+  - publish: $(harnessDelivery)/index.html
     artifact: allure-report
-    condition: and(always(), eq(variables['harnessAllurePending'], 'True'))
+    condition: and(always(), eq(variables['deliveryReady'], 'true'), eq(variables['harnessAllurePending'], 'True'))
     displayName: Publish current Allure report
 
-  - publish: ctrf
+  - publish: $(harnessDelivery)-ctrf
     artifact: ctrf-report
-    condition: and(always(), eq(variables['harnessCTRFPending'], 'True'))
+    condition: and(always(), eq(variables['ctrfReady'], 'true'), eq(variables['harnessCTRFPending'], 'True'))
     displayName: Publish CTRF results
 
   # Round-trip to ADO test points (opt-in). Run this once in the single publishing job.
   # Supply a configured ADO credential with Build Read and Test Management Write
   # and a case map such as {"101":{"test":"exact CTRF test name","pointId":11}}.
-  # - script: npx --no pom-harness publish-results --plan <planId> --suite <suiteId> --ctrf ctrf/ctrf-report.json --point-map .harness/ci-test-points.json --build "$(Build.BuildId)" --execute
+  # - script: npx --no pom-harness publish-results --plan <planId> --suite <suiteId> --ctrf $(harnessDelivery)-ctrf/ctrf-report.json --point-map .harness/ci-test-points.json --build "$(Build.BuildId)" --execute
   #   displayName: Publish outcomes to Azure Test Plans
   #   condition: always()
   #   env:

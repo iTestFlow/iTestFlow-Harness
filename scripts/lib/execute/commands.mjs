@@ -57,7 +57,31 @@ export function redact(value, privateValues = []) {
   return visit(value);
 }
 export const countSelectors = Object.freeze({button: 'button,input[type="button"],input[type="submit"],input[type="reset"]', textbox: 'textarea,input:not([type]):not([list]),input[type="text"]:not([list]),input[type="email"]:not([list]),input[type="tel"]:not([list]),input[type="url"]:not([list])', link: 'a[href],area[href]', checkbox: 'input[type="checkbox"]'});
-const stripQueries = text => text.replace(/https?:\/\/[^\s<>"']+/g, value => {try {const url = new URL(value); return `${url.origin}${url.pathname}`;} catch {return '[url]';}});
+// Manual observations are independently protected, even when the starter policy is Off.
+function privateField(key) {
+  if (key.length > 4096) return true;
+  let name;
+  try {name = decodeURIComponent(key);} catch {return true;}
+  return name.split(/[\[\].]/).concat(name).some(part =>
+    /^(?:users?|customers?|customerid|customername|(?:proxy)?authorization|(?:set)?cookies?|(?:x)?apikey|(?:xauth|access|refresh|id|identity)?token|password|pwd|passwd|(?:client)?secrets?|otp|onetime(?:password|code)|(?:credit)?cardnumber|pan|cvv|cvc|(?:card)?securitycode|nationalid(?:entity)?(?:number)?|ssn|email(?:address)?|(?:phone|mobile)(?:number)?|(?:first|last|full|given|family)?name|(?:street|shipping|billing)?address|dateofbirth|birthdate|dob)$/i.test(part.replace(/[-_. ]/g, '')));
+}
+function diagnosticPath(url) {
+  const parts = url.pathname.split('/');
+  return parts.map((part, i) => !part || (/^[a-z-]{1,40}$/i.test(part) && (i === 0 || !privateField(parts[i - 1]))) ? part : '***').join('/');
+}
+function diagnosticText(message) {
+  const clean = message.replace(/https?:\/\/\S+|(?:[\w.%\[\]-]{1,128})?\/\S+/gi, value => {
+    if (!/^https?:\/\//i.test(value)) return diagnosticPath({pathname:value.split(/[?#]/)[0]});
+    try {const url = new URL(value); return url.origin + diagnosticPath(url);} catch {return '[url]';}
+  }).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***')
+    .replace(/(?<![\w.+%-])[\w.+%-]+(?:@|%40)[\w.-]{1,255}\.[a-z]{2,}/gi, '***');
+  for (const match of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?\s*[:=]/g)) {
+    const prefix = clean.slice(Math.max(0, match.index - 64), match.index).match(/(?:[a-z]+ ){1,3}$/i)?.[0] ?? '';
+    if (privateField(match[1]) || prefix.trim().split(' ').some((_, i, words) => privateField(words.slice(i).join('') + match[1])))
+      return (clean.slice(0, match.index) + '***').slice(0, 4000);
+  }
+  return clean.slice(0, 4000);
+}
 export function diagnosticDelta(kind, reply, state) {
   const text = typeof reply.result === 'string' ? reply.result : JSON.stringify(reply), lines = text.split('\n'), entries = [];
   if (kind === 'console') {
@@ -65,7 +89,7 @@ export function diagnosticDelta(kind, reply, state) {
     for (const [key, selected] of [['console', messages.filter(message => /^\[ERROR\]/i.test(message))], ['exceptions', messages.filter(message => !/^\[ERROR\]/i.test(message))]]) {
       const signatures = selected.map(message => fingerprint(message)), previous = state[`${key}Signatures`] ?? [];
       if (selected.length < (state[key] ?? 0) || previous.some((value, index) => signatures[index] !== value)) state[key] = 0;
-      for (const message of selected.slice(state[key] ?? 0)) entries.push({kind: 'console', detail: stripQueries(message).slice(0, 4000)});
+      for (const message of selected.slice(state[key] ?? 0)) entries.push({kind: 'console', detail: diagnosticText(message)});
       state[key] = selected.length; state[`${key}Signatures`] = signatures;
     }
     return {entries, clear: Number(text.match(/Total messages:\s*(\d+)/)?.[1] ?? 0) > 2000};
@@ -77,7 +101,9 @@ export function diagnosticDelta(kind, reply, state) {
     const match = line.match(/^\s*(\d+)\.\s+\[([A-Z]+)\]\s+(https?:\/\/\S+)\s+=>\s+\[(\d+|FAILED)\]/); if (!match) continue;
     maximum = Math.max(maximum, Number(match[1])); const signature = `${match[1]}:${match[2]}:${match[3]}:${match[4]}`;
     if (state.requests.has(signature) || match[4] !== 'FAILED' && Number(match[4]) < 400) continue;
-    const url = new URL(match[3]); state.requests.add(signature); entries.push({kind: 'request', method: match[2], origin: url.origin, path: url.pathname, status: match[4] === 'FAILED' ? 'FAILED' : Number(match[4])});
+    let url;
+    try { url = new URL(match[3]); } catch { continue; }
+    state.requests.add(signature); entries.push({kind: 'request', method: match[2], origin: url.origin, path: diagnosticPath(url), status: match[4] === 'FAILED' ? 'FAILED' : Number(match[4])});
   }
   state.requestMaximum = maximum; return {entries, clear: maximum > 2000};
 }
@@ -242,9 +268,17 @@ export class BrowserCommands {
         if (result.notice) {facts.push({kind: args[0], notice: result.reason}); continue;}
         const delta = diagnosticDelta(args[0], this.safe(result.reply), this.diagnosticsState); facts.push(...delta.entries);
         if (delta.clear) {const cleared = await this.context.diagnostic([args[0], '--clear']); if (!cleared.notice) {if (args[0] === 'console') this.diagnosticsState.console = this.diagnosticsState.exceptions = 0; else this.diagnosticsState.requests.clear();}}
-      } catch (error) {this.failure = error; this.ledger.poisoned = true; throw error;}
+      } catch (error) {
+        if (error instanceof NativeFailure || this.interrupted || this.cancelled()) {
+          this.failure = error; this.ledger.poisoned = true; throw error;
+        }
+        facts.push({kind: args[0], notice: 'Diagnostics unavailable'});
+      }
     }
-    const artifactId = await this.context.evidence('observation', {diagnostics: facts, partOfVerdict: false});
+    let artifactId;
+    try {artifactId = await this.context.evidence('observation', {diagnostics: facts, partOfVerdict: false});}
+    catch (error) {if (this.interrupted || this.cancelled()) throw error; return [];}
+    if (!artifactId) return [];
     this.artifacts.set(artifactId, {id: artifactId, kind: 'observation', stateVersion: this.ledger.stateVersion}); return facts;
   }
   async finalize(effect, {interrupted = false} = {}) {

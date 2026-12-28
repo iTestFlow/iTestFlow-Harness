@@ -78,7 +78,7 @@ for (const [name, fake, phase] of [
 for (const [name, fails, missingGenerator] of [['passing test', false, false], ['failing test', true, false], ['missing generator', false, true]]) {
   test(`example post-flush reporting preserves a ${name}'s native outcome`, t => {
     const f = fixture(t), root = f.roots.projectRoot, example = join(f.roots.packageRoot, 'examples');
-    for (const file of ['src/utils/AllureReport.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts', 'global-setup.ts', 'allurerc.json']) {
+    for (const file of ['src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts', 'global-setup.ts', 'allurerc.json']) {
       mkdirSync(dirname(join(root, file)), {recursive: true}); cpSync(join(example, file), join(root, file));
     }
     if (missingGenerator) {
@@ -108,7 +108,7 @@ for (const [name, fails, missingGenerator] of [['passing test', false, false], [
 
 test('the example finishes Allure before entering the HTML viewer exit hook', t => {
   const f = fixture(t), root = f.roots.projectRoot, example = join(f.roots.packageRoot, 'examples');
-  for (const file of ['playwright.config.ts', 'src/utils/AllureReport.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts', 'src/config/timeouts.ts', 'global-setup.ts', 'allurerc.json']) {
+  for (const file of ['playwright.config.ts', 'src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts', 'src/config/timeouts.ts', 'global-setup.ts', 'allurerc.json']) {
     mkdirSync(dirname(join(root, file)), {recursive: true}); cpSync(join(example, file), join(root, file));
   }
   linkExampleDependencies(root, f.roots.packageRoot);
@@ -123,4 +123,40 @@ test('the example finishes Allure before entering the HTML viewer exit hook', t 
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'html-exit.json'))), {reportReady: true});
   const evidence = join(root, '.harness/runs/allure'), directory = readdirSync(evidence).find(name => /^\d{4}-/.test(name));
   assert.equal(JSON.parse(readFileSync(join(evidence, directory, 'summary.json'))).stats.total, 1);
+});
+
+test('native capture checks attempt ownership, timing and nested attachment membership before sealing', t => {
+  const root = fixture(t).roots.projectRoot;
+  const result = {uuid:'current', name:'Orders', fullName:'Orders test', historyId:'orders', status:'passed', start:10, stop:30, steps:[{name:'Submit',status:'passed',attachments:[{source:'proof.txt'}]}]};
+  const expected = new Map([['current', {duration:20,record:result}]]);
+  const directory = join(root, 'results');
+  const check = update => {
+    put(directory, 'native-result.json', JSON.stringify({...result, ...update}));
+    return allureInventory(directory, expected);
+  };
+  assert.throws(() => check({}), /Incomplete/);
+  put(directory, 'proof.txt', 'proof');
+  assert.throws(() => check({uuid:'foreign'}), /Unassociated/);
+  assert.throws(() => check({stop:40}), /Unassociated/);
+  assert.throws(() => check({stop:'30'}), /Unassociated/);
+  assert.throws(() => check({start:0,stop:20}), /Unassociated/);
+  assert.throws(() => check({attachments:[{source:'native-result.json'}]}), /Incomplete/);
+  assert.equal(check({}).length, 2);
+  for (const change of [{name:'Other'}, {fullName:'Other test'}, {historyId:'foreign'}, {status:'failed'},
+    {steps:[{...result.steps[0],name:'Other'}]}, {steps:[{...result.steps[0],status:'failed'}]}])
+    assert.throws(() => check(change), /association/);
+  assert.throws(() => check({start:10010,stop:10030}), /Unassociated/);
+  assert.throws(() => check({uuid:' '}), /Unassociated/);
+  const other = {...result,uuid:'other'};
+  expected.set('other',{duration:20,record:other});
+  put(directory,'other-result.json',JSON.stringify({...result,uuid:'other'}));
+  assert.throws(() => check({}), /spans attempts/);
+  put(directory,'second.txt','second');
+  const second = {...other,steps:[{attachments:[{source:'second.txt'}]}]};
+  expected.set('other',{duration:20,record:second});
+  assert.throws(() => check({steps:second.steps}), /association/);
+  put(directory,'other-result.json',JSON.stringify(second));
+  assert.equal(check({}).length,4);
+  put(directory,'extra-container.json',JSON.stringify({uuid:'hook',children:['current'],befores:[{attachments:[{source:'absent.png'}]}]}));
+  assert.throws(() => check({}), /container/);
 });

@@ -11,7 +11,7 @@ import {fixture} from './fixtures/execution-core.mjs';
 const examples = join(packageRoot, 'examples');
 
 test('Logger colors only labels and supports plain output outside Playwright', () => {
-  const source = stripTypeScriptTypes(readFileSync(join(examples, 'src/utils/Logger.ts'), 'utf8'));
+  const source = ['config/reporting','utils/Evidence','utils/Logger'].map(file => stripTypeScriptTypes(readFileSync(join(examples, 'src/' + file + '.ts'), 'utf8')).replace(/^import .*from ['"]\..*$/gm, '')).join('\n');
   const script = `${source}
     Logger.info('Test', 'info'); Logger.warn('Test', 'warn'); Logger.error('Test', 'error');`;
   const run = env => {
@@ -85,10 +85,10 @@ test('utility logging works with only the list reporter', {timeout: 180000}, asy
     assert.equal(count('WARN', 'API'), 2);
     assert(logs.includes('[WARN] [API] Could not attach API operation'));
     assert.equal(count('ERROR', 'DB'), 2);
-    assert(logs.some(line => /^\[ERROR\] \[DB\] Connect failed: ESOCKET \(test, \d+ ms\)$/.test(line)));
+    assert(logs.some(line => /^\[ERROR\] \[DB\] Connect failed: ESOCKET \(database, \d+ ms\)$/.test(line)));
     assert(logs.some(line => /^\[ERROR\] \[DB\] Connect failed \(orders-db, \d+ ms\)$/.test(line)));
     if (enabled.includes('DB')) {
-      assert(logs.some(line => /^\[INFO\] \[DB\] Query returned 1 row \(test, \d+ ms\)$/.test(line)));
+      assert(logs.some(line => /^\[INFO\] \[DB\] Query returned 1 row \(database, \d+ ms\)$/.test(line)));
       assert(logs.some(line => /^\[INFO\] \[DB\] Connect succeeded \(orders-db, \d+ ms\)$/.test(line)));
     }
   });

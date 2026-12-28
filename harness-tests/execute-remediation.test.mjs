@@ -168,3 +168,34 @@ test('D8: recovered acknowledgement must match operation and exact request finge
   assert.equal(acknowledgedId({projectRoot: root}, receipt, 'upload-attachment', 'attachmentId', 'unknown'), undefined);
   assert.equal(acknowledgedId({projectRoot: root}, receipt, 'create-bug', 'attachmentId', 'one'), undefined);
 });
+
+test('network context retains observations without exposing path values or deciding business effects', () => {
+  const reply = {result: '1. [GET] https://app.test/users/example?private=hidden => [401]\n2. [POST] https://app.test/submit/token/hidden => [503]\n3. [GET] https://other.test/items/123 => [FAILED]'};
+  const state = {}, {entries} = diagnosticDelta('requests',reply,state);
+  assert.deepEqual(entries.map(e => [e.method,e.path,e.status]), [['GET','/users/***',401],['POST','/submit/token/***',503],['GET','/items/***','FAILED']]);
+  assert.equal(entries[2].origin, 'https://other.test');
+  assert(!JSON.stringify(entries).includes('hidden'));
+  assert(entries.every(e => !('cause' in e || 'effect' in e)));
+  assert.deepEqual(diagnosticDelta('requests',reply,state).entries, []);
+  assert(!JSON.stringify(diagnosticDelta('console',{result:'[ERROR] hidden@example.invalid'},{})).includes('hidden'));
+  const log = diagnosticDelta('console',{result:'[ERROR] https://app.test/refresh_token/hidden accessToken=hidden Bearer hidden'},{});
+  assert(!JSON.stringify(log.entries).includes('hidden'));
+  for (const message of ['GET token/hidden','GET /password/hidden','../token/hidden','failed:/token/hidden',"/orders?"+['password',"x'hidden"].join('=')+'&x=2', 'Card Number: hidden', 'API Key: hidden']) {
+    assert(!JSON.stringify(diagnosticDelta('console',{result:'[ERROR] '+message},{})).includes('hidden'));
+  }
+  for (const key of ['x-api-key','authorization','cookie','nationalId','secret','pwd','cvv']) {
+    const text = '[ERROR] ' + JSON.stringify({[key]:'hidden'});
+    assert(!JSON.stringify(diagnosticDelta('console',{result:text},{})).includes('hidden'));
+    const url = '1. [GET] https://app.test/' + key + '/hidden => [401]';
+    assert(!JSON.stringify(diagnosticDelta('requests',{result:url},{})).includes('hidden'));
+  }
+});
+
+test('malformed optional diagnostics and failed delivery cannot suppress or replay a reload', async t => {
+  const f = commandFixture(directory(t), {diagnostics:'per-step'});
+  f.context.diagnostic = async () => ({reply:{result:'1. [GET] https://% => [500]'}});
+  f.context.evidence = async () => {throw Error('unavailable');};
+  await f.commands.native(['reload']);
+  assert.deepEqual(f.calls, [['native','reload']]);
+  assert(!f.commands.ledger.poisoned && !f.commands.requiredFailure);
+});

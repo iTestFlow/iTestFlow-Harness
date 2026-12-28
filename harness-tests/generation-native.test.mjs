@@ -210,8 +210,34 @@ for (const [status, body] of [['PASS', 'await expect(2).toBe(2);'], ['FAIL', 'aw
   assert.equal(result.status, status, JSON.stringify(result)); assert.equal(result.reporting.status, 'FAILED');
 });
 
+for (const [status, body] of [['PASS', 'await expect(2).toBe(2);'], ['FAIL', 'await expect(2).toBe(3);']]) {
+  test(`optional Allure allocation failure preserves native ${status} and mandatory receipts`, async t => {
+    const f = await nativeFixture(t, body);
+    const previous = process.env.HARNESS_ALLURE_HISTORY;
+    try {
+      process.env.HARNESS_ALLURE_HISTORY = '../invalid';
+      const result = await verifyGeneration(f.roots, f.source.id, {allure:true});
+      assert.equal(result.status, status, JSON.stringify(result));
+      assert.equal(result.reporting.status, 'FAILED');
+      assert.equal(result.reporting.directory, undefined);
+      assert.ok(existsSync(join(f.roots.projectRoot, result.receipt.path)));
+      if (status === 'PASS') {
+        put(f.roots.projectRoot, '.harness/runs/allure', 'occupied');
+        delete process.env.HARNESS_ALLURE_HISTORY;
+        const second = await verifyGeneration(f.roots, f.source.id, {allure:true});
+        assert.equal(second.status, 'PASS');
+        assert.equal(second.reporting.status, 'FAILED');
+        assert.notEqual(second.receipt.path, result.receipt.path);
+      } else await assert.rejects(verifyGeneration(f.roots, f.source.id), /Repair/);
+    } finally {
+      if (previous === undefined) delete process.env.HARNESS_ALLURE_HISTORY;
+      else process.env.HARNESS_ALLURE_HISTORY = previous;
+    }
+  });
+}
+
 test('scoped Allure reuses the maintained class in an ESM consumer without generating normal HTML', async t => {
-  const files = Object.fromEntries(['src/utils/AllureReport.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts']
+  const files = Object.fromEntries(['src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts']
     .map(file => [file, readFileSync(join(packageRoot, 'examples', file), 'utf8')]));
   const f = await nativeFixture(t, undefined, '', false, {files});
   put(f.roots.projectRoot, 'allure-report/index.html', 'Existing normal report');
@@ -323,7 +349,7 @@ if (process.env.HARNESS_ALLURE_LOCATOR_PROOF === '1') for (const fails of [false
         await test.info().attach('Synthetic locator attachment',{body:'unchanged',contentType:'text/plain'});
         ${fails ? "await checks.expectToHaveText('the message',message,'Wrong',{timeout:100});" : ''}
       });});`;
-    const files = Object.fromEntries(['src/utils/Expects.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/ScreenshotReporter.ts', 'src/utils/AllureReport.ts', 'src/utils/Logger.ts', 'src/config/logging.ts', 'src/config/reporting.ts', 'allurerc.json']
+    const files = Object.fromEntries(['src/utils/Expects.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/ScreenshotReporter.ts', 'src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/logging.ts', 'src/config/reporting.ts', 'allurerc.json']
       .map(file => [file, readFileSync(join(packageRoot, 'examples', file), 'utf8')]));
     const f = await nativeFixture(t, body, '', false, {files, fixtures: '{page}', packageType: 'commonjs',
       imports: "import * as allure from 'allure-js-commons';import * as checks from '../src/utils/Expects';",
@@ -341,7 +367,9 @@ if (process.env.HARNESS_ALLURE_LOCATOR_PROOF === '1') for (const fails of [false
     const required = ["Click locator('#submit')", "Fill \"synthetic-user\" locator('#field')", "Expect the message to be visible → locator('#message')",
       "Expect the rows to show as many item(s) as the reference set → locator('#actual li') (reference: locator('#reference li'))",
       'Expect the total to be 2', 'Expect the page URL to be "about:blank"'];
-    for (const directory of ['allure-results', `${scoped.reporting.directory}/allure-results`]) {
+    const root = join(f.roots.projectRoot, 'allure-results');
+    const [invocation] = readdirSync(root);
+    for (const directory of [join('allure-results', invocation), `${scoped.reporting.directory}/allure-results`]) {
       const result = allureResults(join(f.roots.projectRoot, directory))[0], steps = flatten(result.steps);
       assert.equal(result.status, fails ? 'failed' : 'passed');
       for (const title of required) assert(steps.some(step => step.name === title), title);
@@ -353,7 +381,8 @@ if (process.env.HARNESS_ALLURE_LOCATOR_PROOF === '1') for (const fails of [false
         assert.equal(images.length, 2);
         for (const image of images) {
           const png = readFileSync(join(f.roots.projectRoot, directory, image.source));
-          assert(png.readUInt32BE(20) > 720, 'Both immediate and end-of-test PNGs include a caption.');
+          if (image.name === 'screenshot') assert.equal(png.readUInt32BE(20),720,'Native pixels remain untouched.');
+          else assert(png.readUInt32BE(20) > 720,'Only the protected immediate image includes a caption.');
         }
       }
       const business = result.steps.find(step => step.name === 'Business locator checks');

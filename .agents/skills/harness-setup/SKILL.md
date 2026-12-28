@@ -5,6 +5,8 @@ description: "Use when installing, updating, repairing, configuring or rolling b
 
 # Harness setup
 
+When adopting or reviewing reporting, follow [global sensitivity and manual v6 adoption](../../../docs/reporting.md#protected-evidence). Keep business calls free of local sensitivity flags.
+
 Use the shared [tracker provider contract](../../../docs/tracker-providers.md) for
 Azure, Jira with Xray or Zephyr Scale, and Jira without a plugin. Keep the same
 workflow and gates; select native adapters and preserve the captured source identity.

@@ -5,6 +5,8 @@ description: Draft, refine, review and optionally file a bug from a selected sto
 
 # Bug report
 
+For diagnosis, start with authorized compact facts. Retrieve one verified artifact only for a specific gap or mandatory check. Follow [evidence boundaries](../../../docs/reporting.md#protected-evidence) before disclosure. Off grants no access.
+
 Use the shared [tracker provider contract](../../../docs/tracker-providers.md) for
 Azure, Jira with Xray or Zephyr Scale, and Jira without a plugin. Keep the same
 workflow and gates; select native adapters and preserve the captured source identity.

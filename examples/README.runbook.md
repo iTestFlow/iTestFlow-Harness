@@ -105,9 +105,9 @@ One run produces (mirrors the `reporter` array in `playwright.config.ts`):
 Allure archive names use UTC seconds with `Z`, without milliseconds. Collisions
 add a numeric suffix without overwriting older files. Raw staging is copied after
 reporter flush to immutable capture evidence under `.harness/runs/allure/`, then
-the next setup can clear staging safely. Failed tests still produce reports;
-failed generation preserves the previous current HTML. Consumer CI uploads only
-`reports/allure-report/index.html` and `reports/playwright-report/`, including
+each run owns a fresh staging subdirectory. Failed generation preserves earlier
+HTML. CI uses a fresh HARNESS_ALLURE_DELIVERY path per invocation and uploads
+only the verified copy and corresponding Playwright HTML folder including
 Playwright supporting assets. History and raw results remain local.
 
 Allure video attachments default off. Enable with `ALLURE_ATTACH_VIDEO=true` or
@@ -153,3 +153,10 @@ attachments and native outcomes. Generation occurs in the reporter's
 writing. Keep this reporter before the HTML viewer, which can hold its exit hook
 open in a local terminal. It cannot override native test outcomes. The generated HTML blocks
 outbound requests, including the upstream template's analytics script.
+
+## Evidence adoption
+
+Set global dataSensitivity in src/config/reporting.ts or override with
+DATA_SENSITIVITY=moderate (default), high or off. Off exposes eligible data.
+Follow [protection and migration](../docs/reporting.md#protected-evidence)
+before removing legacy API and DB redact flags or sharing native artifacts.

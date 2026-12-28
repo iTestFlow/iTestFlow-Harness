@@ -1,6 +1,20 @@
+import { budget as remainingBudget, safeText, sensitivity } from './Evidence.js';
 import { test, type Locator, type Page } from '@playwright/test';
 import type { ScreenshotSettings } from '../config/reporting.js';
 import { annotateScreenshot, type Box } from './ScreenshotImage.js';
+
+const credentials = ['input[type=password]', '[autocomplete~=current-password i]', '[autocomplete~=new-password i]',
+  '[autocomplete~=one-time-code i]', '[autocomplete~=cc-number i]', '[autocomplete~=cc-csc i]',
+  '[autocomplete~=cc-exp i]', '[autocomplete~=cc-exp-month i]', '[autocomplete~=cc-exp-year i]',
+  'input[name=card_number i]', 'input[name=cvc i]', 'input[name=otp i]', 'input[name=cvv i]', 'input[name=cardNumber i]', 'input[name=password i]'].join(',');
+const personal = [credentials, 'input[type=email]', 'input[type=tel]', '[autocomplete~=email i]',
+  '[autocomplete~=cc-given-name i]', '[autocomplete~=cc-additional-name i]', '[autocomplete~=cc-family-name i]',
+  '[autocomplete~=tel-country-code i]', '[autocomplete~=tel-area-code i]', '[autocomplete~=tel-local-prefix i]',
+  '[autocomplete~=tel-local-suffix i]', '[autocomplete~=tel-extension i]', '[autocomplete~=tel i]', '[autocomplete~=tel-national i]', '[autocomplete~=tel-local i]',
+  '[autocomplete~=additional-name i]', '[autocomplete~=cc-name i]', '[autocomplete~=name i]', '[autocomplete~=given-name i]', '[autocomplete~=family-name i]',
+  '[autocomplete~=street-address i]', '[autocomplete~=address-line1 i]', '[autocomplete~=address-line2 i]',
+  '[autocomplete~=address-line3 i]', '[autocomplete~=postal-code i]', '[autocomplete~=bday-day i]',
+  '[autocomplete~=bday-month i]', '[autocomplete~=bday-year i]', '[autocomplete~=bday i]', 'input[name=email i]', 'input[name=phone i]', 'input[name=customerId i]'].join(',');
 
 type Targets = {boxes: Box[]; visible: number};
 
@@ -51,10 +65,14 @@ async function visibleTargets(locator: Locator, fullPage: boolean, collection: b
   finally { clearTimeout(timer); }
 }
 
+export function captureOwner() {
+  try { return test.info(); } catch { return undefined; }
+}
+
 export async function captureUi(kind: 'Action' | 'Assertion', title: string, receiver: Page | Locator,
   failed: boolean, target?: Locator, collection = false): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    title = safeText(title);
     const info = test.info();
     const settings: ScreenshotSettings | undefined = info.project.metadata.screenshots ?? info.config.metadata.screenshots;
     if (!settings || (!failed && (settings.mode === 'only-on-failure' || (kind === 'Action' && settings.mode === 'on-expect')))) return;
@@ -64,17 +82,21 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
     const affected = target ?? (kind === 'Action' && isLocator ? receiver : undefined);
     // TestInfo exposes the configured timeout but only its pinned runner exposes the start time.
     // Reserve time to return the action result or rethrow its original error.
-    const started = (info as typeof info & {_startWallTime?: number})._startWallTime;
-    const budget = info.timeout ? Math.min(5000, (started ?? 0) + info.timeout - Date.now() - 250) : 5000;
+    const budget = remainingBudget(info);
     if (budget <= 0) return;
     const deadline = performance.now() + budget;
+    // Bound only preparation of in-memory pixels. An expired read has no persistence path.
     const capture = async () => {
       const fullPage = settings.area === 'full-page';
       const highlight = failed && settings.annotated && affected;
       const before = highlight ? await visibleTargets(highlight, fullPage, collection) : undefined;
       const remaining = Math.ceil(deadline - performance.now());
       if (remaining <= 0) return;
-      let bytes = await page.screenshot({fullPage, scale: 'css', timeout: remaining});
+      const level = sensitivity();
+      const selectors = level === 'high' ? personal : credentials;
+      const mask = level === 'off' ? [] : page.frames().map(frame => frame.locator(selectors));
+      let bytes = await page.screenshot({fullPage, scale: 'css', timeout: remaining, mask});
+      if (bytes.length > 16_000_000 || bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 16_000_000) return;
       if (performance.now() >= deadline) return;
       if (failed && settings.annotated) {
         const after = before?.boxes.length && highlight ? await visibleTargets(highlight, fullPage, collection) : undefined;
@@ -88,13 +110,14 @@ export async function captureUi(kind: 'Action' | 'Assertion', title: string, rec
         try { bytes = annotateScreenshot(bytes, caption, info.config.configFile, stable?.boxes, label); }
         catch { /* Attach the original PNG. */ }
       }
-      if (performance.now() < deadline)
-        await info.attach(kind + (failed ? ' failed' : ' passed') + ' — ' + title, {body: bytes, contentType: 'image/png'});
+      return bytes;
     };
-    await Promise.race([
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bytes = await Promise.race([
       capture(),
-      new Promise<void>(done => { timer = setTimeout(done, budget); }),
-    ]);
+      new Promise<undefined>(done => { timer = setTimeout(() => done(undefined), budget); }),
+    ]).finally(() => clearTimeout(timer));
+    if (bytes && info === captureOwner() && performance.now() < deadline && remainingBudget(info) > 0)
+      await info.attach(kind + (failed ? ' failed' : ' passed') + ' — ' + title, {body: bytes, contentType: 'image/png'});
   } catch { /* Evidence is best effort, including after a page closes. */ }
-  finally { clearTimeout(timer); }
 }

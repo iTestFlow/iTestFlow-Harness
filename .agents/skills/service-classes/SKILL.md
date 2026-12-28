@@ -5,6 +5,8 @@ description: "Use when creating, extending, or reviewing an ApisDomain class in 
 
 # Service Classes (`Apis<Domain>` / `Dbs<Domain>`)
 
+When adopting or reviewing reporting, follow [global sensitivity and manual v6 adoption](../../../docs/reporting.md#protected-evidence). Keep business calls free of local sensitivity flags.
+
 Resolve this skill to its real path before following references. Read the
 [package and consumer boundaries](../ROOTS.md); mutable state belongs to the consumer.
 

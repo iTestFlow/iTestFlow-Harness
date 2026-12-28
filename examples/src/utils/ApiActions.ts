@@ -1,3 +1,4 @@
+import { attach, budget, eligible, inputLimit, inspectable, own, rememberSecret, reportValue, safeText, sensitive, sensitivity } from './Evidence.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { STATUS_CODES } from 'node:http';
 import { ReadStream } from 'node:fs';
@@ -16,8 +17,6 @@ export interface ApiActionsOptions {
   bearerTokenProvider?: () => Promise<string>;
   /** Maximum characters per serialized attachment before truncation. Default 50000. */
   maxBodyLength?: number;
-  /** Set false to disable credential masking in attachments. */
-  redact?: boolean;
   /** Replace the response body with *** without reading it. */
   redactResponseBody?: boolean;
 }
@@ -85,16 +84,22 @@ export class ApiActions {
   private async dispatch(method: string, url: string, input: FetchOptions = {}): Promise<APIResponse> {
     if (providers.getStore()?.has(this)) throw new Error('Recursive bearer token provider');
     const info = this.currentTestInfo();
+    const activeOwner = () => !info || info === this.currentTestInfo();
+    const reportWarning = () => {
+      if (!activeOwner()) return;
+      try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
+    };
     const label = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(method) ? method : 'FETCH';
     let operationId = 'unavailable';
     try { operationId = randomUUID(); } catch { /* Reporting is optional. */ }
     // A rejected destination must never reach request-detail collection.
     const rejectPreparation = async (error: unknown): Promise<never> => {
+      if (!activeOwner()) throw error;
       try { Logger.error('API', label + ' API ' + operationId); } catch { /* Still attach. */ }
       try {
-        if (info) await attach(info, 'Request error', {
-          operationId, attempt: 1, message: failureMessage(error), diagnostic: 'The business request was not sent.',
-        }, this.options.maxBodyLength ?? 50_000);
+        if (info && eligible(info)) await attach(info, 'Request error', {
+          operationId, attempt: 1, message: safeText(failureMessage(error) ?? ''), diagnostic: 'The business request was not sent.',
+        }, this.options.maxBodyLength ?? 50_000, reportWarning);
       } catch { reportWarning(); }
       throw error;
     };
@@ -132,17 +137,29 @@ export class ApiActions {
     let rejected: Promise<string> | undefined;
     const path = endpoint(url);
     const attempt = async (number: 1 | 2) => {
-      const title = label + ' ' + path + (number === 2 ? ' (401 recovery)' : '');
-      const run = async () => {
-        let submitted, timestamp, query;
-        if (info) {
-          try {
-            timestamp = new Date().toISOString();
-            const redact = this.options.redact !== false;
-            if (!customParams) query = requestQuery(url, options.params, redact);
-            submitted = requestBody(options, redact);
-          } catch { reportWarning(); }
+      const known: string[] = [];
+      const level = sensitivity();
+      let querySecrets = 0, bodySecrets = 0;
+      let submitted: unknown, timestamp: string | undefined, query: unknown;
+      const order: string[] = [];
+      try {
+        // Reuse the dispatch snapshot. Never acquire a token just to label a step.
+        for (const key in options.headers) {
+          if (known.length >= 32) break;
+          const value = options.headers[key];
+          if (typeof value === 'string' && value.length <= 4096 && sensitive(key, level))
+            known.push(value.replace(/^(Bearer|Basic) /i, ''));
         }
+        if (info && activeOwner() && eligible(info)) {
+          timestamp = new Date().toISOString();
+          if (!customParams) query = requestQuery(url, options.params, known, order);
+          querySecrets = known.length;
+          submitted = requestBody(options, level !== 'off', known);
+          bodySecrets = known.length;
+        }
+      } catch { reportWarning(); }
+      const title = label + ' ' + safeText(path, level, known) + (number === 2 ? ' (401 recovery)' : '');
+      const run = async () => {
         let started: number | undefined;
         try { started = performance.now(); } catch { /* Timing is optional. */ }
         let status: number | undefined;
@@ -158,6 +175,7 @@ export class ApiActions {
             const token = await generation;
             if (rejected) this.refreshByGeneration.delete(rejected);
             options.headers = { ...options.headers, authorization: 'Bearer ' + token };
+            if (typeof token === 'string' && token.length <= 4096) known.unshift(token);
           }
           options.signal?.throwIfAborted();
           // Native serialization can replace or delete a getter on its first read.
@@ -195,52 +213,62 @@ export class ApiActions {
           failure = error;
           throw error;
         } finally {
-          try {
-            const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
-            const message = response ? undefined : failureMessage(failure);
-            let category: string | undefined;
-            try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
+          if (activeOwner()) {
             try {
-              if (!response) Logger.error('API', title + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
-              else if (this.shouldConsoleLog()) Logger.info('API', title + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
-            } catch { /* Still attempt the attachment. */ }
-            if (info) {
-              const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
-              const redact = this.options.redact !== false;
-              const limit = this.options.maxBodyLength ?? 50_000;
-              await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
-                endpoint: path, query, auth, headers: reportHeaders(options.headers, redact), body: submitted }, limit);
-              const result = { operationId, attempt: number, status, durationMs, authentication };
-              if (response) {
-                let headers = {}, returnedEndpoint;
-                try {
-                  headers = response.headers();
-                  returnedEndpoint = endpoint(response.url());
-                } catch { /* Partial native metadata. */ }
-                const statusText = status && STATUS_CODES[status];
-                await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
-                  headers: reportHeaders(headers, redact) }, limit);
-                await attach(info, 'Response body', await responseBody(response, headers, this.options), limit);
-              } else {
-                const diagnostic = dispatched ? undefined : number === 1
-                  ? 'The business request was not sent.' : 'This attempt was not sent.';
-                await attach(info, 'Request error', { ...result, category, message, diagnostic }, limit);
+              const durationMs = started === undefined ? undefined : Math.floor(performance.now() - started);
+              const message = response ? undefined : failureMessage(failure);
+              let category: string | undefined;
+              try { if (!response) category = failureCategory(failure, message); } catch { /* Optional error properties may throw. */ }
+              try {
+                const logTitle = safeText(title, level, known);
+                if (!response) Logger.error('API', logTitle + (category ? ' ' + category : '') + ' (' + durationMs + ' ms)');
+                else if (this.shouldConsoleLog()) Logger.info('API', logTitle + (status ? ' HTTP ' + status : '') + ' (' + durationMs + ' ms)');
+              } catch { /* Still attempt the attachment. */ }
+              if (info && eligible(info)) {
+                const auth = provider ? 'provider bearer' : explicit ? 'caller authorization' : 'context';
+                const limit = this.options.maxBodyLength ?? 50_000;
+                await attach(info, 'Request details', { operationId, attempt: number, timestamp, method: label,
+                  endpoint: safeText(path, level, known),
+                  // These are already bounded copies. Reapply masking only after learning a new secret.
+                  query: known.length === querySecrets ? query : reportValue(query, level, known), queryOrder: order.length ? order : undefined, auth,
+                  headers: reportHeaders(options.headers, known),
+                  body: known.length === bodySecrets ? submitted :
+                    typeof options.data === 'string' ? requestBody(options, level !== 'off', known) :
+                    reportValue(submitted, level, known) }, limit, reportWarning);
+                const result = { operationId, attempt: number, status, durationMs, authentication };
+                const active = activeOwner() && eligible(info);
+                if (active && response) {
+                  let headers = {}, returnedEndpoint;
+                  try {
+                    headers = response.headers();
+                    returnedEndpoint = safeText(endpoint(response.url()), level, known);
+                  } catch { /* Partial native metadata. */ }
+                  const statusText = status && STATUS_CODES[status];
+                  await attach(info, 'Response details', { ...result, statusText, returnedEndpoint,
+                    headers: reportHeaders(headers, known) }, limit, reportWarning);
+                  if (activeOwner()) {
+                    const body = await responseBody(response, headers, this.options, info, known);
+                    if (activeOwner()) await attach(info, 'Response body', body, limit, reportWarning);
+                  }
+                } else if (active) {
+                  const diagnostic = dispatched ? undefined : number === 1
+                    ? 'The business request was not sent.' : 'This attempt was not sent.';
+                  await attach(info, 'Request error', { ...result, category, message: message && safeText(message, level, known), diagnostic }, limit, reportWarning);
+                }
               }
+            } catch {
+              reportWarning();
             }
-          } catch {
-            reportWarning();
           }
         }
       };
 
-      if (!info) return run();
+      if (!info || !activeOwner()) return run();
       // Reuse the same promise even if the step fails before, during or after its callback.
       let work: Promise<APIResponse> | undefined;
       const once = () => work ??= run();
       try {
-        await test.step(title, async () => {
-          try { await once(); } catch { throw new Error('API operation failed'); }
-        });
+        await test.step(title, async () => { await once(); });
       } catch { /* Return the original native outcome below. */ }
       return once();
     };
@@ -307,36 +335,31 @@ function providerOrigin(url: string): string {
   return target.origin;
 }
 
+// AbortSignal uses DOMException. Read its native slots without invoking custom getters.
+function errorField(error: unknown, key: 'message' | 'name'): unknown {
+  const value = own(error, key);
+  if (value !== undefined || !types.isNativeError(error)) return value;
+  try { return Object.getOwnPropertyDescriptor(DOMException.prototype, key)?.get?.call(error); }
+  catch { return undefined; }
+}
+
 // Keep native call logs in the attachment only. Never serialize the thrown object.
 function failureMessage(error: unknown): string | undefined {
   try {
-    const message = typeof error === 'string' ? error : (error as { message?: unknown } | null)?.message;
+    const message = typeof error === 'string' ? error : errorField(error, 'message');
     return typeof message === 'string' ? message : undefined;
   } catch { return undefined; }
 }
 
 function failureCategory(error: unknown, message?: string): string | undefined {
-  if (!(error instanceof Error)) return undefined;
-  const name = error.name;
+  if (!types.isNativeError(error)) return undefined;
+  const name = errorField(error, 'name');
   if (name === 'AbortError' || name === 'TimeoutError') return name;
-  const code = (error as NodeJS.ErrnoException).code;
-  if (code && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
+  const code = own(error, 'code');
+  if (typeof code === 'string' && ['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN'].includes(code)) return code;
   if (typeof message !== 'string') return undefined;
   if (message.startsWith('apiRequestContext.fetch: socket hang up')) return 'ECONNRESET';
   return /^apiRequestContext\.fetch: (?:connect )?(ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout)\b/.exec(message)?.[1];
-}
-
-function reportWarning(): void {
-  try { Logger.warn('API', 'Could not attach API operation'); } catch { /* Best effort. */ }
-}
-
-async function attach(info: TestInfo, name: string, value: unknown, limit: number): Promise<void> {
-  try {
-    const text = JSON.stringify(value, null, 2);
-    const truncated = text.length > limit;
-    const body = truncated ? text.slice(0, limit) + '\n…[truncated ' + (text.length - limit) + ' of ' + text.length + ' chars]' : text;
-    await info.attach(name, { body, contentType: truncated ? 'text/plain' : 'application/json' });
-  } catch { reportWarning(); }
 }
 
 /** Mirror Playwright 1.66.1 for comparison and evidence only. Never rewrite the request. */
@@ -362,26 +385,48 @@ function submittedUrl(url: string, params: FetchOptions['params'], base?: string
   } catch { /* Unverifiable destination or query. */ }
 }
 
-function requestQuery(url: string, params: FetchOptions['params'], redact: boolean) {
+function requestQuery(url: string, params: FetchOptions['params'], known: string[], order: string[]) {
   // Empty and fragment-only references inherit the context's unobservable base query.
   if (typeof url !== 'string' || /^[\x00-\x20]*(?:#|$)/.test(url)) return;
+  if (url.length > inputLimit || (typeof params === 'string' && params.length > inputLimit)) return '<query omitted>';
+  if (params && typeof params === 'object') {
+    if (!inspectable(params)) return;
+    if (params instanceof URLSearchParams) {
+      if (!standardParams(params)) return;
+      let remaining = inputLimit - url.length, count = 0;
+      for (const [key, value] of URLSearchParams.prototype.entries.call(params)) {
+        remaining -= key.length + value.length;
+        if (++count > 4096 || remaining < 0) return '<query omitted>';
+      }
+    } else {
+      let remaining = inputLimit - url.length, count = 0;
+      for (const key in params) {
+        const value = own(params, key);
+        remaining -= key.length + (typeof value === 'string' ? value.length : 16);
+        if (++count > 4096 || remaining < 0) return '<query omitted>';
+      }
+    }
+  }
   const submitted = submittedUrl(url, params, 'https://example.invalid');
-  if (submitted?.search) return reportValue(submitted.searchParams, redact);
+  if (submitted?.search) {
+    // Keep the established grouped query shape. Record ordering only if grouping or integer keys could change it.
+    const seen = new Set<string>();
+    let needsOrder = false;
+    for (const key of submitted.searchParams.keys()) {
+      if (order.length >= 4096) { order.length = 0; return '<query omitted>'; }
+      if (/^\d+$/.test(key) || (seen.has(key) && order[order.length - 1] !== key)) needsOrder = true;
+      seen.add(key);
+      order.push(key);
+    }
+    if (!needsOrder) order.length = 0;
+    return reportValue(submitted.searchParams, sensitivity(), known);
+  }
 }
 
 function endpoint(url: string): string {
   if (typeof url !== 'string') return '(invalid URL)';
-  try { return new URL(url, 'https://example.invalid').pathname; }
+  try { return url.length > inputLimit ? '<endpoint omitted>' : safeText(new URL(url, 'https://example.invalid').pathname); }
   catch { return '(invalid URL)'; }
-}
-
-const credentials = new Set([
-  'authorization', 'proxyauthorization', 'cookie', 'setcookie', 'xapikey', 'apikey', 'xauthtoken',
-  'password', 'token', 'accesstoken', 'refreshtoken', 'idtoken', 'clientsecret', 'secret',
-]);
-
-function sensitive(key: string): boolean {
-  return credentials.has(key.toLowerCase().replace(/[-_]/g, ''));
 }
 
 // Keep navigation paths and relation names, never the original target or its query.
@@ -394,84 +439,118 @@ function reportLinks(value: string): string {
   return links.join(', ') || '<link omitted>';
 }
 
-function reportHeaders(headers: Record<string, string>, redact: boolean) {
-  return Object.fromEntries(Object.entries(headers).map(([name, value]) =>
-    [name, name.toLowerCase() === 'link' ? reportLinks(value) : /^(location|content-location|referer)$/i.test(name) ? endpoint(value) :
-      redact && sensitive(name) ? '***' : value]));
-}
-
-// Copy enumerable data without invoking caller getters, toJSON or stream readers.
-function reportValue(value: unknown, redact: boolean, seen = new WeakSet<object>(), depth = 0): unknown {
-  if (typeof value === 'bigint') return String(value);
-  if (value === null || typeof value !== 'object') return typeof value === 'function' ? undefined : value;
-  if (depth > 64 || types.isProxy(value)) return '<unsupported or deeply nested value>';
-  if (Buffer.isBuffer(value)) return '<Buffer ' + value.length + ' bytes>';
-  if (value instanceof ReadStream) return '<file stream>';
-  if (value instanceof Blob) return '<file ' + value.size + ' bytes>';
-  if (types.isDate(value)) {
-    return Number.isNaN(Date.prototype.getTime.call(value)) ? null : Date.prototype.toISOString.call(value);
-  }
-  if (value instanceof FormData || value instanceof URLSearchParams) {
-    const fields = Object.create(null);
-    for (const [key, item] of value.entries()) {
-      const entry = redact && sensitive(key) ? '***' : reportValue(item, redact);
-      if (!(key in fields)) fields[key] = entry;
-      else if (Array.isArray(fields[key])) fields[key].push(entry);
-      else fields[key] = [fields[key], entry];
+function reportHeaders(headers: Record<string, string>, known: string[]) {
+  const copy = reportValue(headers, sensitivity(), known) as Record<string, string>;
+  if (!copy || typeof copy !== 'object') return '<headers unavailable>';
+  for (const [key, value] of Object.entries(copy)) {
+    if (typeof value !== 'string') continue;
+    if (key.toLowerCase() === 'link') {
+      // Parse the bounded original before query masking can consume the Link delimiters.
+      const link = own(headers, key);
+      copy[key] = typeof link === 'string' && link.length <= inputLimit
+        ? safeText(reportLinks(link), sensitivity(), known) : '<link omitted>';
     }
-    return fields;
+    else if (/^(location|content-location|referer)$/i.test(key)) copy[key] = endpoint(value);
   }
-  if (seen.has(value)) return '<circular>';
-  seen.add(value);
-  const copy = Array.isArray(value) ? [] : Object.create(null);
-  for (const key of Object.keys(value)) {
-    const field = Object.getOwnPropertyDescriptor(value, key);
-    if (!field || !('value' in field)) continue;
-    copy[key] = redact && sensitive(key) ? '***' : reportValue(field.value, redact, seen, depth + 1);
-  }
-  seen.delete(value);
   return copy;
 }
 
-function structured(text: string, redact: boolean): unknown {
-  try { return JSON.parse(text, redact ? (key, item) => sensitive(key) ? '***' : item : undefined); }
-  catch (error) { return error instanceof SyntaxError ? text : '<response body unavailable>'; }
+// Protect simple XML leaves. Do not guess at mixed content or parse arbitrary markup.
+function xmlEvidence(text: string, known: string[]) {
+  const level = sensitivity();
+  let previous = 0, copy = '';
+  for (const opening of text.matchAll(/<([a-z_][\w.:-]*)(?:\s[^<>]*)?>/gi)) {
+    const name = opening[1];
+    if (!sensitive(name.split(':').pop()!, level)) continue;
+    if (!/^\s*\/?>$/.test(opening[0].slice(name.length + 1))) return '<XML omitted: complex sensitive field>';
+    if (opening[0].endsWith('/>')) continue;
+    const start = opening.index! + opening[0].length;
+    const end = text.indexOf('<', start);
+    if (end < 0 || !text.startsWith('</' + name + '>', end)) return '<XML omitted: complex sensitive field>';
+    rememberSecret(text.slice(start, end), known);
+    copy += text.slice(previous, start) + (end === start ? '' : '***');
+    previous = end;
+  }
+  return safeText(copy + text.slice(previous), level, known);
 }
 
-function requestBody(options: FetchOptions, redact: boolean) {
+function structured(text: string, redact: boolean, known: string[] = []): unknown {
+  if (redact && /^\s*</.test(text)) return xmlEvidence(text, known);
+  try { return reportValue(JSON.parse(text), sensitivity(), known); }
+  catch {
+    return redact && /^\s*[\[{]/.test(text) ? '<malformed body omitted>' : safeText(text, sensitivity(), known);
+  }
+}
+
+// Simple header CSV only. Quoting, ambiguous rows and excessive cells need a real parser.
+function csvEvidence(text: string, known: string[]): string {
+  const unavailable = '<CSV omitted: unsupported structure or evidence limit>';
+  if (text.includes('"') || /\r(?!\n)/.test(text)) return unavailable;
+  const lines = text.split(/\r?\n/, 4097);
+  if (lines.length > 4096) return unavailable;
+  const columns = lines[0].split(',', 4097);
+  if (columns.length > 4096 || columns.some(key => !/^[a-z_][\w. -]*$/i.test(key.trim()))) return unavailable;
+  const level = sensitivity();
+  const mask = columns.map(key => sensitive(key.trim(), level));
+  const rows: string[][] = [];
+  let cells = columns.length;
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i]) { rows.push([]); continue; }
+    const row = lines[i].split(',', columns.length + 1);
+    if (row.length !== columns.length || (cells += row.length) > 4096) return unavailable;
+    rows.push(row);
+    row.forEach((value, j) => { if (mask[j]) rememberSecret(value, known); });
+  }
+  // Collect echoes across rows first, then keep free-text masks inside each cell.
+  rows.forEach((row, i) => {
+    lines[i + 1] = row.map((value, j) => mask[j] && value ? '***' : safeText(value, level, known)).join(',');
+  });
+  return lines.join(text.includes('\r\n') ? '\r\n' : '\n');
+}
+
+function requestBody(options: FetchOptions, redact: boolean, known: string[]) {
   try {
     const data = options.data ?? options.form ?? options.multipart;
+    if (typeof data === 'string' && data.length > inputLimit) return '<body omitted: evidence limit>';
     if (typeof data === 'string' && redact) {
-      const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
-      const encoded = type?.split(';', 1)[0].trim().toLowerCase() === 'application/x-www-form-urlencoded';
-      // A URL inside JSON can resemble form data. Try masked JSON before guessing an inherited form type.
-      if (!type && /^\s*[\[{]/.test(data)) {
-        const masked = structured(data, true);
-        if (typeof masked !== 'string') return masked;
-      }
+      const type = Object.entries(options.headers ?? {}).find(([key]) => key.toLowerCase() === 'content-type')?.[1]?.split(';', 1)[0].trim().toLowerCase();
+      if (type === 'text/csv' || type === 'application/csv') return csvEvidence(data, known);
+      if (/^\s*[\[{<]/.test(data)) return structured(data, redact, known);
+      const encoded = type === 'application/x-www-form-urlencoded';
       if (encoded || (!type && data.includes('='))) {
         const fields = new URLSearchParams(data);
-        if (encoded || Array.from(fields.keys()).some(sensitive)) return reportValue(fields, true);
+        if (encoded || Array.from(fields.keys()).some(key => sensitive(key))) return reportValue(fields, sensitivity(), known);
       }
     }
-    if (typeof data === 'string' && /^\s*[\[{]/.test(data)) return structured(data, redact);
-    return reportValue(data, redact);
+    if (!redact && typeof data === 'string' && /^\s*[\[{<]/.test(data)) return structured(data, false, known);
+    return reportValue(data, sensitivity(), known);
   } catch { return '<request body unavailable>'; }
 }
 
 const textual = /json|text|xml|html|x-www-form-urlencoded|csv|javascript/i;
 
-async function responseBody(response: APIResponse, headers: Record<string, string>, options: ApiActionsOptions) {
+async function responseBody(response: APIResponse, headers: Record<string, string>, options: ApiActionsOptions, info: TestInfo, known: string[]) {
   if (options.redactResponseBody) return '***';
+  if (!eligible(info)) return;
+  if (!headers['content-encoding'] && !headers['transfer-encoding'] && Number(headers['content-length']) > inputLimit)
+    return '<body omitted: declared size exceeds evidence limit>';
   const type = headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
-  if (type && !textual.test(type)) return '<binary body omitted: ' + type + '>';
+  if (type && !textual.test(type)) return '<binary body omitted>';
   try {
-    const bytes = await response.body();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bytes = await Promise.race([
+      response.body(),
+      new Promise<undefined>(done => { timer = setTimeout(() => done(undefined), budget(info)); }),
+    ]).finally(() => clearTimeout(timer));
+    if (!bytes) return '<body omitted: time limit>';
+    if (bytes.length > inputLimit) return '<body omitted: ' + bytes.length + ' bytes exceeds evidence limit>';
+    if (!eligible(info)) return;
     if (!type && bytes.includes(0)) return '<binary body omitted>';
     const text = bytes.toString('utf8');
-    if (type === 'application/x-www-form-urlencoded' && options.redact !== false) {
-      return reportValue(new URLSearchParams(text), true);
+    if ((type === 'text/csv' || type === 'application/csv') && sensitivity() !== 'off') return csvEvidence(text, known);
+    if (type === 'application/x-www-form-urlencoded' && sensitivity() !== 'off' && !/^\s*[\[{]/.test(text)) {
+      return reportValue(new URLSearchParams(text), sensitivity(), known);
     }
-    return structured(text, options.redact !== false);
+    return structured(text, sensitivity() !== 'off', known);
   } catch { return '<response body unavailable>'; }
 }

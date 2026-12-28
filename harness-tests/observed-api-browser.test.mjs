@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import vm from 'node:vm';
-import {readFileSync, existsSync, writeFileSync} from 'node:fs';
+import {renameSync, readFileSync, existsSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {nativeCaptureCode, readApiDiscoverySummary} from '../scripts/lib/browser/api-capture.mjs';
 import {defineOperation} from '../scripts/lib/execution-core/index.mjs';
@@ -79,7 +79,13 @@ test('unavailable optional capture leaves the native business outcome intact and
   const f = await fixture(t, [{operation, phase: 'EXERCISE', checks: [{id: 'visible'}]}], {browser: true});
   const native = fakeNative(), factory = async roots => {const session = await native.factory(roots); session.capture = async () => {throw new Error('private-native-diagnostic');}; return session;};
   const result = await f.start({exercise: phase => phase.browser.attempt({operation, invocationId: 'observe'}, async context => {
-    await context.native(['tab-list']); const evidence = await context.evidence('observation', {visible: true});
+    await context.native(['tab-list']);
+    const directory = join(f.roots.runRoot, 'evidence');
+    renameSync(directory, directory + '-offline');
+    try {
+      assert.equal(await context.evidence('observation', {diagnostics: [], partOfVerdict: false}), undefined);
+    } finally {renameSync(directory + '-offline', directory);}
+    const evidence = await context.evidence('observation', {visible: true});
     context.assertion({id: 'visible', status: 'PASS', reliable: true, evidenceIds: [evidence]});
   })}, {browser: {target: 'ui', nativeSession: factory}});
   assert.equal(result.status, 'PASS');

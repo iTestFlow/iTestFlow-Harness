@@ -10,7 +10,7 @@ for (const [scoped, maintained] of [[false, true], [true, true], [true, false]])
   const enabled = ['environment', 'dotenv'].includes(mode);
   test(`${scoped ? maintained ? 'maintained scoped' : 'official scoped' : 'ordinary'} Allure video ${mode} ${enabled ? 'includes' : 'excludes'} videos without changing native attachments`, t => {
     const f = fixture(t), root = f.roots.projectRoot, example = join(f.roots.packageRoot, 'examples');
-    for (const file of ['src/utils/AllureReport.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts', 'global-setup.ts', 'allurerc.json']) {
+    for (const file of ['src/utils/AllureReport.ts', 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts', 'global-setup.ts', 'allurerc.json']) {
       if (!maintained && file === 'src/utils/AllureReport.ts') continue;
       mkdirSync(dirname(join(root, file)), {recursive: true}); cpSync(join(example, file), join(root, file));
     }
@@ -28,7 +28,7 @@ for (const [scoped, maintained] of [[false, true], [true, true], [true, false]])
     assert.equal(run.status, 0, run.stdout + run.stderr);
     const native = JSON.parse(readFileSync(join(root, 'reports/native.json'))), result = native.suites[0].specs[0].tests[0].results[0];
     assert.deepEqual(result.attachments.map(item => item.name), ['step video', 'step image', 'video', 'details']);
-    const directory = scoped ? join(root, '.harness/runs/allure', readdirSync(join(root, '.harness/runs/allure'))[0], 'allure-results') : join(root, 'reports/allure-results');
+    const directory = scoped ? join(root, '.harness/runs/allure', readdirSync(join(root, '.harness/runs/allure'))[0], 'allure-results') : join(root, 'reports/allure-results', readdirSync(join(root, 'reports/allure-results'))[0]);
     const results = readdirSync(directory).filter(name => name.endsWith('-result.json')).map(name => JSON.parse(readFileSync(join(directory, name))));
     assert.equal(results.length, 1);
     const attachments = [];

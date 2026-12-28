@@ -8,7 +8,7 @@ import {validateAllureLinks} from '../convention-source.mjs';
 /** Concrete optional adapter for the installed official Allure reporter, not a verdict engine. */
 export default class HarnessAllureReporter {
   constructor(options = {}) {
-    this.failed = false; this.tests = 0; this.stepViews = new WeakMap();
+    this.failed = false; this.tests = 0; this.attempts = new Map(); this.stepViews = new WeakMap();
     try {
       this.roots = consumerRoots(); this.attachVideo = options.attachVideo ?? process.env.ALLURE_ATTACH_VIDEO === 'true';
       const reserved = process.env.HARNESS_ALLURE_DIRECTORY;
@@ -28,8 +28,13 @@ export default class HarnessAllureReporter {
       }
       const linkInput = options.links ?? (process.env.HARNESS_ALLURE_LINKS ? JSON.parse(process.env.HARNESS_ALLURE_LINKS) : undefined);
       const links = linkInput === undefined ? undefined : validateAllureLinks(linkInput);
-      this.delegate = new Reporter({resultsDir: join(this.path, 'allure-results'), detail: true, suiteTitle: true,
+      this.delegate = new Reporter({scoped: true, resultsDir: join(this.path, 'allure-results'), detail: true, suiteTitle: true,
         attachVideo: this.attachVideo,
+        listeners: [{beforeTestResultWrite: record => {
+          const attempt = this.attempts.get(record.uuid);
+          if (!attempt || attempt.record) this.failed = true;
+          else attempt.record = record;
+        }}],
         ...(links === undefined ? {} : {links}),
         environmentInfo: {node_version: process.version, result_source: 'Native Playwright Test; harness execution verdicts are attached separately'}});
       if (this.delegate.version() !== 'v2') throw new Error('Unsupported native reporter interface.');
@@ -61,12 +66,21 @@ export default class HarnessAllureReporter {
   onTestBegin(test, result) {this.forward('onTestBegin', [test, result]);}
   onStepBegin(test, result, step) {this.forward('onStepBegin', [test, result, this.stepView(step)]);}
   onStepEnd(test, result, step) {this.forward('onStepEnd', [test, result, this.stepView(step)]);}
-  async onTestEnd(test, result) {this.tests++; await this.forward('onTestEnd', [test, this.attachments(result)]);}
+  async onTestEnd(test, result) {
+    this.tests++;
+    try {
+      const uuid = this.delegate.allureResultsUuids.get(test.id);
+      if (!uuid || this.attempts.has(uuid)) throw new Error('Missing Allure attempt.');
+      this.attempts.set(uuid, {duration: result.duration});
+      await this.forward('onTestEnd', [test, this.attachments(result)]);
+    } catch {this.failed = true;}
+  }
   onError(error) {this.forward('onError', [error]);}
   async onEnd(result) {
     await this.forward('onEnd', [result]);
     try {
-      const artifacts = this.failed ? [] : allureInventory(join(this.path, 'allure-results'));
+      if (this.delegate?.unavailable) this.failed = true;
+      const artifacts = this.failed ? [] : allureInventory(join(this.path, 'allure-results'), this.attempts);
       const tests = artifacts.filter(item => item.path.endsWith('-result.json')).length;
       if (!this.tests || tests !== this.tests) this.failed = true;
       writeFileSync(join(this.path, 'capture.json'), JSON.stringify({version: 1, source: 'playwright-native', status: this.failed ? 'FAILED' : 'CAPTURED',

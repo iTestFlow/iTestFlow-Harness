@@ -177,7 +177,8 @@ test('Playwright and Allure correlate safe API previews with the correct busines
         const failure = await api.post(base + '/payments').catch(error => error);
         expect(failure).toBeInstanceOf(Error);
         const attachment = test.info().attachments.find(a => a.name === 'Request error');
-        expect(JSON.parse(attachment!.body!.toString()).message).toBe(failure.message);
+        expect(JSON.parse(attachment!.body!.toString()).message).toBe(failure.message.replace(/cookie: .*/, 'cookie: ***'));
+        expect(failure.message).toContain(marker);
       });
     });
     test('Confirm order approval', async ({request}) => {
@@ -223,6 +224,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
       if (a.name === 'Request error') {
         const {message, ...metadata} = JSON.parse(text);
         assert.match(message, /socket hang up/);
+        assert(!message.includes(marker));
         assert(!JSON.stringify(metadata).includes(marker));
         assert(!('stack' in metadata));
       } else assert(!text.includes(marker));
@@ -262,7 +264,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
       assert.equal(result.headers['x-request-id'],'trace-8');
     }
     if (req.endpoint === '/json-object' || req.endpoint === '/json-array') {
-      const quote = {password:mask,returnUrl:'/quote?plan=Gold&token=placeholder',businessCode:'QUOTE'};
+      const quote = {password:mask,returnUrl:'/quote?plan=Gold&token=***',businessCode:'QUOTE'};
       assert.deepEqual(req.body,req.endpoint === '/json-array' ? [quote] : quote);
       assert.deepEqual(req.body,body);
     }
@@ -299,7 +301,7 @@ test('Playwright and Allure correlate safe API previews with the correct busines
     if (req.endpoint === '/cross') assert.equal(body.state,'cancelled');
     if (req.endpoint === '/xml') assert.equal(body,'<quote>Issued</quote>');
     if (req.endpoint === '/plain') assert.equal(body,'Policy issued');
-    if (req.endpoint === '/broken') assert.equal(body,'{incomplete');
+    if (req.endpoint === '/broken') assert.equal(body,'<malformed body omitted>');
     if (req.endpoint === '/binary') assert.match(body,/binary body omitted/);
     if (req.endpoint === '/large') assert.equal(body.indexOf('…[truncated'),50001);
     if (req.endpoint === '/form') assert.deepEqual(req.body,{plan:'Gold',password:mask});
