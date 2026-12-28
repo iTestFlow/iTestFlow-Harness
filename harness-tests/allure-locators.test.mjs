@@ -61,7 +61,7 @@ test('all locator assertion wrappers retain their selector after the arrow in Al
   }});
   const source = readFileSync(sourcePath, 'utf8'), exported = [...source.matchAll(/export (?:async )?function (\w+)/g)].map(match => match[1]);
   const compiled = stripTypeScriptTypes(source).replace(/import\s*\{[^}]+\}\s*from\s*['"]@playwright\/test['"];?/, "const {expect}=require('@playwright/test');")
-    .replace("import { safeText, reportValue, sensitive } from './Evidence.js';", () => evidence)
+    .replace("import { own, safeText, reportValue, sensitive } from './Evidence.js';", () => evidence)
     .replace("import { types } from 'node:util';", '')
     .replace("import { infoEnabled, loggingDefaults } from '../config/logging.js';", 'const loggingDefaults = {expects: false}, infoEnabled = () => false;')
     .replace("import { Logger } from './Logger.js';", 'const Logger = {info() {}, error() {}};')
