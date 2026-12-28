@@ -39,7 +39,7 @@ export function allureInventory(directory, expected) {
         if (expected && name.endsWith('-result.json')) {
           const record = JSON.parse(bytes.toString('utf8')), duration = expected.get(record.uuid);
           requireThat(!attempts.has(record.uuid) && Number.isFinite(duration) && duration >= 0 &&
-            Number.isFinite(record.start) && record.stop - record.start === duration, 'Unassociated Allure attempt.');
+            Number.isFinite(record.start) && record.start > 0 && Number.isFinite(record.stop) && record.stop - record.start === duration, 'Unassociated Allure attempt.');
           attempts.add(record.uuid);
           inspect(record);
         }
@@ -51,7 +51,7 @@ export function allureInventory(directory, expected) {
   if (expected) {
     const paths = new Set(files.map(file => file.path));
     requireThat(attempts.size > 0 && attempts.size === expected.size &&
-      [...sources].every(source => paths.has(source)), 'Incomplete Allure evidence.');
+      [...sources].every(source => paths.has(source) && !/-(result|container)\.json$/.test(source)), 'Incomplete Allure evidence.');
   }
   return files;
 }

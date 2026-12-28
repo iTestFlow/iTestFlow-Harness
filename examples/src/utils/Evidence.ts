@@ -25,8 +25,13 @@ const personal = new Set([
 ]);
 
 export function sensitive(key: string, level = sensitivity()): boolean {
-  const name = key.toLowerCase().replace(/(?:\[\d*\])+$/, '').replace(/[-_ .]/g, '');
-  return level !== 'off' && (credentials.has(name) || (level === 'high' && personal.has(name)));
+  if (level === 'off') return false;
+  // Recognize form collections such as password[primary] and user[password].
+  if (key.length > 4096) return true;
+  return key.toLowerCase().split(/[\[\].]/).concat(key.toLowerCase()).some(part => {
+    const name = part.replace(/[-_ .]/g, '');
+    return credentials.has(name) || (level === 'high' && personal.has(name));
+  });
 }
 
 // A processing ceiling before parsing, separate from the consumer's presentation limit.
@@ -41,11 +46,13 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
     const protectEchoes = (value: string) => {
       for (const secret of known.length > 1 ? [...known].sort((a, b) => b.length - a.length) : known)
         if (secret.length >= 4) value = value.replaceAll(secret, '***');
+        else if (secret.length >= 2) value = value.replaceAll(secret, (match, index) =>
+          /\w/.test(value[index - 1] ?? '') || /\w/.test(value[index + match.length] ?? '') ? match : '***');
       return value;
     };
     if (!/[:=/@%]/.test(text) && !/\b(?:Bearer|Basic)\s/i.test(text)) return protectEchoes(text);
     const clean = text
-      .replace(/([?&])([\w.%_\[\]-]{1,80})=([^&#\s"'<>]+)/g, (part, sep, key) =>
+      .replace(/([?&])([\w.%_\[\]-]{1,80})=([^&#\s]+)/g, (part, sep, key) =>
         sensitive(decodeURIComponent(key), level) ? sep + key + '=***' : part)
       .replace(/(https?:\/\/)[^/\s@]+@/gi, '$1***@')
       .replace(/\b(Bearer|Basic)\s+[\w+./~=-]+/gi, '$1 ***')
@@ -57,7 +64,7 @@ export function safeText(text: string, level = sensitivity(), known: string[] = 
       });
     // Match keys before values so a harmless "Error:" prefix cannot hide a credential.
     let result = '', last = 0;
-    const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^<>\r\n"']+/y;
+    const scalar = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[^"'\r\n][^\r\n]*/y;
     for (const field of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?[ \t]*[:=][ \t]*/g)) {
       if (field.index! < last) continue;
       const key = decodeURIComponent(field[1]);
@@ -93,7 +100,7 @@ export function reportValue(input: unknown, level = sensitivity(), known: string
     if (typeof value !== 'object') {
       if (mask) {
         // Remember bounded, operation-local credential echoes only. No persistent state.
-        if (typeof value === 'string' && value.length >= 4 && value.length <= 4096 &&
+        if (typeof value === 'string' && value.length <= 4096 &&
             known.length < 32 && !known.includes(value)) known.push(value);
         return '***';
       }

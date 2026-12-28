@@ -59,19 +59,21 @@ export function redact(value, privateValues = []) {
 export const countSelectors = Object.freeze({button: 'button,input[type="button"],input[type="submit"],input[type="reset"]', textbox: 'textarea,input:not([type]):not([list]),input[type="text"]:not([list]),input[type="email"]:not([list]),input[type="tel"]:not([list]),input[type="url"]:not([list])', link: 'a[href],area[href]', checkbox: 'input[type="checkbox"]'});
 // Manual observations are independently protected, even when the starter policy is Off.
 function privateField(key) {
+  if (key.length > 4096) return true;
   let name;
-  try {name = decodeURIComponent(key).replace(/(?:\[\d*\])+$/, '').replace(/[-_. ]/g, '');} catch {return true;}
-  return /^(?:users?|customers?|customerid|customername|(?:proxy)?authorization|(?:set)?cookies?|(?:x)?apikey|(?:xauth|access|refresh|id|identity)?token|password|pwd|passwd|(?:client)?secrets?|otp|onetime(?:password|code)|(?:credit)?cardnumber|pan|cvv|cvc|(?:card)?securitycode|nationalid(?:entity)?(?:number)?|ssn|email(?:address)?|(?:phone|mobile)(?:number)?|(?:first|last|full|given|family)?name|(?:street|shipping|billing)?address|dateofbirth|birthdate|dob)$/i.test(name);
+  try {name = decodeURIComponent(key);} catch {return true;}
+  return name.split(/[\[\].]/).concat(name).some(part =>
+    /^(?:users?|customers?|customerid|customername|(?:proxy)?authorization|(?:set)?cookies?|(?:x)?apikey|(?:xauth|access|refresh|id|identity)?token|password|pwd|passwd|(?:client)?secrets?|otp|onetime(?:password|code)|(?:credit)?cardnumber|pan|cvv|cvc|(?:card)?securitycode|nationalid(?:entity)?(?:number)?|ssn|email(?:address)?|(?:phone|mobile)(?:number)?|(?:first|last|full|given|family)?name|(?:street|shipping|billing)?address|dateofbirth|birthdate|dob)$/i.test(part.replace(/[-_. ]/g, '')));
 }
 function diagnosticPath(url) {
   const parts = url.pathname.split('/');
   return parts.map((part, i) => !part || (/^[a-z-]{1,40}$/i.test(part) && !privateField(parts[i - 1])) ? part : '***').join('/');
 }
 function diagnosticText(message) {
-  const clean = message.replace(/https?:\/\/[^\s<>"']+/g, value => {
+  const clean = message.replace(/https?:\/\/\S+|\/\S+/gi, value => {
+    if (value.startsWith('/')) return diagnosticPath({pathname:value.split(/[?#]/)[0]});
     try {const url = new URL(value); return url.origin + diagnosticPath(url);} catch {return '[url]';}
-  }).replace(/(^|[\s("'=])(\/[^\s<>"']+)/g, (_, prefix, route) =>
-    prefix + diagnosticPath({pathname:route.split(/[?#]/)[0]})).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***');
+  }).replace(/\b(?:Bearer|Basic)\s+\S+/gi, '***');
   for (const match of clean.matchAll(/(?<![\w.%_-])([\w.%_\[\]-]{1,80})["']?\s*[:=]/g)) {
     const prefix = clean.slice(Math.max(0, match.index - 64), match.index).match(/(?:[a-z]+ ){1,3}$/i)?.[0] ?? '';
     if (privateField(match[1]) || prefix.trim().split(' ').some((_, i, words) => privateField(words.slice(i).join('') + match[1])))

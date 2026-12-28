@@ -382,16 +382,16 @@ function requestQuery(url: string, params: FetchOptions['params'], known: string
   }
   const submitted = submittedUrl(url, params, 'https://example.invalid');
   if (submitted?.search) {
-    // Keep the established grouped query shape. Only interleaved keys need extra ordering information.
+    // Keep the established grouped query shape. Record ordering only if grouping or integer keys could change it.
     const seen = new Set<string>();
-    let interleaved = false;
+    let needsOrder = false;
     for (const key of submitted.searchParams.keys()) {
       if (order.length >= 4096) { order.length = 0; return '<query omitted>'; }
-      if (seen.has(key) && order[order.length - 1] !== key) interleaved = true;
+      if (/^\d+$/.test(key) || (seen.has(key) && order[order.length - 1] !== key)) needsOrder = true;
       seen.add(key);
       order.push(key);
     }
-    if (!interleaved) order.length = 0;
+    if (!needsOrder) order.length = 0;
     return reportValue(submitted.searchParams, sensitivity(), known);
   }
 }
@@ -417,7 +417,12 @@ function reportHeaders(headers: Record<string, string>, known: string[]) {
   if (!copy || typeof copy !== 'object') return '<headers unavailable>';
   for (const [key, value] of Object.entries(copy)) {
     if (typeof value !== 'string') continue;
-    if (key.toLowerCase() === 'link') copy[key] = reportLinks(value);
+    if (key.toLowerCase() === 'link') {
+      // Parse the bounded original before query masking can consume the Link delimiters.
+      const link = own(headers, key);
+      copy[key] = typeof link === 'string' && link.length <= inputLimit
+        ? safeText(reportLinks(link), sensitivity(), known) : '<link omitted>';
+    }
     else if (/^(location|content-location|referer)$/i.test(key)) copy[key] = endpoint(value);
   }
   return copy;

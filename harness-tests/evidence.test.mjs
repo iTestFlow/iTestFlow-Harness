@@ -74,9 +74,14 @@ test('policy, native pixels, bounded data, original outcomes and optional report
         if(level!=='off'){
           expect(safeText('/orders?password=abc;hidden&token=abc,hidden&id=2')).toBe('/orders?password=***&token=***&id=2');
           expect(safeText('Error: access_token=hidden',level,['token'])).not.toContain('hidden');
-          for(const message of ['API Key: hidden','Card Number: hidden','password: ab&hidden'])
+          for(const message of ['API Key: hidden','Card Number: hidden','password: ab&hidden',"password=ab'hidden","/orders?password=ab'hidden&x=2",'password: ab<hidden>'])
             expect(safeText(message)).not.toContain('hidden');
           expect(reportValue(new URLSearchParams('access_token%5B%5D=hidden&access_token%5B%5D=hidden'))).toEqual({'access_token[]':['***','***']});
+          expect(reportValue(new URLSearchParams('password%5Bprimary%5D=hidden&user%5Bpassword%5D=hidden'))).toEqual({'password[primary]':'***','user[password]':'***'});
+          expect(reportValue({cvv:'123',message:'Bad CVV 123 for 12345'}).message).toBe('Bad CVV *** for 12345');
+          expect(safeText("Login failed for 'sa' on sales",level,['sa'])).toBe("Login failed for '***' on sales");
+          const key='token'+'[]'.repeat(8000)+'X';
+          expect(reportValue({[key]:marker})[key]).toBe('***');
           for(const row of [{message:'invalid hidden',token:marker},{token:marker,message:'invalid hidden'}])
             expect(reportValue(row).message).toBe('invalid ***');
           expect(safeText('Error: otp=123 456')).toBe('Error: otp=***');

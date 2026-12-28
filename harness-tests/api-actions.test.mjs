@@ -404,6 +404,8 @@ test('consumer ApiActions on the pinned Playwright transport', async t => {
     assert.equal(reads,0);
     assert(!('query' in entries.at(-1)));
     assert.deepEqual(titles,Array(3).fill('GET /gateway/users'));
+    await sequence([response(200)]).api.get('/orders?z=one&2=abc&1=def');
+    assert.deepEqual(entries.at(-1).queryOrder,['z','2','1']);
   });
 
   await t.test('separate params can redirect back to the positional URL without proving the submitted destination', async t => {

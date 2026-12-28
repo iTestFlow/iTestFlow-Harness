@@ -138,5 +138,8 @@ test('native capture checks attempt ownership, timing and nested attachment memb
   put(directory, 'proof.txt', 'proof');
   assert.throws(() => check({uuid:'foreign'}), /Unassociated/);
   assert.throws(() => check({stop:40}), /Unassociated/);
+  assert.throws(() => check({stop:'30'}), /Unassociated/);
+  assert.throws(() => check({start:0,stop:20}), /Unassociated/);
+  assert.throws(() => check({attachments:[{source:'native-result.json'}]}), /Incomplete/);
   assert.equal(check({}).length, 2);
 });

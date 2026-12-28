@@ -512,7 +512,7 @@ skips the body read. Native Playwright can already buffer the full response. A
 limit strings to 524,288 code units, traversal to 16 levels and 4,096 units
 (fields and nonempty values), then apply `maxBodyLength` in characters. Inspect
 omission and truncation notices. No native response is disposed. Request details
-retain grouped query values and add `queryOrder` only for interleaved keys.
+retain grouped query values and add `queryOrder` when interleaved or integer keys could change order.
 
 Before delivery, capture checks the pinned Allure reporter's per-attempt UUIDs,
 durations and referenced attachments against the flushed inventory. Recheck
