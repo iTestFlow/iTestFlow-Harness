@@ -209,6 +209,50 @@ test('archive catalog restores required coverage: '+mode,t=>{
  assert.equal(restore().status,'STOPPED');
 });
 
+for(const [dir,phase] of [['.agents','install'],['.claude','ci']])
+test('archive catalog survives interrupted npm '+phase+' before registration adoption',t=>{
+ const root=project(t);catalogArchive(root);assert.equal(setup(root).status,'DONE');
+ const file=join(root,'.harness/links.json'),record=JSON.parse(readFileSync(file));
+ unlinkHarness(root,packageRoot);rmSync(join(root,'node_modules'),{recursive:true});
+ record.team='retain';record.links=record.links.filter(path=>path!==dir+'/skills/test-data');
+ const original=phase==='install'?null:JSON.stringify(record);
+ if(original)writeFileSync(file,original);else rmSync(file);
+ const archive=join(root,'.harness/vendor',archiveName),npm=npmStub(root);
+ assert.throws(()=>setup(root,{archive,npm:args=>{
+  if(args[0]===phase)throw Error('interrupt');
+  return npm(args);
+ }}),/interrupt/);
+ assert.equal(setup(root,{archive,dryRun:true}).status,'STOPPED');
+ const restore=()=>restoreLastRun(root,{packageRoot,npm:args=>{
+  const response=npm(args),installed=installedFixture(root);
+  if(existsSync(file))restoreLinks(root,installed);
+  return response;
+ }});
+ writeFileSync(file,'{"team":"later edit"}');
+ const blocked=restore();assert.equal(blocked.status,'FAILED');assert.match(blocked.stops[0],/links\.json/);
+ assert.equal(readFileSync(file,'utf8'),'{"team":"later edit"}');
+ assert.equal(existsSync(join(root,'node_modules')),false);
+ if(original)writeFileSync(file,original);else rmSync(file);
+ const restored=restore();assert.equal(restored.journal,blocked.journal);assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
+ const after=JSON.parse(readFileSync(file));assert.equal(after.links.length,50);
+ if(original)assert.equal(after.team,'retain');
+ for(const path of after.links)assert.equal(realpathSync(join(root,path)),join(root,'node_modules/itestflow-harness/.agents/skills',path.split('/').pop()));
+ assert.equal(restore().status,'STOPPED');
+ assert.equal(setup(root,{archive,dryRun:true}).status,'PLANNED');
+});
+
+test('archive catalog protects registration edits made by a successful npm hook',t=>{
+ const root=project(t);catalogArchive(root);assert.equal(setup(root).status,'DONE');
+ const file=join(root,'.harness/links.json'),record=JSON.parse(readFileSync(file)),stub=npmStub(root);
+ record.links.pop();writeFileSync(file,JSON.stringify(record));
+ const edit=JSON.stringify({...record,team:'later edit'});
+ const result=setup(root,{archive:join(root,'.harness/vendor',archiveName),npm:args=>{
+  const response=stub(args);if(args[0]==='ci')writeFileSync(file,edit);return response;
+ }});
+ assert.equal(result.status,'FAILED');assert.match(result.stops[0],/links\.json/);
+ assert.equal(readFileSync(file,'utf8'),edit);
+});
+
 for(const repeat of [false,true])
 for(const [mode,dir] of [['absent','.agents'],['partial','.agents'],['missing','.agents'],['missing','.claude']])
 test('registration repair survives restore and retry: '+(repeat?'archive ':'installed ')+mode+' '+dir,t=>{

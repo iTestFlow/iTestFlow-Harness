@@ -119,6 +119,11 @@ function managedHook(current = '', legacy = false) {
   return hooks.length ? current.replace(oldHook, POSTINSTALL) : current ? POSTINSTALL + ' && ' + current : POSTINSTALL;
 }
 
+function identicalArchive(prior, version) {
+  return prior.length === 1 && prior[0].name === CURRENT && prior[0].version === version
+    && prior[0].archive === `.harness/vendor/${CURRENT}-${version}.tgz`;
+}
+
 function previousInstall(roots, manifest, lock, targetArchive) {
   const prior = [];
   for (const name of [LEGACY, CURRENT]) {
@@ -186,7 +191,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   const vendored = `.harness/vendor/itestflow-harness-${VERSION}.tgz`, vendorPath = join(projectRoot, vendored);
   if (existsSync(vendorPath) && sha256(vendorPath) !== sha256(file)) return {status: 'STOPPED', warnings, stops: [`${vendored} already exists with different bytes; remove it only if you are sure, then rerun.`]};
   // Preflight with no writes: the new version plans its whole adoption first.
-  let plan, manifest, prior, hook, lock, starter;
+  let plan, manifest, prior, hook, lock, starter, registration;
   const manifestPath = join(projectRoot, 'package.json'), lockPath = join(projectRoot, 'package-lock.json');
   try {
     manifest = existsSync(manifestPath) ? readJsonFile(manifestPath) : {};
@@ -199,6 +204,11 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     checkSetupPaths(roots, starter);
     hook = managedHook(manifest.scripts?.postinstall, prior[0]?.name === LEGACY);
     plan = adoptProject({projectRoot, installedRoot: packageRoot, environment, mode, dryRun: true, plannedRoot: join(roots.projectRoot, 'node_modules', CURRENT)});
+    if (identicalArchive(prior, VERSION) && plan.changes.some(change => change.file === LINKS_FILE)) {
+      const path = setupPath(roots, LINKS_FILE);
+      if (existsSync(path)) managedPaths(roots, path);
+      registration = existsSync(path) ? readFileSync(path) : null;
+    }
   }
   catch (error) {return {status: 'STOPPED', warnings, stops: error instanceof AdoptionConflict ? error.conflicts : [error.message]};}
   const previousPackage = prior[0]?.name, previousVersion = prior[0]?.version;
@@ -218,6 +228,8 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   const dependencies = starter ? starterDependencies(packageRoot, projectRoot) : {install: [], kept: []};
   let journal = startJournal(roots, {migrating: legacy, previousPackage, previousVersion: previousVersion ?? null, newVersion: VERSION, starter, files, migration, prior});
   for (const path of ['package.json', 'package-lock.json']) journal.file(path, existsSync(join(projectRoot, path)) ? readFileSync(join(projectRoot, path)) : null);
+  // npm can stop before adoption journals the registration needed by the prior postinstall.
+  if (registration !== undefined) journal.file(LINKS_FILE, registration);
   journal.modules(existsSync(join(projectRoot, 'node_modules')));
   if (legacy) {
     // Detach live legacy junctions while Windows can still resolve them.
@@ -270,6 +282,16 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
       journal.set({npmPhase: null});
       return {status: 'FAILED', warnings, stops: [`npm ${args[0]} did not complete; its last output is shown below.`], output: installed.output.trim().split('\n').slice(-12).join('\n'),
         restored: restore.restored, notes: ['package.json, the lockfile and the copied archive were restored. node_modules and anything the project\'s own install scripts did may have changed; run npm ci (or npm install when there was no lockfile).']};
+    }
+    if (registration !== undefined) {
+      try {
+        const path = setupPath(roots, LINKS_FILE);
+        if (registration ? !registration.equals(readFileSync(path)) : existsSync(path))
+          throw new Error(LINKS_FILE + ' changed during npm ' + args[0] + '.');
+      } catch (error) {
+        return {status: 'FAILED', warnings, journal: journal.run, stops: [error.message],
+          recovery: ['Save your edits, reconcile .harness/links.json with the journal, then run setup --restore from the verified archive.']};
+      }
     }
     journal.set({npmPhase: null});
   }
@@ -635,8 +657,7 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
     const entries = journal.record.entries, requiredRepairs = new Set();
     // Archive preflight verified the prior lock integrity and rejected different bytes at the target path.
     const reinstalling = entries.some(entry => entry.kind === 'node_modules');
-    const sameArchive = reinstalling && prior.length === 1 && previousVersion === newVersion
-      && prior[0].archive === `.harness/vendor/${CURRENT}-${newVersion}.tgz`;
+    const sameArchive = reinstalling && previousVersion === newVersion && identicalArchive(prior, newVersion);
     if (previousPackage === CURRENT && (!reinstalling || sameArchive)) {
       const record = entries.find(entry => entry.kind === 'file' && entry.path === LINKS_FILE);
       const original = record ? (record.existed ? journal.blob(record) : null) : consumerPath(roots, LINKS_FILE);
