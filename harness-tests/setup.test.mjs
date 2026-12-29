@@ -205,6 +205,33 @@ for(const moved of (process.platform==='win32'?[false,true]:[false]))test('stale
  assert.equal(readFileSync(join(foreign,'notes'),'utf8'),'mine');
 });
 
+for(const scenario of ['live previous installation','interrupted link replacement'])test('restore after repair of '+scenario,t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root),name='itestflow-harness';
+ unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+ const path=join(root,'.agents/skills/test-data'),canonical=join(installed,'.agents/skills/test-data');
+ removeSkillLink(path);
+ if(scenario==='live previous installation'){
+  const other=project(t);archive(join(other,archiveName));assert.equal(setup(other).status,'DONE');
+  const live=join(installedFixture(other),'.agents/skills/test-data');
+  createSkillLink(live,path);
+  assert.equal(configureInstalled({projectRoot:root,packageRoot:installed,skipBrowsers:true}).status,'DONE');
+  assert.equal(discoveryEntry(path).target,canonical);
+ }else{
+  const old=join(root,'node_modules/playwright-pom-harness/.agents/skills/test-data');
+  createSkillLink(old,path);
+  const prior=[{name,version:VERSION,archive:'.harness/vendor/'+archiveName,skills:['test-data']}];
+  const journal=startJournal(consumerRoots(root,installed),{previousPackage:name,previousVersion:VERSION,newVersion:VERSION,prior});
+  assert.throws(()=>adoptProject({projectRoot:root,installedRoot:installed,journal:{...journal,link(...args){
+   journal.link(...args);throw Error('interrupted after capture');
+  }}}),/interrupted after capture/);
+  assert.equal(discoveryEntry(path).target,old);
+ }
+ const result=restoreLastRun(root,{packageRoot:installed});
+ assert.equal(result.status,'RESTORED',JSON.stringify(result.stops));
+ assert.equal(discoveryEntry(path).target,canonical);
+});
+
 test('preview lists a tracking exception and adoption in the same file once',t=>{
  const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
  assert.equal(spawnSync('git',['init','-q'],{cwd:root}).status,0);

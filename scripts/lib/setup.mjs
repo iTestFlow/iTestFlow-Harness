@@ -621,21 +621,19 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
   };
   try {
     // A same-install repair must leave previously registered required skills usable.
-    const entries = journal.record.entries;
+    const entries = journal.record.entries, requiredRepairs = new Set();
     if (previousPackage === CURRENT && !entries.some(entry => entry.kind === 'node_modules')) {
       const record = entries.find(entry => entry.kind === 'file' && entry.path === LINKS_FILE);
       const original = record ? (record.existed ? journal.blob(record) : null) : consumerPath(roots, LINKS_FILE);
       const registered = original ? managedPaths(roots, original).links : [];
       for (const entry of entries) {
         if (entry.kind !== 'link' || !registered.includes(entry.path)) continue;
-        // Adoption already verified ownership of stale links, including paired relocated junctions.
-        if (entry.previous && existsSync(entry.previous)) continue;
         const name = basename(entry.path), expected = join(projectRoot, 'node_modules', CURRENT, '.agents/skills', name);
         if (entry.target === expected && prior[0]?.skills?.includes(name) && existsSync(join(expected, 'SKILL.md')))
-          entry.previous = expected;
+          requiredRepairs.add(entry.path);
       }
     }
-    return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm: reinstall, verify})};}
+    return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm: reinstall, verify, requiredRepairs})};}
   catch (error) {return {status: 'FAILED', ...details, stops: [error.message],
     recovery: [...(journal.record.npmPhase === 'install' ? ['Interrupted npm install. Back up later edits, reconcile package.json and package-lock.json with their pre-run journal blobs, then retry.'] : []),
       'Keep .harness/state/setup/' + journal.run + '. Resolve the conflict and retry setup --restore from the verified target archive.']};}

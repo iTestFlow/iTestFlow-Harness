@@ -94,7 +94,7 @@ function sameFolder(original, backup) {
  * otherwise what the run created is removed, and an older node_modules is reported, not guessed.
  * With modules: false (a failed install) node_modules is left alone and only reported.
  */
-export function restoreJournal(roots, journal, {npm, modules: restoreModules = true, verify}) {
+export function restoreJournal(roots, journal, {npm, modules: restoreModules = true, verify, requiredRepairs = new Set()}) {
   const dir = consumerPath(roots, `${JOURNALS}/${journal.run}`), restored = [], notes = [];
   const {blob} = journal;
   const entries = journal.record.entries;
@@ -129,14 +129,18 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
   }
   // Folders the run created and emptied again go too; the project root itself always stays.
   const prune = from => {for (let folder = from; folder.startsWith(roots.projectRoot) && folder !== roots.projectRoot && existsSync(folder) && !readdirSync(folder).length; folder = dirname(folder)) rmdirSync(folder);};
-  for (const entry of [...journal.record.entries].reverse()) {
+  // Keep the captured previous target intact for ownership checks and retries.
+  const restoreTarget = entry => requiredRepairs.has(entry.path) ? entry.target : entry.previous;
+  for (const entry of [...entries].reverse()) {
     const absolute = join(roots.projectRoot, entry.path);
     if (entry.kind === 'link') {
-      if (discoveryEntry(absolute).kind === 'directory') continue;
-      if (discoveryEntry(absolute).kind === 'link') removeSkillLink(absolute);
+      const current = discoveryEntry(absolute);
+      if (current.kind === 'directory') continue;
+      if (requiredRepairs.has(entry.path) && current.live && current.target === entry.target) continue;
+      if (current.kind === 'link') removeSkillLink(absolute);
       // Restoring a junction before npm ci can leave Windows unable to
       // inspect it on retry. Reconnect only after the destination exists.
-      if (!entry.previous) prune(dirname(absolute));
+      if (!restoreTarget(entry)) prune(dirname(absolute));
     } else if (entry.kind === 'folder') {
       if (discoveryEntry(absolute).kind === 'missing') {
         cpSync(blob(entry), absolute, {recursive: true, force: false, errorOnExist: true});
@@ -156,15 +160,17 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
     if (result.status !== 0) throw new Error('npm ci failed after restoring files. Resolve the installation failure.');
   } else if (modules && !modules.existed) rmSync(join(roots.projectRoot, 'node_modules'), {recursive: true, force: true});
   else if (modules) throw new Error('Previous node_modules had no lockfile. Review dependencies and recover manually.');
-  for (const entry of entries) if (entry.kind === 'link' && entry.previous) {
+  for (const entry of entries) if (entry.kind === 'link') {
+    const target = restoreTarget(entry);
+    if (!target) continue;
     const path = join(roots.projectRoot, entry.path);
-    if (!existsSync(entry.previous)) {
+    if (!existsSync(target)) {
       if (!restoreModules) continue;
       conflict(entry.path);
     }
-    if (discoveryEntry(path).kind === 'missing') createSkillLink(entry.previous, path);
+    if (discoveryEntry(path).kind === 'missing') createSkillLink(target, path);
     const current = discoveryEntry(path);
-    if (!current.live || current.target !== entry.previous) conflict(entry.path);
+    if (!current.live || current.target !== target) conflict(entry.path);
   }
   if (!restoreModules) return {restored, notes};
   verify?.();
