@@ -38,12 +38,12 @@ migration or compatibility and reconcile uncertain effects before replay.
 
 | Check | Command | On failure |
 |---|---|---|
-| Check the legacy Azure parser | `node node_modules/playwright-pom-harness/scripts/fetch-ado-suite.mjs --self-test` | Report any failing parser checks |
+| Check the legacy Azure parser | `node node_modules/itestflow-harness/scripts/fetch-ado-suite.mjs --self-test` | Report any failing parser checks |
 | Azure config | `.harness/integrations.json` (or the legacy `azure` section of `config/project.json`) | Ask the user, then configure it through the harness-setup skill |
 | PAT | script exits 1 with a clear message if `AZURE_PAT` / `AZURE_DEVOPS_EXT_PAT` missing in `.env` | Ask the user to fill `.env` (never ask them to paste the PAT in chat) |
-| Browser exploration (EXPLORE only) | `npx --no pom-harness check` reports `browser exploration` ready | Rerun `npx --no pom-harness setup`, which downloads the browser for the CLI the harness ships with |
-| Playwright deps (VERIFY only) | `npx --no pom-harness check` reports `generation verification` ready | Install the versions it names — use the registry approved for the consumer project |
-| Conventions linter clean | `npx --no pom-harness check-conventions` | Report new violations and check the relevant diff and baseline |
+| Browser exploration (EXPLORE only) | `npx --no itestflow-harness check` reports `browser exploration` ready | Rerun `npx --no itestflow-harness setup`, which downloads the browser for the CLI the harness ships with |
+| Playwright deps (VERIFY only) | `npx --no itestflow-harness check` reports `generation verification` ready | Install the versions it names — use the registry approved for the consumer project |
+| Conventions linter clean | `npx --no itestflow-harness check-conventions` | Report new violations and check the relevant diff and baseline |
 
 The PAT needs **Work Items: Read & Write**, **Test Management: Read & Write** (both
 verified in this project), and **Code: Read & Write** for PR creation.
@@ -85,11 +85,11 @@ committed to or pushed to master directly** (repository rule, with optional advi
 ## 1. FETCH — pull the suite from Azure DevOps
 
 ```
-npx --no pom-harness fetch-suite --plan <planId> --suite <suiteId>
-npx --no pom-harness fetch-suite --suite <suiteId>            # azure.testPlanId set in config
-npx --no pom-harness fetch-suite ... --env <env>              # when the user said "on <env>"
-npx --no pom-harness fetch-suite --list-plans                 # discovery
-npx --no pom-harness fetch-suite --list-suites <planId>       # discovery
+npx --no itestflow-harness fetch-suite --plan <planId> --suite <suiteId>
+npx --no itestflow-harness fetch-suite --suite <suiteId>            # azure.testPlanId set in config
+npx --no itestflow-harness fetch-suite ... --env <env>              # when the user said "on <env>"
+npx --no itestflow-harness fetch-suite --list-plans                 # discovery
+npx --no itestflow-harness fetch-suite --list-suites <planId>       # discovery
 ```
 
 The script (zero-dependency Node, REST + PAT — it does not need the az CLI) resolves
@@ -357,7 +357,7 @@ not unlucky.
 These are the historical Azure delivery artifacts. For active delivery, use the
 [selected provider's preview, approval and recovery contract](../../../../docs/tracker-providers.md#deliver-and-recover).
 
-1. **Lint gate**: `npx --no pom-harness check-conventions --changed` must show 0 new FAILs
+1. **Lint gate**: `npx --no itestflow-harness check-conventions --changed` must show 0 new FAILs
    (--changed includes staged and untracked files).
 2. **Traceability table** (2026-08-27 ruling): write
    `execution-tests/ado-suite-<suiteId>/_traceability.md` — one section per test case, one row per
@@ -391,7 +391,7 @@ These are the historical Azure delivery artifacts. For active delivery, use the
 4. **Push**: Compare `git rev-parse HEAD` to `git ls-remote --heads origin refs/heads/<branch>` for the approved feature branch and remote. If they match, the commit is already published. Otherwise use `git push -u origin <branch>` and verify the remote ref resolves to that commit before creating the PR.
 5. **Pull request** (authorized external delivery; preview without `--execute` first):
    ```
-   npx --no pom-harness pr --title "Automate ADO suite <suiteId> — <suiteName>" --description-file <path> --json --execute
+   npx --no itestflow-harness pr --title "Automate ADO suite <suiteId> — <suiteName>" --description-file <path> --json --execute
    ```
    Record the result in the manifest: `"pr": { "id": <n>, "url": "..." }` in
    `_suite.json`. The description carries: the TC ↔ test ↔ verify-status matrix, a
@@ -402,7 +402,7 @@ These are the historical Azure delivery artifacts. For active delivery, use the
    delivery and are not posted by this command.
    The description also carries: defects found during EXPLORE (with evidence paths),
    what was NOT automated and why, the suite's current NEEDS-HUMAN QUEUE entries
-   (from `npx --no pom-harness metrics` — terminal cases must not hide in run
+   (from `npx --no itestflow-harness metrics` — terminal cases must not hide in run
    reports), the methods newly created per case (the
    reuse-gate output), any
    GUI cleanup last resorts under design-conventions §4a (reusability-ladder step 3 flags), and
@@ -411,13 +411,13 @@ These are the historical Azure delivery artifacts. For active delivery, use the
 6. **Publish outcomes to ADO** (opt-in, confirm with the user first — it writes to
    the shared plan; once per pipeline, never per loop iteration):
    ```
-   npx --no pom-harness publish-results --suite <suiteId> --dry-run
-   npx --no pom-harness publish-results --suite <suiteId> --execute
+   npx --no itestflow-harness publish-results --suite <suiteId> --dry-run
+   npx --no itestflow-harness publish-results --suite <suiteId> --execute
    ```
 7. **After the PR is merged** (merged is not "PR opened" — check the PR's status via
    its recorded URL or the REST API before this step):
    ```
-   npx --no pom-harness publish-results --suite <suiteId> --mark-automated --execute
+   npx --no itestflow-harness publish-results --suite <suiteId> --mark-automated --execute
    ```
    This sets the standard `Microsoft.VSTS.TCM.*` automation fields and any
    explicitly configured custom automation field on every eligible case whose
@@ -450,7 +450,7 @@ These are the historical Azure delivery artifacts. For active delivery, use the
 - What was NOT automated and why (blocked cases, missing backends, NEEDS-DATA), the
   methods newly created per case, and any GUI-cleanup last-resorts awaiting a
   backend path.
-- The suite's NEEDS-HUMAN QUEUE (`npx --no pom-harness metrics`): every
+- The suite's NEEDS-HUMAN QUEUE (`npx --no itestflow-harness metrics`): every
   terminal case — rounds exhausted, blocked, app-defect awaiting triage,
   unclassified — listed by TC id so none hides in the run report.
 

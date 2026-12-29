@@ -39,11 +39,11 @@ The renderer reads the HTML template from the installed package and writes only 
 ## Commands
 
 ```
-npx --no pom-harness tracker                       # fold history → render the report
-npx --no pom-harness tracker --sync --dry-run      # preview a pipeline sync (ALWAYS first)
-npx --no pom-harness tracker --sync                # append status diffs as one event, then render
-npx --no pom-harness tracker --archive             # also keep a timestamped copy under reports/tracker/archive/
-npx --no pom-harness tracker --json                # machine-readable summary (for loops/agents)
+npx --no itestflow-harness tracker                       # fold history → render the report
+npx --no itestflow-harness tracker --sync --dry-run      # preview a pipeline sync (ALWAYS first)
+npx --no itestflow-harness tracker --sync                # append status diffs as one event, then render
+npx --no itestflow-harness tracker --archive             # also keep a timestamped copy under reports/tracker/archive/
+npx --no itestflow-harness tracker --json                # machine-readable summary (for loops/agents)
 ```
 
 `--sync` reads native compatibility `_verify-state.json` alongside the matching

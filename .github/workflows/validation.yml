@@ -106,14 +106,14 @@ jobs:
       - name: Prove native browser behavior from the installed archive
         run: node scripts/ci/native.mjs "${{ runner.temp }}/harness-installed" browser
       - name: Prove offline result-report filtering and responsive layout
-        run: node "${{ runner.temp }}/harness-installed/installation/node_modules/playwright-pom-harness/scripts/probes/results-report.mjs" "${{ runner.temp }}/harness-results-report"
+        run: node "${{ runner.temp }}/harness-installed/installation/node_modules/itestflow-harness/scripts/probes/results-report.mjs" "${{ runner.temp }}/harness-results-report"
       - name: Prove MySQL and mixed browser/API/database execution on Linux
         if: runner.os == 'Linux'
         run: node scripts/ci/mysql.mjs "${{ runner.temp }}/harness-installed"
       - name: Prove manual execution and recovery from the installed archive
         run: node scripts/ci/native.mjs "${{ runner.temp }}/harness-installed" execute
       - name: Prove cleanup after cooperative and forced timeouts
-        run: node "${{ runner.temp }}/harness-installed/installation/node_modules/playwright-pom-harness/scripts/ci/timeout-proof.mjs" "${{ runner.temp }}/harness-timeout" ${{ runner.os == 'Linux' && 'mixed' || 'browser' }}
+        run: node "${{ runner.temp }}/harness-installed/installation/node_modules/itestflow-harness/scripts/ci/timeout-proof.mjs" "${{ runner.temp }}/harness-timeout" ${{ runner.os == 'Linux' && 'mixed' || 'browser' }}
       # Run after the timing-sensitive native proofs on Linux. Windows uses a separate runner.
       - name: Install, update, clone, roll back and fail in fresh consumer projects
         if: runner.os == 'Linux'

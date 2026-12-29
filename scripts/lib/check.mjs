@@ -58,10 +58,10 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
   }
 
   // The committed archive: present, matching the lockfile, tracked so teammates and CI can install it.
-  const spec = manifest.devDependencies?.['playwright-pom-harness'] ?? manifest.dependencies?.['playwright-pom-harness'];
+  const spec = manifest.devDependencies?.['itestflow-harness'] ?? manifest.dependencies?.['itestflow-harness'];
   if (!spec?.startsWith('file:.harness/vendor/')) notes.push('The project does not install the harness from .harness/vendor; run setup from the release archive.');
   else {
-    const archive = spec.slice('file:'.length), absolute = join(projectRoot, archive), entry = lock?.packages?.['node_modules/playwright-pom-harness'];
+    const archive = spec.slice('file:'.length), absolute = join(projectRoot, archive), entry = lock?.packages?.['node_modules/itestflow-harness'];
     if (!existsSync(absolute)) errors.push(`${archive} is missing; teammates and CI cannot install the harness.`);
     else if (entry?.integrity && entry.integrity !== integrity(absolute)) errors.push(`${archive} differs from the integrity recorded in package-lock.json.`);
     else if (git(projectRoot, 'rev-parse', '--is-inside-work-tree').status === 0) {

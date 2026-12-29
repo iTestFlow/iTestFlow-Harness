@@ -291,11 +291,11 @@ test('CLI validates flags, preserves frozen history, and refetches explicit revi
 });
 
 test('real installed-layout CLI routes edit-cases, enforces approval and returns incomplete exit status without secrets', async t => {
-  const f = await setup(t), root = f.roots.projectRoot, installed = join(root, 'node_modules/playwright-pom-harness');
+  const f = await setup(t), root = f.roots.projectRoot, installed = join(root, 'node_modules/itestflow-harness');
   mkdirSync(installed, {recursive: true}); cpSync(join(packageRoot, 'scripts'), join(installed, 'scripts'), {recursive: true});
   for (const file of ['package.json', 'VERSION']) cpSync(join(packageRoot, file), join(installed, file));
   const version = JSON.parse(readFileSync(join(packageRoot, 'package.json'))).version;
-  put(f, 'package-lock.json', {packages: {'node_modules/playwright-pom-harness': {version}}});
+  put(f, 'package-lock.json', {packages: {'node_modules/itestflow-harness': {version}}});
   put(f, '.harness/integrations.json', {version: 1, ado: f.config});
   put(f, '.harness/runs/proposal.json', proposal({id: 101, revision: 1, title: 'CLI reviewed title'}));
   put(f, 'loader.mjs', `const item = ${JSON.stringify(f.state.items.get(101))}, project = ${JSON.stringify(f.state.project)}; globalThis.fetch = async (url, init) => {

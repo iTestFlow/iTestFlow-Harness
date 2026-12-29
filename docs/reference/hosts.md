@@ -10,7 +10,7 @@ POM rules or domain execution. See [architecture](../architecture.md) and
 Package `.agents/skills/` is canonical. Claude metadata points to it; consumer
 `.claude/skills/` and `.agents/skills/` link to the same content. Resolve links before
 following relative references. Use the name actually discovered by the host; Codex
-may report a qualified name such as `playwright-pom-harness:element-locators`.
+may report a qualified name such as `itestflow-harness:element-locators`.
 
 `resolveSkillRoots({packageRoot, projectRoot, runRoot})` in `scripts/lib/skill-roots.mjs`
 requires explicit absolute roots. Consumer run storage stays outside immutable package

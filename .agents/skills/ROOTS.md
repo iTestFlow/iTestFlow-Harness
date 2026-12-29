@@ -31,7 +31,7 @@ and mutable state. Never derive consumer paths from a skill's installation direc
 | `.harness/runs/<report>/bug-report/` | Editable bug state, immutable revisions/previews and approved delivery bindings |
 
 Install, update and configure the harness with the [harness-setup](harness-setup/SKILL.md)
-skill (`npx --no pom-harness setup` in the consumer). Existing consumer instructions,
+skill (`npx --no itestflow-harness setup` in the consumer). Existing consumer instructions,
 framework code, settings and imported team libraries must be preserved. A customized
 skill requires a reviewed merge; do not replace it with a package link silently.
 Templates in skill assets are starting points, never live state. Knowledge promotion
@@ -88,8 +88,8 @@ API and database runtimes.
 
 Command examples using `node scripts/<name>.mjs` refer to the installed package
 script, not a consumer copy. From the consumer, run them as
-`npx --no pom-harness <command>` (`npx --no pom-harness help` lists the commands) or as
-`node node_modules/playwright-pom-harness/scripts/<name>.mjs`. State tools accept
+`npx --no itestflow-harness <command>` (`npx --no itestflow-harness help` lists the commands) or as
+`node node_modules/itestflow-harness/scripts/<name>.mjs`. State tools accept
 `--project-root <consumer>`; the convention checker checks the current folder, or
 `--root <consumer>`. Playwright test commands and framework paths refer to the
 consumer. Setup does not copy scripts or enable hooks automatically.

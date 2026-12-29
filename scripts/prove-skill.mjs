@@ -59,11 +59,11 @@ async function discover(state,executable) {
    await request('initialize',{clientInfo:{name:'pom_skill_proof',version:'3.0.3'}});child.stdin.write(JSON.stringify({method:'initialized',params:{}})+'\n');
    const result=await request('skills/list',{cwds:[state.roots.projectRoot],forceReload:true});
    writeFileSync(join(state.roots.runRoot,'codex-discovery-raw.json'),JSON.stringify(result,null,2));
-   const entries=result.data??[];const found=entries.flatMap(e=>e.skills??[]).filter(s=>['element-locators','playwright-pom-harness:element-locators'].includes(s.name) && s.enabled!==false);
+   const entries=result.data??[];const found=entries.flatMap(e=>e.skills??[]).filter(s=>['element-locators','itestflow-harness:element-locators'].includes(s.name) && s.enabled!==false);
    const errors=entries.flatMap(e=>e.errors??[]);
    const expected=state.expectedSkills??['element-locators'];
    const library=expected.map(name=>{
-     const matches=entries.flatMap(e=>e.skills??[]).filter(s=>[name,'playwright-pom-harness:'+name].includes(s.name) && s.enabled!==false);
+     const matches=entries.flatMap(e=>e.skills??[]).filter(s=>[name,'itestflow-harness:'+name].includes(s.name) && s.enabled!==false);
      return {name,valid:matches.length===1 && realpathSync(matches[0].path)===realpathSync(join(state.roots.packageRoot,'.agents/skills',name,'SKILL.md'))};
    });
    writeFileSync(join(state.roots.runRoot,'codex-discovery.json'),JSON.stringify({found,errors,library},null,2));
@@ -75,7 +75,7 @@ async function discover(state,executable) {
 }
 function prompt(host,state) {
  const discovered=host==='codex'?JSON.parse(readFileSync(join(state.roots.runRoot,'codex-discovery.json'),'utf8')).found[0].name:null;
- const invoke=host==='codex'?'$'+discovered:'/playwright-pom-harness:element-locators';
+ const invoke=host==='codex'?'$'+discovered:'/itestflow-harness:element-locators';
  return `${invoke}
 Use the discovered skill. Resolve linked skill paths to their real directory. Explicitly read its canonical SKILL.md, the required references and locator-cases.json, even if the host expanded the skill. Use only this evidence. Do not edit files, run browsers, call APIs/databases or use web tools.
 Return one choice per fixture caseId and the package-relative paths of references actually read. In each reason explain your choice and any unavailable evidence. Give the locatorName, private visibility and usesIndex flag. For reuse keep the existing name. For unresolved ambiguity report ambiguous with an empty locatorName and keep the target private.

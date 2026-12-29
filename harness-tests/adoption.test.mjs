@@ -327,9 +327,9 @@ test('a pre-release 3.1.0 block is replaced in place by the block with the branc
 });
 test('links are repaired after a project move and from an old sibling clone; foreign links stop',t=>{
  const base=project(t),first=join(base,'first'),moved=join(base,'moved');mkdirSync(first);
- adoptProject({projectRoot:first,installedRoot:installedCopy(join(first,'node_modules/playwright-pom-harness'))});
+ adoptProject({projectRoot:first,installedRoot:installedCopy(join(first,'node_modules/itestflow-harness'))});
  renameSync(first,moved);
- const installed=join(moved,'node_modules/playwright-pom-harness'),result=adoptProject({projectRoot:moved,installedRoot:installed});
+ const installed=join(moved,'node_modules/itestflow-harness'),result=adoptProject({projectRoot:moved,installedRoot:installed});
  for(const dir of ['.agents/skills','.claude/skills'])for(const name of shipped)assert.equal(realpathSync(join(moved,dir,name)),realpathSync(join(installed,'.agents/skills',name)));
  // Windows junctions are absolute and dangle after a move; POSIX links are relative and survive it.
  assert.equal(result.links.filter(link=>link.kind==='repair').length,process.platform==='win32'?shipped.length*2:0);
@@ -356,7 +356,7 @@ test('links of skills no longer shipped are removed; non-links at those paths ar
 
 for(const state of ['live','dangling','unlisted'])test(`automate-test upgrade removes ${state} old-name managed links without an alias`,t=>{
  const root=project(t),previous=project(t),old='.agents/skills/automate-suite';
- put(previous,'package.json','{"name":"playwright-pom-harness","version":"3.1.0"}');put(previous,`${old}/SKILL.md`,'Previous harness skill\n');
+ put(previous,'package.json','{"name":"itestflow-harness","version":"3.1.0"}');put(previous,`${old}/SKILL.md`,'Previous harness skill\n');
  adopt(root);
  const record=JSON.parse(readFileSync(join(root,'.harness/links.json'),'utf8'));
  for(const dir of ['.agents/skills','.claude/skills']) {

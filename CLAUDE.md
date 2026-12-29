@@ -12,7 +12,7 @@ harness work, `feature/<topic>` for framework code, `fix/<topic>` for fixes).
 Deliver through a pull request with the user's authorization. Optional Claude
 hooks are advisory and fail open. Follow the repository's branch policy.
 
-Run `npx --no pom-harness check-conventions --changed` in the adopted project to
+Run `npx --no itestflow-harness check-conventions --changed` in the adopted project to
 lint mechanical conventions. The optional post-edit hook warns only. Fix touched
 legacy violations and extend the conventions baseline only with a team decision.
 Classify failures before rerunning and use the verification path below.
@@ -45,7 +45,7 @@ router) and follow its routing table.
 | An `Apis<Domain>` / `Dbs<Domain>` class — endpoints (sourced from the team API-collection library `resources/apisCollections/`), SQL queries (sourced from the team library `resources/Queries/`), lifecycle | `service-classes` |
 | Anything in `utils/` — facades, logging, Allure attachments, global setup/teardown | `utility-classes` |
 | Review a diff/MR against the conventions, "run framework review", the generation REVIEW gate | `framework-review` — mechanical linter + §6 walk + verdict (independent reviewer, never the author) |
-| Record, sync or report a plan's progress or scope | `plan-tracker` — registry and append-only history in `.harness/state/tracker/`, rendered by `npx --no pom-harness tracker` |
+| Record, sync or report a plan's progress or scope | `plan-tracker` — registry and append-only history in `.harness/state/tracker/`, rendered by `npx --no itestflow-harness tracker` |
 | "Install / update the harness", "configure the harness with my project information", add an environment, target, secret or CI pipeline, roll the harness back | `harness-setup` |
 | Folder layout, naming, where new code belongs, or a full MR/code review | `pom-architecture` |
 | Review requirements, identify coverage gaps, or revise the analysis | `requirements-analysis` |

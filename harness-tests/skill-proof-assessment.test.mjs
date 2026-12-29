@@ -43,7 +43,7 @@ function fixture(t,host='codex') {
     }
   }
   if(host==='codex')events.push({type:'turn.completed'});
-  else events.push({type:'system',subtype:'init',skills:['playwright-pom-harness:element-locators'],plugins:[{name:'playwright-pom-harness',path:roots.packageRoot}]},{type:'result',is_error:false,structured_output:answer});
+  else events.push({type:'system',subtype:'init',skills:['itestflow-harness:element-locators'],plugins:[{name:'itestflow-harness',path:roots.packageRoot}]},{type:'result',is_error:false,structured_output:answer});
   return {host,roots,answer,events,processResult:{exitCode:0,timedOut:false,packageUnchanged:true},packageUnchanged:true,discovery:{found:[{path:join(roots.packageRoot,skill),enabled:true}],errors:[]}};
 }
 
@@ -149,10 +149,10 @@ test('library proof requires every expected native registration on both hosts',t
    const data=fixture(t,host);data.expectedSkills=['element-locators','action-methods'];
    assert.equal(assessHost(data).status,'FAIL');
    if(host==='codex')data.discovery.library=data.expectedSkills.map(name=>({name,valid:true}));
-   else data.events.find(e=>e.subtype==='init').skills.push('playwright-pom-harness:action-methods');
+   else data.events.find(e=>e.subtype==='init').skills.push('itestflow-harness:action-methods');
    assert.equal(assessHost(data).status,'PASS');
    if(host==='codex')data.discovery.library[1].valid=false;
-   else data.events.find(e=>e.subtype==='init').skills.push('playwright-pom-harness:action-methods');
+   else data.events.find(e=>e.subtype==='init').skills.push('itestflow-harness:action-methods');
    assert.equal(assessHost(data).status,'FAIL');
  }
 });

@@ -34,7 +34,7 @@ Origin filtering does not cover every redirect or arbitrary code path.
 ## Library protocol
 
 Import `browserLifecycleOperations` and `runBrowserScenario` from
-`playwright-pom-harness/scripts/lib/browser/index.mjs`. Freeze business definitions
+`itestflow-harness/scripts/lib/browser/index.mjs`. Freeze business definitions
 and reserved lifecycle operations with `createRun` before acquiring a session.
 
 ```js

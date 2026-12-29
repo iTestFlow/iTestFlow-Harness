@@ -1,6 +1,6 @@
 # Updating one existing item
 
-Use `npx --no pom-harness execute update-bug <exec> --input update.json` only
+Use `npx --no itestflow-harness execute update-bug <exec> --input update.json` only
 when requested. “Update results” means `{"comment":true}`. For evidence alone
 supply `attachments` with selected `runId`, `id`, `sha256` and true `privacy`,
 `relevance` and, for screenshots, `pixels` after inspecting the actual bytes.

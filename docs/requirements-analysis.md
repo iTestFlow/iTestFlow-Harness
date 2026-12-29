@@ -91,7 +91,7 @@ checks still apply. Saved drafts and previously posted comments are not rewritte
 
 ## Capture and acceptance inventory
 
-From an installed consumer, use `npx --no pom-harness requirements ...`. From source,
+From an installed consumer, use `npx --no itestflow-harness requirements ...`. From source,
 use `node /path/to/harness/scripts/requirements-analysis.mjs ... --project-root
 /path/to/consumer`. Input paths are consumer paths. Keep mutable files out of the
 installed package.
@@ -121,9 +121,9 @@ source locations, while unsupported content records omissions. Freshness uses ac
 updated timestamps and selected-content fingerprints, not synthetic numeric revisions.
 
 ```sh
-pom-harness requirements prepare --id checkout --request request.json
-pom-harness requirements read --id checkout
-pom-harness requirements inventory --id checkout --input inventory-decisions.json
+itestflow-harness requirements prepare --id checkout --request request.json
+itestflow-harness requirements read --id checkout
+itestflow-harness requirements inventory --id checkout --input inventory-decisions.json
 ```
 
 Each located requirement has one stable ID, source part, UTF-16 slice boundaries,
@@ -196,9 +196,9 @@ Omit the hint for plain text; older drafts need no migration.
 Changing emphasis requires a fresh exact preview/approval before posting.
 
 ```sh
-pom-harness requirements review --id checkout --input draft.json
-pom-harness requirements edit --id checkout --input edited-draft.json
-pom-harness requirements resume --id checkout
+itestflow-harness requirements review --id checkout --input draft.json
+itestflow-harness requirements edit --id checkout --input edited-draft.json
+itestflow-harness requirements resume --id checkout
 ```
 
 `review` and `edit` save the full current selection, so removing a finding removes
@@ -231,7 +231,7 @@ display names, account names/emails or native IDs (Azure GUIDs / Jira account ID
 to show candidate names/account identifiers when clarification is needed:
 
 ```sh
-pom-harness requirements members --id checkout
+itestflow-harness requirements members --id checkout
 ```
 
 For Jira, resolve only active accounts with access to the captured project, generate
@@ -277,13 +277,13 @@ and [comment creation/readback](https://learn.microsoft.com/en-us/rest/api/azure
 ## Preview, post and recovery
 
 ```sh
-pom-harness requirements preview --id checkout
+itestflow-harness requirements preview --id checkout
 # Show exact returned comment/table, resolved people, story URL and ordered write.
 # Only after explicit user approval of that unchanged preview:
-pom-harness requirements post --id checkout --approval <preview-fingerprint>
-pom-harness requirements reconcile --id checkout
+itestflow-harness requirements post --id checkout --approval <preview-fingerprint>
+itestflow-harness requirements reconcile --id checkout
 # If no durable acknowledgement identifies the exact candidate, ask the owner:
-pom-harness requirements reconcile --id checkout --comment-id <identified-id>
+itestflow-harness requirements reconcile --id checkout --comment-id <identified-id>
 ```
 
 The fingerprint binds draft/state, source snapshot, summary, severity/order, final
@@ -343,7 +343,7 @@ retained files, present any proposed carryover text in chat and save a newly rev
 draft. A legacy UI approval never grants publication permission. Installation repair
 does not delete those consumer files.
 
-`pom-harness requirements plan --id checkout` returns read-only references to the
+`itestflow-harness requirements plan --id checkout` returns read-only references to the
 single inventory, stable IDs, source revisions/evidence, unresolved decisions and
 current review. A caller can detect stale snapshot/inventory references without
 another analysis or remote write. Future test design can follow the same chat

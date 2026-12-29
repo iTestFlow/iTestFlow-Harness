@@ -1,7 +1,7 @@
 # Business-source selection and capture
 
 Use the installed runtime from the selected consumer. Examples use
-`npx --no pom-harness context ...`; direct package execution is
+`npx --no itestflow-harness context ...`; direct package execution is
 `node "<package-root>/scripts/project-context.mjs" ... --project-root "<consumer>"`.
 Q&A always uses the direct runner and only read/search.
 
@@ -135,8 +135,8 @@ An independently supplied file remains independent of its originating work item.
 `project-context` builds/updates a saved collection by default.
 `context-update` refreshes it. Both use the same reconciliation:
 ```sh
-npx --no pom-harness context update --request .harness/runs/context-request.json
-npx --no pom-harness context update --id checkout-qa
+npx --no itestflow-harness context update --request .harness/runs/context-request.json
+npx --no itestflow-harness context update --id checkout-qa
 ```
 The second form reuses all saved documents and tracker collections. `retrieve` and
 `stage` also accept `--id`. Supplying `sources: []` alongside an ADO request

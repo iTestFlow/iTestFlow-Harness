@@ -14,7 +14,7 @@ plan, suite, test management plugin or automation is needed. On slash hosts use
 ```
 
 Use the discovered Codex skill, for example `$retest-bug` or
-`$playwright-pom-harness:retest-bug`. Follow [host discovery](reference/hosts.md).
+`$itestflow-harness:retest-bug`. Follow [host discovery](reference/hosts.md).
 To install or upgrade the harness, follow the [setup and upgrade guide](getting-started.md).
 Check both host links and preserve any team-owned name on conflict. Existing
 configuration, reports and pending delivery journals remain valid. No migration
@@ -35,7 +35,7 @@ selected text, Markdown or JSON files of at most 16,000 bytes on the original
 item. Never follow source links.
 
 See [scope and review examples](../.agents/skills/retest-bug/references/verification.md).
-The installed CLI uses `npx --no pom-harness execute` with `inspect-bug`,
+The installed CLI uses `npx --no itestflow-harness execute` with `inspect-bug`,
 `prepare bug`, then the regular [execution protocol](manual-execution.md).
 The harness captures temporary steps, reuses exact matching case steps,
 freezes the environment and drives the same browser, API and database host.

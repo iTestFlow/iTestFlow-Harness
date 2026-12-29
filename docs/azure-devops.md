@@ -34,7 +34,7 @@ messages are not logged. If diagnostics are unavailable, the original rejection 
 uncertain delivery outcome remains authoritative. Validate-only checks do not prove
 attachment permissions or authorize publication. For investigation, use scoped reads
 and validate-only requests; do not create temporary work items or upload attachments.
-Upgrade with the normal checksum-verified release archive and `pom-harness setup`.
+Upgrade with the normal checksum-verified release archive and `itestflow-harness setup`.
 Existing histories need no migration; changed schema/payload previews require review.
 
 Create consumer `.harness/integrations.json`:
@@ -82,10 +82,10 @@ A project segment in a URL is insufficient for collection-scoped work-item IDs.
 Run installed commands from the consumer:
 
 ```sh
-npx --no pom-harness fetch-suite --plan 1 --suite 2
-npx --no pom-harness fetch-suite --plan 1 --suite 2 --source-out scenarios/suite.json
-npx --no pom-harness fetch-story --story 200
-npx --no pom-harness fetch-story --story 200 --links tested-by,related --source-out scenarios/story.json
+npx --no itestflow-harness fetch-suite --plan 1 --suite 2
+npx --no itestflow-harness fetch-suite --plan 1 --suite 2 --source-out scenarios/suite.json
+npx --no itestflow-harness fetch-story --story 200
+npx --no itestflow-harness fetch-story --story 200 --links tested-by,related --source-out scenarios/story.json
 ```
 
 Fetch writes `_suite.json` and case Markdown under
@@ -159,10 +159,10 @@ incompatible with execute. Previews may contact ADO and need read credentials.
 Structured JSON returns exit 0 on success/1 on failure.
 
 ```sh
-npx --no pom-harness publish-results --suite 2
-npx --no pom-harness tag-workitem --ids 101,102 --tag reviewed
-npx --no pom-harness relink-story --id 201 --story 200
-npx --no pom-harness pr --source feature/example --title "Example change" --description-file pr-description.md
+npx --no itestflow-harness publish-results --suite 2
+npx --no itestflow-harness tag-workitem --ids 101,102 --tag reviewed
+npx --no itestflow-harness relink-story --id 201 --story 200
+npx --no itestflow-harness pr --source feature/example --title "Example change" --description-file pr-description.md
 ```
 
 Compatibility publication reads `_verify-state.json`, not core evidence. Cases match

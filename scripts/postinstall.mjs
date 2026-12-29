@@ -4,7 +4,7 @@ import {restoreLinks} from './lib/setup.mjs';
 
 try {
   const result = restoreLinks(process.cwd());
-  if (result.problems?.length) console.warn(`[pom-harness] Kept, needs review: ${result.problems.join(', ')}. Run "npx --no pom-harness setup".`);
+  if (result.problems?.length) console.warn(`[itestflow-harness] Kept, needs review: ${result.problems.join(', ')}. Run "npx --no itestflow-harness setup".`);
 } catch {
-  console.warn('[pom-harness] Skill links were not restored; run "npx --no pom-harness setup".');
+  console.warn('[itestflow-harness] Skill links were not restored; run "npx --no itestflow-harness setup".');
 }

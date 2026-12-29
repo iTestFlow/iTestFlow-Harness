@@ -187,7 +187,7 @@ See [reporting](../reporting.md).
 1. Save a clean baseline including the lockfile, configuration and copied helpers.
    Run verified setup. Existing projects control their Playwright versions.
    Check `npm ls @playwright/test playwright playwright-core` and
-   `npx --no pom-harness check`. The exploration CLI uses a separate browser
+   `npx --no itestflow-harness check`. The exploration CLI uses a separate browser
    and dependency graph. Do not override its Playwright dependencies.
 2. Compare mixed queries on a safe local fixture before upgrading. Check the
    exact URL and body against the service contract. With a JSON content type

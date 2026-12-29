@@ -16,6 +16,8 @@ import {checkVersionContracts} from './version.mjs';
 export function checkContracts(root = resolve(import.meta.dirname, '../..')) {
   const json = path => JSON.parse(readFileSync(join(root, path), 'utf8'));
   const {pkg, lock} = checkVersionContracts(root);
+  for (const item of [pkg, lock, lock.packages[''], json('.claude-plugin/plugin.json')]) assert.equal(item.name, 'itestflow-harness');
+  for (const item of [pkg, lock.packages['']]) assert.deepEqual(item.bin, {'itestflow-harness': 'scripts/cli.mjs'});
   // One pinned native CLI graph: the runtime check, the package dependency, the example framework and the development spike.
   const examples = json('examples/package.json'), spike = json('scripts/spikes/playwright-cli/package.json');
   for (const pinned of [pkg.dependencies['@playwright/cli'], examples.devDependencies['@playwright/cli'], spike.dependencies['@playwright/cli']]) assert.equal(pinned, NATIVE_CLI_PIN.cli, 'The native CLI pin differs between package manifests.');

@@ -70,7 +70,7 @@ configuration, lifecycle scripts, consumer README and CI uploads together.
 
 ## Validated execution reports
 
-Import `writeReports` from `playwright-pom-harness/scripts/lib/reporting/index.mjs`
+Import `writeReports` from `itestflow-harness/scripts/lib/reporting/index.mjs`
 and supply an in-process assessRun/runtime finish result:
 
 ```js
@@ -83,7 +83,7 @@ This guards API misuse, not trusted-code isolation. Saved runs instead reconstru
 frozen inputs and reassess original evidence:
 
 ```sh
-npx --no pom-harness render-results --snapshot .harness/runs/<run-id>/inputs.json --run-root .harness/runs/<run-id> --output reports/harness/<new-name>
+npx --no itestflow-harness render-results --snapshot .harness/runs/<run-id>/inputs.json --run-root .harness/runs/<run-id> --output reports/harness/<new-name>
 ```
 
 Default output is fresh; explicit output is a new consumer-relative directory under
@@ -156,11 +156,11 @@ Runtime attachments explain recorded timeouts, unavailable dependencies and othe
 blockers without displaying their internal classification codes.
 
 ```sh
-npx --no pom-harness execute report <exec> [--input .harness/state/blockers.json]
-npx --no pom-harness generate report --source .harness/sources/<name>.json [--input .harness/state/blockers.json]
-npx --no pom-harness generate report --id <source-id>
-npx --no pom-harness generate report --id <subset-source-id> --scope .harness/sources/<full-source>.json [--input .harness/state/blockers.json]
-npx --no pom-harness generate report --id <subset-source-id> --scope .harness/sources/<full-source>.json --observed .harness/state/observed-scope.json [--input .harness/state/blockers.json]
+npx --no itestflow-harness execute report <exec> [--input .harness/state/blockers.json]
+npx --no itestflow-harness generate report --source .harness/sources/<name>.json [--input .harness/state/blockers.json]
+npx --no itestflow-harness generate report --id <source-id>
+npx --no itestflow-harness generate report --id <subset-source-id> --scope .harness/sources/<full-source>.json [--input .harness/state/blockers.json]
+npx --no itestflow-harness generate report --id <subset-source-id> --scope .harness/sources/<full-source>.json --observed .harness/state/observed-scope.json [--input .harness/state/blockers.json]
 ```
 
 Execution can report a captured source before freeze. Missing environment references
@@ -333,8 +333,8 @@ report feature itself; they do not publish a consumer session report.
 ## Allure capture and generation
 
 ```sh
-npx --no pom-harness generate verify --id <source-id> --allure
-npx --no pom-harness generate-allure --input .harness/runs/allure/<timestamp>[-NNN]
+npx --no itestflow-harness generate verify --id <source-id> --allure
+npx --no itestflow-harness generate-allure --input .harness/runs/allure/<timestamp>[-NNN]
 ```
 
 Use the exact recording directory returned by `verify` as `--input`; do not derive
@@ -609,12 +609,12 @@ strings. Use the shared skill's source-bound example. `tracker --json` returns
 key cannot change this source's progress.
 
 ```sh
-npx --no pom-harness tracker --plan <planId>
-npx --no pom-harness tracker --sync --dry-run
-npx --no pom-harness tracker --sync
-npx --no pom-harness tracker --archive
-npx --no pom-harness tracker --json
-npx --no pom-harness metrics --json
+npx --no itestflow-harness tracker --plan <planId>
+npx --no itestflow-harness tracker --sync --dry-run
+npx --no itestflow-harness tracker --sync
+npx --no itestflow-harness tracker --archive
+npx --no itestflow-harness tracker --json
+npx --no itestflow-harness metrics --json
 ```
 
 Run from the consumer or pass `--project-root`. Preview sync before appending events.

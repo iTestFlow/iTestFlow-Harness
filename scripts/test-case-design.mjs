@@ -5,7 +5,7 @@ import {prepareDesign, saveDesign, assessDesign, rejectDesign, readDesign, desig
 import {previewDesign, publishDesign, reconcileDesign} from './lib/test-case-design/delivery.mjs';
 import {discoverDesignCases} from './lib/test-case-design/sources.mjs';
 
-const usage = `pom-harness test-case-design <prepare|read|review|edit|assess|reject|discover|preview|publish|reconcile|handoff>
+const usage = `itestflow-harness test-case-design <prepare|read|review|edit|assess|reject|discover|preview|publish|reconcile|handoff>
   prepare --id <design> --input <consumer-source-selection-json>
   review|edit --id <design> --input <complete-proposal-json> [--notes <review-notes-json>]
   assess --id <design> --input <independent-assessment-json> [--notes <review-notes-json>]

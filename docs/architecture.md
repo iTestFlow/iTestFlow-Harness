@@ -11,7 +11,7 @@ you author. The two annotated layouts are shown in the [main README](../README.m
 | `.agents/skills/` | Canonical routing, conventions, specialist playbooks and templates |
 | `.claude/skills/` | Compatibility entrypoints to the canonical library |
 | `.claude-plugin/plugin.json` | Native Claude plugin packaging used in proofs |
-| `scripts/cli.mjs` | Installed `pom-harness` command entrypoint |
+| `scripts/cli.mjs` | Installed `itestflow-harness` command entrypoint |
 | `scripts/lib/` | Shared adoption, execution, generation and reporting workflows with separate Azure/Jira/plugin adapters |
 | `scripts/hooks/` | Optional advisory host hooks |
 | `scripts/ci/` | Package, contract and installed-consumer checks |

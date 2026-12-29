@@ -67,7 +67,7 @@ At the end of EXPLORE, pass an input containing the same `executions` array used
 PREPARE. This writes review candidates under `.harness/knowledge-candidates/ui/`.
 
 ```text
-npx --no pom-harness generate ui-candidates --input .harness/state/ui-exploration.json
+npx --no itestflow-harness generate ui-candidates --input .harness/state/ui-exploration.json
 ```
 
 Review the returned facts and their run, scenario and evidence references. Pass
@@ -109,7 +109,7 @@ are recorded. If delivery is pending, resolve any map conflict and retry deliver
 from the same revision.
 
 ```text
-npx --no pom-harness generate page-maps --id <source-id>
+npx --no itestflow-harness generate page-maps --id <source-id>
 ```
 
 Replay recognizes already applied pages. After the second green, status stays

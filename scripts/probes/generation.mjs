@@ -98,16 +98,16 @@ try {
   }
   // Relative package alias makes the linked-source manifest portable. A new checkout
   // recreates this read-only link; this proof does not claim a packed npm installation.
-  const packageAlias = join(projectRoot, '.harness/packages/playwright-pom-harness'); mkdirSync(dirname(packageAlias), {recursive: true});
+  const packageAlias = join(projectRoot, '.harness/packages/itestflow-harness'); mkdirSync(dirname(packageAlias), {recursive: true});
   if (!existsSync(packageAlias)) symlinkSync(packageRoot, packageAlias, process.platform === 'win32' ? 'junction' : 'dir');
-  const installedHarness = join(projectRoot, 'node_modules/playwright-pom-harness');
+  const installedHarness = join(projectRoot, 'node_modules/itestflow-harness');
   if (!existsSync(installedHarness)) symlinkSync(packageAlias, installedHarness, process.platform === 'win32' ? 'junction' : 'dir');
   assert.equal(realpathSync(packageAlias), realpathSync(packageRoot)); assert.equal(realpathSync(installedHarness), realpathSync(packageRoot));
-  dependencies['playwright-pom-harness'] = 'file:./.harness/packages/playwright-pom-harness';
-  versions['playwright-pom-harness'] = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version;
+  dependencies['itestflow-harness'] = 'file:./.harness/packages/itestflow-harness';
+  versions['itestflow-harness'] = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8')).version;
   put('package.json', {name: 'synthetic-m13-consumer', private: true, type: 'module', devDependencies: dependencies});
   put('dependency-versions.json', {version: 1, proof: 'linked-source', node: process.version, packages: versions,
-    localPackage: {name: 'playwright-pom-harness', path: '.harness/packages/playwright-pom-harness', preparation: 'Link this relative location to the matching reviewed harness checkout before installing dependencies.'}});
+    localPackage: {name: 'itestflow-harness', path: '.harness/packages/itestflow-harness', preparation: 'Link this relative location to the matching reviewed harness checkout before installing dependencies.'}});
   put('tsconfig.json', {compilerOptions: {target: 'ES2021', module: 'NodeNext', moduleResolution: 'NodeNext', allowJs: true, checkJs: false, maxNodeModuleJsDepth: 1, strict: true, esModuleInterop: true, resolveJsonModule: true, skipLibCheck: true, noEmit: true, types: ['node']}, exclude: ['node_modules', '.harness']});
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const origin = `http://127.0.0.1:${server.address().port}`;
   databases = await hostDatabases(); Object.assign(process.env, databases.environment, {HARNESS_PROOF_ORIGIN: origin});

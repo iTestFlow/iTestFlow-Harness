@@ -38,11 +38,11 @@ function pack(source, destination) {
 // The archive under test: given (a file, or the folder installed validation packed into), or packed here.
 let archive = option('--archive') && resolve(option('--archive'));
 if (archive && statSync(archive).isDirectory()) {
-  const found = readdirSync(archive).filter(name => /^playwright-pom-harness-.+\.tgz$/.test(name));
+  const found = readdirSync(archive).filter(name => /^itestflow-harness-.+\.tgz$/.test(name));
   assert.equal(found.length, 1, 'Expected exactly one archive in the given folder.'); archive = join(archive, found[0]);
 }
 if (!archive) archive = pack(packageRoot, workspace);
-const manifest = archiveManifest(archive), name = `playwright-pom-harness-${manifest.version}.tgz`;
+const manifest = archiveManifest(archive), name = `itestflow-harness-${manifest.version}.tgz`;
 assert.equal(basename(archive), name, 'The archive needs its versioned release name.');
 // The release assets: exactly the archive these flows validate, and its checksum.
 mkdirSync(join(workspace, 'release'));
@@ -60,15 +60,15 @@ const commit = (root, message) => {git(root, 'add', '-A'); git(root, 'commit', '
 /** What an AI does: download the archive and its checksum into the project folder. */
 const download = (root, file = archive) => {const tgz = join(root, basename(file)); copyFileSync(file, tgz); writeFileSync(`${tgz}.sha256`, `${hash(readFileSync(file))}  ${basename(file)}\n`); return tgz;};
 const parse = result => {try {return JSON.parse(result.stdout);} catch {throw new Error(`Expected JSON output (exit ${result.exitCode}); inspect the step log.`);}};
-const setup = (root, tgz, extra = []) => parse(run([npx, '--yes', '--package', tgz, 'pom-harness', 'setup', '--skip-browsers', '--json', ...extra], root));
-const harness = (root, ...argv) => run([npx, '--no', 'pom-harness', ...argv], root);
+const setup = (root, tgz, extra = []) => parse(run([npx, '--yes', '--package', tgz, 'itestflow-harness', 'setup', '--skip-browsers', '--json', ...extra], root));
+const harness = (root, ...argv) => run([npx, '--no', 'itestflow-harness', ...argv], root);
 const check = root => {const result = harness(root, 'check', '--json'); return {...parse(result), exit: result.exitCode};};
 const feature = (report, prefix) => report.features.find(item => item.name.startsWith(prefix))?.status;
 const noDrift = report => assert(!report.notes.some(note => note.startsWith('Dependency versions differ')), `Installed dependency closure drifted: ${report.notes.join(' ')}`);
 const fingerprint = (root, files) => Object.fromEntries(files.map(file => [file, existsSync(join(root, file)) ? hash(readFileSync(join(root, file))) : null]));
 const tracked = root => git(root, 'status', '--porcelain', '--untracked-files=no').trim();
 const linked = (root, rel) => realpathSync.native(join(root, rel));
-const installedSkill = (root, skill) => realpathSync.native(join(root, 'node_modules/playwright-pom-harness/.agents/skills', skill));
+const installedSkill = (root, skill) => realpathSync.native(join(root, 'node_modules/itestflow-harness/.agents/skills', skill));
 const linkedVersion = (root, skill) => JSON.parse(readFileSync(join(linked(root, `.claude/skills/${skill}`), '../../../package.json'), 'utf8')).version;
 const stops = result => JSON.stringify(result.stops ?? result.errors ?? result.status);
 
@@ -161,9 +161,9 @@ flow('C2', 'A project without Playwright keeps its files and gets the starter', 
   const result = setup(c2, download(c2)); assert.equal(result.status, 'DONE', stops(result)); assert(result.starter?.length, 'The starter was not added.');
   const updated = JSON.parse(readFileSync(join(c2, 'package.json'), 'utf8'));
   assert.equal(updated.name, 'existing-app'); assert.equal(updated.scripts.start, 'node index.js');
-  assert.equal(updated.devDependencies['playwright-pom-harness'], `file:.harness/vendor/${name}`);
+  assert.equal(updated.devDependencies['itestflow-harness'], `file:.harness/vendor/${name}`);
   for (const dependency of ['@playwright/test', 'playwright']) assert.equal(updated.devDependencies[dependency], '1.66.1');
-  assert(updated.scripts.postinstall.includes('playwright-pom-harness/scripts/postinstall.mjs'), 'The link-restoring postinstall is missing.');
+  assert(updated.scripts.postinstall.includes('itestflow-harness/scripts/postinstall.mjs'), 'The link-restoring postinstall is missing.');
   assert.deepEqual(fingerprint(c2, ['index.js']), before);
   const report = check(c2); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
   commit(c2, 'Adopt the harness'); return {starterFiles: result.starter.length};
@@ -214,7 +214,7 @@ flow('C6', 'An update to the next archive replaces the vendored archive and keep
   const result = setup(c1, download(c1, next.file)); assert.equal(result.status, 'DONE', stops(result));
   assert.equal(result.previousVersion, manifest.version); assert.equal(result.version, next.version);
   assert.deepEqual(readdirSync(join(c1, '.harness/vendor')), [basename(next.file)]);
-  assert.equal(JSON.parse(readFileSync(join(c1, 'package-lock.json'), 'utf8')).packages['node_modules/playwright-pom-harness'].version, next.version);
+  assert.equal(JSON.parse(readFileSync(join(c1, 'package-lock.json'), 'utf8')).packages['node_modules/itestflow-harness'].version, next.version);
   const report = check(c1); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
   commit(c1, 'Update the harness'); assert.equal(git(c1, 'status', '--porcelain').trim(), '');
   return {from: manifest.version, to: next.version};
@@ -223,7 +223,7 @@ flow('C9', 'Two projects on different versions each use their own installation',
   assert(next, 'Needs C6.');
   assert.equal(linkedVersion(c1, 'test-data'), next.version); assert.equal(linkedVersion(c2, 'test-data'), manifest.version);
   for (const [root, version] of [[c1, next.version], [c2, manifest.version]]) {
-    assert.equal(check(root).exit, 0); assert(harness(root, 'help').stdout.includes(`pom-harness ${version}`), `The CLI in ${basename(root)} is not ${version}.`);
+    assert.equal(check(root).exit, 0); assert(harness(root, 'help').stdout.includes(`itestflow-harness ${version}`), `The CLI in ${basename(root)} is not ${version}.`);
   }
 });
 flow('C7', 'A rollback across the old layout keeps project data and writes nothing through links', () => {
@@ -240,7 +240,7 @@ flow('C7', 'A rollback across the old layout keeps project data and writes nothi
   write(root, data); commit(root, 'Old layout');
   const result = setup(root, download(root)); assert.equal(result.status, 'DONE', stops(result));
   commit(root, 'Adopt the harness');
-  const installed = join(root, 'node_modules/playwright-pom-harness'), before = JSON.stringify(snapshotInstalledPackage(installed));
+  const installed = join(root, 'node_modules/itestflow-harness'), before = JSON.stringify(snapshotInstalledPackage(installed));
   assert.equal(harness(root, 'unlink').status, 'PASS', 'unlink failed.');
   git(root, 'revert', '--no-edit', 'HEAD');
   assert.equal(JSON.stringify(snapshotInstalledPackage(installed)), before, 'The rollback wrote into node_modules.');
@@ -279,7 +279,7 @@ flow('F2', 'A failure after install is reported, completes on a rerun, and resto
   const restore = failed('f2-restore'), restored = parse(harness(restore.root, 'setup', '--restore', '--json'));
   assert.equal(restored.status, 'RESTORED', stops(restored));
   assert.deepEqual(fingerprint(restore.root, ['package.json', 'package-lock.json', 'AGENTS.md']), restore.before);
-  assert(!existsSync(join(restore.root, '.harness')), 'The restore left harness state behind.'); assert(!existsSync(join(restore.root, 'node_modules/playwright-pom-harness')), 'The restore left the harness installed.');
+  assert(!existsSync(join(restore.root, '.harness')), 'The restore left harness state behind.'); assert(!existsSync(join(restore.root, 'node_modules/itestflow-harness')), 'The restore left the harness installed.');
 });
 flow('C8', 'An empty folder under a parent package.json needs an explicit project root', () => {
   const parent = join(workspace, 'c8-parent'), root = join(parent, 'tests'), parentManifest = manifestText('c8-parent');
@@ -316,7 +316,7 @@ flow('C10', 'Consumer dependencies retain their own versions through setup and n
   const expected = Object.fromEntries(Object.keys(before).map(name => [name, cleared[`node_modules/${name}`].version]));
   const verify = () => {
     assert.deepEqual(versions(root), before, 'The independent consumer graph changed.');
-    const tedious = dependency(join(root, 'node_modules/playwright-pom-harness'), 'tedious');
+    const tedious = dependency(join(root, 'node_modules/itestflow-harness'), 'tedious');
     assert.deepEqual(versions(tedious.directory), expected, 'The harness dependency graph drifted.');
     assert.equal(run([npm, 'ls', '--all'], root).status, 'PASS', 'npm reports an invalid dependency tree.');
     const report = check(root); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);

@@ -33,14 +33,14 @@ See [configuration](configuration.md) for complete examples.
 
 ## Install manually
 
-Download `playwright-pom-harness-<version>.tgz` and its `.sha256` from the same
+Download `itestflow-harness-<version>.tgz` and its `.sha256` from the same
 [release tag](https://github.com/iTestFlow/iTestFlow-Harness/releases/latest).
 Verify the archive against the checksum, then run from your project:
 
 ```sh
-npx --yes --package "<absolute path to the .tgz>" pom-harness setup
-npx --no pom-harness setup --environment qa --mode test
-npx --no pom-harness check
+npx --yes --package "<absolute path to the .tgz>" itestflow-harness setup
+npx --no itestflow-harness setup --environment qa --mode test
+npx --no itestflow-harness check
 ```
 
 Keep the adjacent checksum for setup's own verification. A bare archive path to
@@ -107,7 +107,7 @@ the probe. Changing test temp does not repair existing project links.
 
 ## Check readiness and choose a workflow
 
-`npx --no pom-harness check` reports readiness by feature: ready, unavailable,
+`npx --no itestflow-harness check` reports readiness by feature: ready, unavailable,
 waiting for project data, or not configured. Broken installation or invalid
 configuration makes it exit with status 1. An unrelated optional feature does
 not prevent a workflow that needs no such target. Configuration validation
@@ -214,12 +214,12 @@ data that would become ignored is kept and reported for a team decision.
 An interrupted setup can be rerun idempotently or restored from its journal:
 
 ```sh
-npx --no pom-harness setup --restore
+npx --no itestflow-harness setup --restore
 ```
 
 Restoration replays previous files and link targets; it runs `npm ci` only when a
 lockfile existed before the setup run. For a deliberate version rollback, preserve
-your current work, detach managed links with `npx --no pom-harness unlink`, restore
+your current work, detach managed links with `npx --no itestflow-harness unlink`, restore
 the reviewed dependency/lockfile/archive state, then run `npm ci` and readiness again.
 Keep the current generation history. Version 2 generation records require a
 harness release that reads that format.

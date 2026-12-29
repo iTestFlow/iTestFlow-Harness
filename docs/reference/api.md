@@ -22,7 +22,7 @@ attempt, environment and configured target fingerprint. Candidates live in
 and the [two-origin collection policy](../../resources/apisCollections/README.md).
 
 Import the following library functions from
-`playwright-pom-harness/scripts/lib/api/discovery.mjs`:
+`itestflow-harness/scripts/lib/api/discovery.mjs`:
 
 | Interface | Contract |
 |---|---|
@@ -115,8 +115,8 @@ The caller supplies a validated effective environment and separate absolute pack
 project and fresh run roots. A read definition and its observation scope look like:
 
 ```js
-import {createRun} from 'playwright-pom-harness/scripts/lib/execution-core/index.mjs';
-import {defineApiOperation, createApiRuntime} from 'playwright-pom-harness/scripts/lib/api/index.mjs';
+import {createRun} from 'itestflow-harness/scripts/lib/execution-core/index.mjs';
+import {defineApiOperation, createApiRuntime} from 'itestflow-harness/scripts/lib/api/index.mjs';
 
 const find = defineApiOperation({
   id: 'find-record', target: 'qa-api',

@@ -15,7 +15,7 @@ into a pass. Use [automation](../PIPELINE.md) for POM generation or
 
 ## Core interfaces and frozen inputs
 
-Import from `playwright-pom-harness/scripts/lib/execution-core/index.mjs`:
+Import from `itestflow-harness/scripts/lib/execution-core/index.mjs`:
 
 | Function | Responsibility |
 |---|---|
@@ -57,7 +57,7 @@ See [configuration](../configuration.md) for effective modes and selected target
 in `SETUP → EXERCISE → VERIFY → CLEANUP/RESTORE` order:
 
 ```js
-import {runSequentialScenario} from 'playwright-pom-harness/scripts/lib/sequential/index.mjs';
+import {runSequentialScenario} from 'itestflow-harness/scripts/lib/sequential/index.mjs';
 
 // Caller supplies a frozen single-scenario run, roots, services and resolvers.
 const result = await runSequentialScenario(run, roots, {

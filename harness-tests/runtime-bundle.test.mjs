@@ -59,7 +59,7 @@ test('publication allows only the validated root runtime file list', () => {
 });
 
 test('installed bundled nodes may omit outer registry metadata only when their verified bytes retain provenance', t => {
-  const root = temporary(t), {lock, files, record} = fixture(), prefix = 'node_modules/playwright-pom-harness';
+  const root = temporary(t), {lock, files, record} = fixture(), prefix = 'node_modules/itestflow-harness';
   for (const [file, bytes] of files) put(root, `${prefix}/${file}`, bytes);
   put(root, `${prefix}/scripts/runtime-bundle-integrity.json`, record);
   const path = `${prefix}/node_modules/synthetic`, outer = {packages: {'': {}, [prefix]: {version: '1.0.0'}, [path]: {version: '1.0.0', inBundle: true}}};

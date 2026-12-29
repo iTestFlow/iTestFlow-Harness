@@ -130,7 +130,7 @@ for (const host of ['claude', 'codex']) {
       for (let i = 0; i < native.length; i++) for (const item of native[i].message?.content ?? []) {
         if (item.id) item.id = `native-${i}`; if (item.tool_use_id) item.tool_use_id = `native-${i - 1}`;
       }
-      native.push({type: 'system', subtype: 'init', plugins: [{name: 'playwright-pom-harness', path: packageRoot}], skills: ['playwright-pom-harness:automate-test']});
+      native.push({type: 'system', subtype: 'init', plugins: [{name: 'itestflow-harness', path: packageRoot}], skills: ['itestflow-harness:automate-test']});
     }
     for (const [i, path] of workflowAuthoredFiles.entries()) {
       if (host === 'codex') native.push({type: 'item.completed', item: {type: 'file_change', status: 'completed', changes: [{path: join(root, path)}]}});
@@ -139,7 +139,7 @@ for (const host of ['claude', 'codex']) {
     const assessment = () => assessWorkflowHost({host, roots: {projectRoot: root, packageRoot}, events: native, commands: [{...expected, command: 'complete'}], authoring: true,
       processResult: {exitCode: 0, timedOut: false, ownedProcessesStopped: true, packageUnchanged: true}});
     assert.equal(assessment().status, 'PASS');
-    if (host === 'claude') native.find(event => event.type === 'system').skills = ['playwright-pom-harness:automate-suite'];
+    if (host === 'claude') native.find(event => event.type === 'system').skills = ['itestflow-harness:automate-suite'];
     else {rmSync(join(root, '.agents/skills/automate-test')); mkdirSync(join(root, '.agents/skills/automate-test')); writeFileSync(join(root, skill), skillContent);}
     assert.equal(assessment().requirements.nativeSkills, false); assert.equal(assessment().status, 'FAIL');
   });

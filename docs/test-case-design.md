@@ -12,7 +12,7 @@ snapshots, approval binding and durable delivery. No external design engine runs
 
 ## Prepare the selected evidence
 
-Run commands from the consumer with `npx --no pom-harness test-case-design ...`.
+Run commands from the consumer with `npx --no itestflow-harness test-case-design ...`.
 Canonical scripts also accept `--project-root <consumer>` when invoked directly.
 Use the existing [requirements inventory](requirements-analysis.md), including its
 acceptance evidence and stable IDs, only as needed for selected cases. This does not
@@ -52,8 +52,8 @@ selects an existing neutral source to reuse; approved cases stay local with stor
 references. Do not infer remote case capability from a Jira origin alone.
 
 ```sh
-npx --no pom-harness test-case-design prepare --id sign-in --input design-source.json --format compact
-npx --no pom-harness requirements read --id sign-in
+npx --no itestflow-harness test-case-design prepare --id sign-in --input design-source.json --format compact
+npx --no itestflow-harness requirements read --id sign-in
 ```
 
 ADO preparation captures current description, criteria, paginated discussion and
@@ -84,7 +84,7 @@ revision values, copying the exact full criterion slice into `quote`:
 }
 ```
 
-Apply it with `npx --no pom-harness requirements inventory --id sign-in --input
+Apply it with `npx --no itestflow-harness requirements inventory --id sign-in --input
 inventory-decisions.json`. Even unresolved entries require `evidence: []`. The
 source-evidence form accepts only criteria; description and discussion decisions
 need actual recorded owner evidence under the requirements inventory contract.
@@ -284,10 +284,10 @@ and `steps` (2–20 action/expected pairs) instead of `expected`; the native fir
 step retains the labeled reviewed setup and later preparation steps follow in order.
 
 ```sh
-npx --no pom-harness test-case-design review --id sign-in --input proposal.json --format compact
-npx --no pom-harness test-case-design edit --id sign-in --input revised-proposal.json --format compact
-npx --no pom-harness test-case-design assess --id sign-in --input assessment.json --notes review-notes.json --format compact
-npx --no pom-harness test-case-design read --id sign-in
+npx --no itestflow-harness test-case-design review --id sign-in --input proposal.json --format compact
+npx --no itestflow-harness test-case-design edit --id sign-in --input revised-proposal.json --format compact
+npx --no itestflow-harness test-case-design assess --id sign-in --input assessment.json --notes review-notes.json --format compact
+npx --no itestflow-harness test-case-design read --id sign-in
 ```
 
 Use the returned compact view directly; do not follow `assess --notes` with a routine
@@ -453,7 +453,7 @@ optional consumer JSON file (maximum 64 KiB):
 ```
 
 ```bash
-npx --no pom-harness test-case-design assess --id sign-in --input assessment.json --notes review-notes.json --format compact
+npx --no itestflow-harness test-case-design assess --id sign-in --input assessment.json --notes review-notes.json --format compact
 ```
 
 `--notes` also works with `review`, `edit` and `assess`. Omit unused keys or the
@@ -772,11 +772,11 @@ to confirm coverage and continue with the supported cases.
 ## Preview, approve, publish and recover
 
 ```sh
-npx --no pom-harness test-case-design discover --id sign-in --input search.json
-npx --no pom-harness test-case-design preview --id sign-in --selected NEW-01,5678 --format compact
-npx --no pom-harness test-case-design publish --id sign-in --approval <preview-fingerprint>
-npx --no pom-harness test-case-design reject --id sign-in
-npx --no pom-harness test-case-design reconcile --id sign-in [--input confirmed-id.json]
+npx --no itestflow-harness test-case-design discover --id sign-in --input search.json
+npx --no itestflow-harness test-case-design preview --id sign-in --selected NEW-01,5678 --format compact
+npx --no itestflow-harness test-case-design publish --id sign-in --approval <preview-fingerprint>
+npx --no itestflow-harness test-case-design reject --id sign-in
+npx --no itestflow-harness test-case-design reconcile --id sign-in [--input confirmed-id.json]
 ```
 
 Use `discover` during ADO-backed review when proposing new cases. It reuses captured
@@ -829,7 +829,7 @@ optional creation defaults in `ado.testCases.fields` in the consumer's
 
 The example field and path must already exist in the destination. Save the choices
 as consumer `delivery-fields.json` and run
-`npx --no pom-harness test-case-design preview --id sign-in --selected NEW-01,5678 --fields delivery-fields.json`.
+`npx --no itestflow-harness test-case-design preview --id sign-in --selected NEW-01,5678 --fields delivery-fields.json`.
 Only selected case IDs may appear, once each. Values are bounded strings, finite
 numbers or booleans; use stable field references. Reviewed Title, Description,
 Steps, Tags and History remain controlled by the proposal and publication adapter.
@@ -910,7 +910,7 @@ never blindly retried; approval alone does not prove a write was absent.
 ## Handoff and ownership
 
 ```sh
-npx --no pom-harness test-case-design handoff --id sign-in --selected NEW-01
+npx --no itestflow-harness test-case-design handoff --id sign-in --selected NEW-01
 ```
 
 The handoff writes an ordinary validated local scenario source under

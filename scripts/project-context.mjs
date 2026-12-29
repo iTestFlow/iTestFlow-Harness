@@ -5,15 +5,15 @@ import {retrieveContext, updateContext, readContextOverview, readContextMetadata
 import {chunks} from './lib/context/model.mjs';
 import {fingerprint} from './lib/execution-core/data.mjs';
 
-const usage = `pom-harness context <retrieve|update|stage> --request <consumer-json> [--project-root <consumer>]
-pom-harness context <retrieve|update|stage> --id <context-id> [--project-root <consumer>]
-pom-harness context metadata --request <consumer-json> [--cursor <cursor>] [--project-root <consumer>]
-pom-harness context read --id <context-id> [--project-root <consumer>]
-pom-harness context search --id <context-id> [--query <text>] [--source <source-id>] [--topic <topic>] [--work-item <id>] [--limit <1-25>] [--max-bytes <4096-65536>] [--cursor <cursor>] [--project-root <consumer>]
-pom-harness context search --id <context-id> --catalog sources [--cursor <cursor>] [--project-root <consumer>]
-pom-harness context search --id <context-id> --around <passage-id> --source <source-id> --revision <capture-revision> [--before <0-5>] [--after <0-5>] [--topic <topic>] [--work-item <id>] [--limit <1-25>] [--max-bytes <4096-65536>] [--cursor <cursor>] [--project-root <consumer>]
-pom-harness context export --id <context-id> --out <new-consumer-file> [--project-root <consumer>]
-pom-harness context policy --source <source-id> --policy <consumer-json> [--provider ado|jira] [--project-root <consumer>]
+const usage = `itestflow-harness context <retrieve|update|stage> --request <consumer-json> [--project-root <consumer>]
+itestflow-harness context <retrieve|update|stage> --id <context-id> [--project-root <consumer>]
+itestflow-harness context metadata --request <consumer-json> [--cursor <cursor>] [--project-root <consumer>]
+itestflow-harness context read --id <context-id> [--project-root <consumer>]
+itestflow-harness context search --id <context-id> [--query <text>] [--source <source-id>] [--topic <topic>] [--work-item <id>] [--limit <1-25>] [--max-bytes <4096-65536>] [--cursor <cursor>] [--project-root <consumer>]
+itestflow-harness context search --id <context-id> --catalog sources [--cursor <cursor>] [--project-root <consumer>]
+itestflow-harness context search --id <context-id> --around <passage-id> --source <source-id> --revision <capture-revision> [--before <0-5>] [--after <0-5>] [--topic <topic>] [--work-item <id>] [--limit <1-25>] [--max-bytes <4096-65536>] [--cursor <cursor>] [--project-root <consumer>]
+itestflow-harness context export --id <context-id> --out <new-consumer-file> [--project-root <consumer>]
+itestflow-harness context policy --source <source-id> --policy <consumer-json> [--provider ado|jira] [--project-root <consumer>]
 
 retrieve previews selected business sources; update saves or refreshes a recoverable snapshot.
 --id reuses saved documents and work-item IDs/criteria; matching new items are discovered on refresh.

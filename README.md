@@ -94,7 +94,7 @@ iTestFlow-Harness/
 ├── .claude/skills/                 # Compatibility entrypoints for the same library
 ├── .claude-plugin/plugin.json      # Native Claude plugin packaging for proofs
 ├── scripts/
-│   ├── cli.mjs                     # pom-harness command entrypoint
+│   ├── cli.mjs                     # itestflow-harness command entrypoint
 │   ├── lib/                        # Adoption, execution, generation and reporting
 │   ├── hooks/                      # Optional advisory host hooks
 │   ├── ci/                         # Package and installed-consumer gates
@@ -131,7 +131,7 @@ You need **Node 24**, git, and Claude Code or Codex. Open your project and ask:
 4. **"Update the harness to the latest release and preserve my project customizations."**
    Use this if the harness is already installed. To target a specific version,
    replace `the latest release` with the release tag. Review the diff and confirm
-   readiness with `npx --no pom-harness check`. See the
+   readiness with `npx --no itestflow-harness check`. See the
    [upgrade and rollback guide](docs/getting-started.md#update-recover-and-roll-back).
 
 Without AI, download the archive and checksum from the
@@ -139,8 +139,8 @@ Without AI, download the archive and checksum from the
 verify them, then run from your project:
 
 ```sh
-npx --yes --package "<full path to the .tgz>" pom-harness setup
-npx --no pom-harness check
+npx --yes --package "<full path to the .tgz>" itestflow-harness setup
+npx --no itestflow-harness check
 ```
 
 Teammates and CI use `npm ci` to install the committed archive and restore skill
@@ -314,11 +314,11 @@ Once installed, follow the `harness-setup` skill. To install or update:
 1. Resolve "latest" to one release tag: `tag_name` from
    `https://api.github.com/repos/iTestFlow/iTestFlow-Harness/releases/latest`,
    or the tag the user named.
-2. From that same tag, download `playwright-pom-harness-<version>.tgz` and
-   `playwright-pom-harness-<version>.tgz.sha256` into the project folder:
+2. From that same tag, download `itestflow-harness-<version>.tgz` and
+   `itestflow-harness-<version>.tgz.sha256` into the project folder:
    `https://github.com/iTestFlow/iTestFlow-Harness/releases/download/<tag>/<file>`.
 3. Verify the archive's SHA-256 against the `.sha256` file.
-4. From the project folder, run `npx --yes --package "<absolute path to the .tgz>" pom-harness setup`.
+4. From the project folder, run `npx --yes --package "<absolute path to the .tgz>" itestflow-harness setup`.
    Never use a bare path.
 5. Show the summary and `git status`. If setup stopped, show its reasons and ask the
    user; never work around them.
@@ -334,7 +334,7 @@ Rules:
   Files in `resources/Queries` and `resources/apisCollections` are derive-only sources.
 - `VERSION` and `CHANGELOG.md` belong to the harness; a project never bumps them.
 - Changes to a project's `scripts/conventions-baseline.json` need a team decision.
-- `npx --no pom-harness check` reports readiness. A link is not proof that a host loaded
+- `npx --no itestflow-harness check` reports readiness. A link is not proof that a host loaded
   a skill: confirm that the skill is discovered in the actual host.
 - Commit, push, publish or deliver only with the user's authorization.
 

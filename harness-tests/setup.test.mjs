@@ -21,7 +21,7 @@ function project(t) {
 }
 function put(root,path,text){const file=join(root,path);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,text);}
 /** Minimal npm JSON entries in a gzipped ustar stream; no files are extracted. */
-function archive(file,manifest={name:'playwright-pom-harness',version:VERSION},files={}) {
+function archive(file,manifest={name:'itestflow-harness',version:VERSION},files={}) {
  const entries=Object.entries({'package.json':manifest,...files}).flatMap(([name,value])=>{
   const body=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(512);
   header.write(`package/${name}`,0);header.write('0000644\0',100);header.write(`${body.length.toString(8).padStart(11,'0')}\0`,124);header.write('ustar\0',257);
@@ -29,7 +29,7 @@ function archive(file,manifest={name:'playwright-pom-harness',version:VERSION},f
  });
  mkdirSync(dirname(file),{recursive:true});writeFileSync(file,gzipSync(Buffer.concat([...entries,Buffer.alloc(1024)])));return file;
 }
-const archiveName=`playwright-pom-harness-${VERSION}.tgz`;
+const archiveName=`itestflow-harness-${VERSION}.tgz`;
 // A 3.0.x redirect that legacy projects kept in .claude/skills; its digest is a recognized released file.
 const legacyRedirect='---\nname: test-data\ndescription: Compatibility entrypoint for test-data; use the canonical skill.\n---\n\n# test-data — compatibility reference\n\nRead [the canonical content](../../../.agents/skills/test-data/SKILL.md) and its linked references.\nNo separate rules or mutable project state are maintained here.\n';
 const npmStub=(root,status=0)=>{
@@ -44,16 +44,16 @@ const npmStub=(root,status=0)=>{
    for(const item of args.slice(args.indexOf(spec)+1)){const at=item.lastIndexOf('@');assert(at>0);manifest.devDependencies[item.slice(0,at)]=item.slice(at+1);}
    const lock=existsSync(join(root,'package-lock.json'))?JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8')):{};
    lock.lockfileVersion=3;lock.packages={...lock.packages,'':{...lock.packages?.[''],name:manifest.name,devDependencies:manifest.devDependencies},
-    'node_modules/playwright-pom-harness':{version:packaged.version,resolved:spec,integrity:integrity(join(root,spec.slice(5)))}};
+    'node_modules/itestflow-harness':{version:packaged.version,resolved:spec,integrity:integrity(join(root,spec.slice(5)))}};
    put(root,'package.json',JSON.stringify(manifest,null,2)+'\n');put(root,'package-lock.json',JSON.stringify(lock,null,2)+'\n');
   }else if(args[0]==='ci'){
    assert(existsSync(join(root,'package-lock.json')),'npm ci requires a lockfile.');
-   const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8')),entry=lock.packages?.['node_modules/playwright-pom-harness'];
+   const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8')),entry=lock.packages?.['node_modules/itestflow-harness'];
    if(entry){
-    assert.equal(manifest.devDependencies?.['playwright-pom-harness'],entry.resolved);
+    assert.equal(manifest.devDependencies?.['itestflow-harness'],entry.resolved);
     const file=join(root,entry.resolved.slice(5)),packaged=archiveManifest(file);
     assert.equal(packaged.version,entry.version);assert.equal(integrity(file),entry.integrity);
-    put(root,'node_modules/playwright-pom-harness/package.json',JSON.stringify(packaged));
+    put(root,'node_modules/itestflow-harness/package.json',JSON.stringify(packaged));
    }
   }
   if(!args.includes('--ignore-scripts'))scriptRuns.push({command:args[0],scripts:manifest.scripts});
@@ -65,14 +65,14 @@ const setup=(root,options={})=>setupFromArchive({projectRoot:root,npm:npmStub(ro
 
 test('setup freezes the archive before handoff and runs consumer install hooks once',t=>{
  const root=project(t),manifest={name:'app',dependencies:{tslib:'2.9.1','@azure/identity':'4.13.3'},devDependencies:{'@playwright/test':'1.66.1'},
-  overrides:{tslib:'$tslib',unrelated:{nested:'1.0.0'},'playwright-pom-harness':{'consumer-rule':'1.0.0'}},scripts:{postinstall:'node native-build.js'}};
+  overrides:{tslib:'$tslib',unrelated:{nested:'1.0.0'},'itestflow-harness':{'consumer-rule':'1.0.0'}},scripts:{postinstall:'node native-build.js'}};
  const original=JSON.stringify(manifest);put(root,'package.json',original);const file=archive(join(root,archiveName)),stub=npmStub(root);let initial=true;
  const npm=args=>{if(initial){assert.equal(readFileSync(join(root,'package.json'),'utf8'),original);initial=false;}return stub(args);};
  const result=setup(root,{npm,handoff:()=>{
   assert.equal(stub.calls.length,2);assert.equal(stub.calls[1][0],'ci');
-  const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8')),entry=lock.packages['node_modules/playwright-pom-harness'];
+  const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8')),entry=lock.packages['node_modules/itestflow-harness'];
   assert.deepEqual(entry,{version:VERSION,resolved:`file:.harness/vendor/${archiveName}`,integrity:integrity(file)});
-  assert.equal(JSON.parse(readFileSync(join(root,'node_modules/playwright-pom-harness/package.json'),'utf8')).version,VERSION);
+  assert.equal(JSON.parse(readFileSync(join(root,'node_modules/itestflow-harness/package.json'),'utf8')).version,VERSION);
   return {status:'DONE'};
  }});
  assert.equal(result.status,'DONE');assert.equal(stub.calls[0][0],'install');assert(stub.calls[0].includes('--ignore-scripts'));
@@ -90,37 +90,37 @@ test('a dry run preserves the consumer manifest and records no npm phase',t=>{
 });
 
 for(const modules of [false,true])test(`an update freezes the new archive before handoff with ${modules?'an installed':'a clean-checkout'} consumer graph`,t=>{
- const root=project(t),oldVersion='4.0.0',oldSpec=`file:.harness/vendor/playwright-pom-harness-${oldVersion}.tgz`,manifest={name:'app',dependencies:{tslib:'2.9.1'},
-  devDependencies:{'@playwright/test':'1.66.1','playwright-pom-harness':oldSpec},overrides:{tslib:'$tslib','playwright-pom-harness':{'consumer-rule':'1.0.0'}}};
- const oldArchive=archive(join(root,oldSpec.slice(5)),{name:'playwright-pom-harness',version:oldVersion}),original=JSON.stringify(manifest);
- put(root,'package.json',original);put(root,'package-lock.json',JSON.stringify({lockfileVersion:3,packages:{'node_modules/playwright-pom-harness':{version:oldVersion,resolved:oldSpec,integrity:integrity(oldArchive)}}}));
- if(modules)put(root,'node_modules/playwright-pom-harness/package.json',JSON.stringify({name:'playwright-pom-harness',version:oldVersion}));
+ const root=project(t),oldVersion='4.0.0',oldSpec=`file:.harness/vendor/itestflow-harness-${oldVersion}.tgz`,manifest={name:'app',dependencies:{tslib:'2.9.1'},
+  devDependencies:{'@playwright/test':'1.66.1','itestflow-harness':oldSpec},overrides:{tslib:'$tslib','itestflow-harness':{'consumer-rule':'1.0.0'}}};
+ const oldArchive=archive(join(root,oldSpec.slice(5)),{name:'itestflow-harness',version:oldVersion}),original=JSON.stringify(manifest);
+ put(root,'package.json',original);put(root,'package-lock.json',JSON.stringify({lockfileVersion:3,packages:{'node_modules/itestflow-harness':{version:oldVersion,resolved:oldSpec,integrity:integrity(oldArchive)}}}));
+ if(modules)put(root,'node_modules/itestflow-harness/package.json',JSON.stringify({name:'itestflow-harness',version:oldVersion}));
  archive(join(root,archiveName));const stub=npmStub(root);let seen=false;
  const result=setup(root,{npm:args=>{if(!seen){assert.equal(readFileSync(join(root,'package.json'),'utf8'),original);seen=true;}return stub(args);},handoff:({run})=>{
-  const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8')),installed=JSON.parse(readFileSync(join(root,'node_modules/playwright-pom-harness/package.json'),'utf8'));
-  assert.equal(lock.packages['node_modules/playwright-pom-harness'].version,VERSION);assert.equal(installed.version,VERSION);
+  const lock=JSON.parse(readFileSync(join(root,'package-lock.json'),'utf8')),installed=JSON.parse(readFileSync(join(root,'node_modules/itestflow-harness/package.json'),'utf8'));
+  assert.equal(lock.packages['node_modules/itestflow-harness'].version,VERSION);assert.equal(installed.version,VERSION);
   assert.equal(openJournal(consumerRoots(root,packageRoot),run).record.previousVersion,oldVersion);assert.equal(stub.calls.at(-1)[0],'ci');return {status:'DONE'};
  }});
  assert.equal(result.status,'DONE');const after=JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
  assert.deepEqual(after.overrides,manifest.overrides);assert.deepEqual(after.dependencies,manifest.dependencies);assert.equal(after.devDependencies['@playwright/test'],'1.66.1');
- assert.equal(after.devDependencies['playwright-pom-harness'],`file:.harness/vendor/${archiveName}`);
+ assert.equal(after.devDependencies['itestflow-harness'],`file:.harness/vendor/${archiveName}`);
 });
 
 test('the archive is found by version; missing, wrong, ambiguous and explicit-wrong archives stop',t=>{
- const root=project(t);assert.match(setup(root,{dryRun:true}).stops[0],/Cannot find the playwright-pom-harness/);
- archive(join(root,'playwright-pom-harness-0.0.1.tgz'),{name:'playwright-pom-harness',version:'0.0.1'});
+ const root=project(t);assert.match(setup(root,{dryRun:true}).stops[0],/Cannot find the itestflow-harness/);
+ archive(join(root,'itestflow-harness-0.0.1.tgz'),{name:'itestflow-harness',version:'0.0.1'});
  assert.match(setup(root,{dryRun:true}).stops[0],/Cannot find/);
- assert.match(setup(root,{dryRun:true,archive:join(root,'playwright-pom-harness-0.0.1.tgz')}).stops[0],/npx --yes --package/);
+ assert.match(setup(root,{dryRun:true,archive:join(root,'itestflow-harness-0.0.1.tgz')}).stops[0],/npx --yes --package/);
  archive(join(root,archiveName));assert.equal(setup(root,{dryRun:true}).status,'PLANNED');
- archive(join(root,`playwright-pom-harness-${VERSION}-copy.tgz`));assert.match(setup(root,{dryRun:true}).stops[0],/Several playwright-pom-harness/);
+ archive(join(root,`itestflow-harness-${VERSION}-copy.tgz`));assert.match(setup(root,{dryRun:true}).stops[0],/Several itestflow-harness/);
 });
 test('only an npx install reads the archive spec npx recorded',t=>{
  // A project installation also records a file: spec; it must never pick that archive for a different project.
- const root=project(t),other=join(root,'other'),installed=join(root,'node_modules/playwright-pom-harness');mkdirSync(other);mkdirSync(installed,{recursive:true});
- archive(join(root,archiveName));put(root,'package.json',JSON.stringify({dependencies:{'playwright-pom-harness':`file:${archiveName}`}}));
- assert.throws(()=>locateArchive(other,undefined,installed),/Cannot find the playwright-pom-harness/);
- const cache=join(root,'cache/_npx/0123abcd'),npxInstalled=join(cache,'node_modules/playwright-pom-harness');mkdirSync(npxInstalled,{recursive:true});
- put(cache,'package.json',JSON.stringify({dependencies:{'playwright-pom-harness':`file:${join(root,archiveName)}`}}));
+ const root=project(t),other=join(root,'other'),installed=join(root,'node_modules/itestflow-harness');mkdirSync(other);mkdirSync(installed,{recursive:true});
+ archive(join(root,archiveName));put(root,'package.json',JSON.stringify({dependencies:{'itestflow-harness':`file:${archiveName}`}}));
+ assert.throws(()=>locateArchive(other,undefined,installed),/Cannot find the itestflow-harness/);
+ const cache=join(root,'cache/_npx/0123abcd'),npxInstalled=join(cache,'node_modules/itestflow-harness');mkdirSync(npxInstalled,{recursive:true});
+ put(cache,'package.json',JSON.stringify({dependencies:{'itestflow-harness':`file:${join(root,archiveName)}`}}));
  assert.equal(locateArchive(other,undefined,npxInstalled),join(root,archiveName));
 });
 test('a published checksum is verified before anything is written',t=>{
@@ -183,7 +183,7 @@ test('setup adopts, vendors the archive, chains an existing postinstall and reru
 for(const ignoredParent of [false,true])test(`setup preserves team rules and ${ignoredParent?'diagnoses a blanket harness ignore':'repairs a broad archive ignore'} on rerun`,t=>{
  const root=project(t),git=(...args)=>spawnSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true});
  const ignore=`# Team rule\n/team-cache/\n${ignoredParent?'/.harness/':'*.tgz'}\n`,vendored=`.harness/vendor/${archiveName}`;
- put(root,'package.json',JSON.stringify({name:'app',devDependencies:{'@playwright/test':'1.66.1','playwright-pom-harness':`file:${vendored}`}}));put(root,'.gitignore',ignore);archive(join(root,archiveName));
+ put(root,'package.json',JSON.stringify({name:'app',devDependencies:{'@playwright/test':'1.66.1','itestflow-harness':`file:${vendored}`}}));put(root,'.gitignore',ignore);archive(join(root,archiveName));
  assert.equal(git('init','-q').status,0);const result=setup(root);assert.equal(result.status,ignoredParent?'INCOMPLETE':'DONE',JSON.stringify(result));
  assert(readFileSync(join(root,'.gitignore'),'utf8').startsWith(ignore));assert.equal(git('check-ignore','--quiet',vendored).status,ignoredParent?0:1);
  if(ignoredParent)assert.match(result.notes.join(' '),/still git-ignored.*folder/);
@@ -210,7 +210,7 @@ test('restore returns a project with a lockfile to its exact pre-setup bytes, un
 test('restore after a crashed stage 2 brings back a replaced legacy folder and the previous link target',t=>{
  const root=project(t),old=join(project(t),'old-clone'),legacy=join(root,'.claude/skills/test-data'),relinked=join(root,'.agents/skills/test-classes'),manifest='{"name":"app","devDependencies":{"@playwright/test":"1.66.1"}}\n';
  // An old sibling clone the project's link used to point at, and a legacy redirect folder.
- put(old,'package.json','{"name":"playwright-pom-harness","version":"3.0.0"}');put(old,'.agents/skills/test-classes/SKILL.md','old skill\n');
+ put(old,'package.json','{"name":"itestflow-harness","version":"3.0.0"}');put(old,'.agents/skills/test-classes/SKILL.md','old skill\n');
  mkdirSync(dirname(relinked),{recursive:true});createSkillLink(join(old,'.agents/skills/test-classes'),relinked);
  put(legacy,'SKILL.md',legacyRedirect);put(root,'package.json',manifest);archive(join(root,archiveName));
  // The installed copy dies right after adoption, before the rest of stage 2.
@@ -247,9 +247,9 @@ test('restore on a fresh project removes what setup created instead of running n
 
 test('API and UI guidance upgrade independently of customized consumer code and survives interrupted setup and rollback',t=>{
  const root=project(t),previous='5.1.0',oldFile='.harness/vendor/previous-'+previous+'.tgz';
- const old=archive(join(root,oldFile),{name:'playwright-pom-harness',version:previous});
- const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.66.1','playwright-pom-harness':'file:'+oldFile}});
- const lock=JSON.stringify({lockfileVersion:3,packages:{'node_modules/playwright-pom-harness':{version:previous,resolved:'file:'+oldFile,integrity:integrity(old)}}});
+ const old=archive(join(root,oldFile),{name:'itestflow-harness',version:previous});
+ const manifest=JSON.stringify({name:'custom',devDependencies:{'@playwright/test':'1.66.1','itestflow-harness':'file:'+oldFile}});
+ const lock=JSON.stringify({lockfileVersion:3,packages:{'node_modules/itestflow-harness':{version:previous,resolved:'file:'+oldFile,integrity:integrity(old)}}});
  const helper='src/utils/ApiActions.ts',config='src/config/logging.ts';
  const custom="export const customHeader = 'x-fixture';\n",settings='export const loggingDefaults = {api: true};\n';
  // v5.1.0:examples/src/utils/ApiActions.ts (git blob e687b28e5387bce3643dabc238788e9875aa836d).
@@ -316,7 +316,7 @@ test('API and UI guidance upgrade independently of customized consumer code and 
 
 test('automate-test rename rollback restores the old folder, link target and prerequisite bytes',t=>{
  const root=project(t),old=project(t),legacy='.claude/skills/automate-suite',linked='.agents/skills/automate-suite',knowledge='# Team prerequisite\r\n\r\n- A synthetic owned resource exists.\r\n';
- put(old,'package.json','{"name":"playwright-pom-harness","version":"3.1.0"}');put(old,'.agents/skills/automate-suite/SKILL.md','Old harness instructions\n');
+ put(old,'package.json','{"name":"itestflow-harness","version":"3.1.0"}');put(old,'.agents/skills/automate-suite/SKILL.md','Old harness instructions\n');
  createSkillLink(join(old,'.agents/skills/automate-suite'),join(root,linked));
  for(const[file,content]of Object.entries(legacyAutomationFiles))put(root,file,content);
  put(root,`${legacy}/references/prerequisite-dictionary.md`,knowledge);
@@ -333,11 +333,11 @@ test('automate-test rename rollback restores the old folder, link target and pre
  assert(!existsSync(join(root,'.harness')));
 });
 test('commands refuse to act from a copy that is not the project installation the lockfile records',t=>{
- const root=project(t),installed=join(root,'node_modules/playwright-pom-harness');mkdirSync(installed,{recursive:true});
- assert.throws(()=>verifyInstallation(join(root,'checkout/playwright-pom-harness')),/not installed in a project/);
- put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/playwright-pom-harness':{version:'0.0.1'}}}));
- assert.throws(()=>verifyInstallation(installed),/records playwright-pom-harness 0\.0\.1/);
- put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/playwright-pom-harness':{version:VERSION}}}));
+ const root=project(t),installed=join(root,'node_modules/itestflow-harness');mkdirSync(installed,{recursive:true});
+ assert.throws(()=>verifyInstallation(join(root,'checkout/itestflow-harness')),/not installed in a project/);
+ put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/itestflow-harness':{version:'0.0.1'}}}));
+ assert.throws(()=>verifyInstallation(installed),/records itestflow-harness 0\.0\.1/);
+ put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/itestflow-harness':{version:VERSION}}}));
  assert.equal(verifyInstallation(installed),root);
 });
 test('the postinstall guard exits cleanly when dev dependencies were omitted',t=>{
@@ -345,7 +345,7 @@ test('the postinstall guard exits cleanly when dev dependencies were omitted',t=
  const result=spawnSync(process.execPath,['-e',code],{cwd:root,encoding:'utf8'});assert.equal(result.status,0,result.stderr);
 });
 test('installed links are restored after npm ci and removed by unlink; team content is kept',t=>{
- const root=project(t),installed=join(root,'node_modules/playwright-pom-harness');
+ const root=project(t),installed=join(root,'node_modules/itestflow-harness');
  for(const dir of ['.agents/skills','resources'])cpSync(join(packageRoot,dir),join(installed,dir),{recursive:true});
  for(const file of ['VERSION','package.json','scripts/legacy-skill-hashes.json','scripts/redirect-skill-hashes.json','scripts/managed-digests.json'])cpSync(join(packageRoot,file),join(installed,file));
  adoptProject({projectRoot:root,installedRoot:installed});

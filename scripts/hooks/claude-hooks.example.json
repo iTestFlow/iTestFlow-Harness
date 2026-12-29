@@ -3,7 +3,7 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "node node_modules/playwright-pom-harness/scripts/hooks/guard.mjs session-start", "timeout": 10 }
+          { "type": "command", "command": "node node_modules/itestflow-harness/scripts/hooks/guard.mjs session-start", "timeout": 10 }
         ]
       }
     ],
@@ -11,7 +11,7 @@
       {
         "matcher": "Bash|PowerShell",
         "hooks": [
-          { "type": "command", "command": "node node_modules/playwright-pom-harness/scripts/hooks/guard.mjs pre-bash", "timeout": 10 }
+          { "type": "command", "command": "node node_modules/itestflow-harness/scripts/hooks/guard.mjs pre-bash", "timeout": 10 }
         ]
       }
     ],
@@ -19,13 +19,13 @@
       {
         "matcher": "Bash|PowerShell",
         "hooks": [
-          { "type": "command", "command": "node node_modules/playwright-pom-harness/scripts/hooks/guard.mjs post-bash", "timeout": 10 }
+          { "type": "command", "command": "node node_modules/itestflow-harness/scripts/hooks/guard.mjs post-bash", "timeout": 10 }
         ]
       },
       {
         "matcher": "Edit|Write|NotebookEdit",
         "hooks": [
-          { "type": "command", "command": "node node_modules/playwright-pom-harness/scripts/hooks/guard.mjs post-edit", "timeout": 15 }
+          { "type": "command", "command": "node node_modules/itestflow-harness/scripts/hooks/guard.mjs post-edit", "timeout": 15 }
         ]
       }
     ]

@@ -1,6 +1,6 @@
 ---
 name: harness-setup
-description: "Use when installing, updating, repairing, configuring or rolling back the Playwright POM harness in a project — \"install the harness from <repository>\", \"update the harness and preserve my customizations\", \"here is my project information; configure the harness\", adding an environment, application URL, API or database target, Azure DevOps or Jira, secrets or a CI pipeline, or when the harness skills are missing."
+description: "Use when installing, updating, repairing, configuring or rolling back the iTestFlow Harness in a project — \"install the harness from <repository>\", \"update the harness and preserve my customizations\", \"here is my project information; configure the harness\", adding an environment, application URL, API or database target, Azure DevOps or Jira, secrets or a CI pipeline, or when the harness skills are missing."
 ---
 
 # Harness setup
@@ -28,11 +28,11 @@ Hard rules:
 - Never extract the archive or copy package files into the project; `setup` does
   every change and stops, before writing, on anything it cannot merge safely.
 - Never ask for, read, print or write a secret value. Add empty keys with
-  `npx --no pom-harness check --add-env-keys` and let the user fill them in.
+  `npx --no itestflow-harness check --add-env-keys` and let the user fill them in.
 - Report setup stops and conflicts as they are and ask the user; never work around
   them by deleting or overwriting project files.
 - After installation, run every command as the project's own installation:
-  `npx --no pom-harness <command>` from the project folder.
+  `npx --no itestflow-harness <command>` from the project folder.
 
 ## Boundaries
 

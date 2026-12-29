@@ -24,7 +24,7 @@ const STARTER_DEPENDENCIES = ['@playwright/test', 'playwright', '@types/node', '
 const machineLocal = file => ['.harness/state/', '.harness/runs/', '.harness/knowledge-candidates/'].some(prefix => file.startsWith(prefix))
   || file === '.harness/installation.json' || DISCOVERY_DIRS.some(dir => file === `${dir}/ROOTS.md`);
 // Restores links after npm install; it never fails the install, and does nothing without the harness.
-export const POSTINSTALL = `node -e "import('playwright-pom-harness/scripts/postinstall.mjs').catch(()=>{})"`;
+export const POSTINSTALL = `node -e "import('itestflow-harness/scripts/postinstall.mjs').catch(()=>{})"`;
 
 /** Runs the npm that launched us (or Node's bundled npm) without a shell; never npm.cmd. */
 export const defaultNpm = cwd => args => {
@@ -35,14 +35,14 @@ const git = (cwd, ...args) => spawnSync('git', args, {cwd, encoding: 'utf8', win
 
 /** The project this package is installed into, when it sits in npm's default layout. */
 export function installedProject(packageRoot = runningPackage) {
-  return basename(packageRoot) === 'playwright-pom-harness' && basename(dirname(packageRoot)) === 'node_modules' ? dirname(dirname(packageRoot)) : undefined;
+  return basename(packageRoot) === 'itestflow-harness' && basename(dirname(packageRoot)) === 'node_modules' ? dirname(dirname(packageRoot)) : undefined;
 }
 /** Commands act only as the project's own installation: npm's place for it, and the version the lockfile records. */
 export function verifyInstallation(packageRoot = runningPackage) {
   const projectRoot = installedProject(packageRoot);
-  if (!projectRoot) throw new Error('This pom-harness is not installed in a project. Run it from the project folder with "npx --no pom-harness".');
-  const lock = join(projectRoot, 'package-lock.json'), entry = existsSync(lock) ? readJsonFile(lock).packages?.['node_modules/playwright-pom-harness'] : undefined;
-  if (entry?.version !== VERSION) throw new Error(`The project lockfile records playwright-pom-harness ${entry?.version ?? 'nothing'}, not ${VERSION}; run npm ci.`);
+  if (!projectRoot) throw new Error('This itestflow-harness is not installed in a project. Run it from the project folder with "npx --no itestflow-harness".');
+  const lock = join(projectRoot, 'package-lock.json'), entry = existsSync(lock) ? readJsonFile(lock).packages?.['node_modules/itestflow-harness'] : undefined;
+  if (entry?.version !== VERSION) throw new Error(`The project lockfile records itestflow-harness ${entry?.version ?? 'nothing'}, not ${VERSION}; run npm ci.`);
   return projectRoot;
 }
 export function preconditions(projectRoot, {explicitRoot = false} = {}) {
@@ -61,23 +61,23 @@ export function preconditions(projectRoot, {explicitRoot = false} = {}) {
 }
 /** The archive this command was started from: --archive, the spec npx recorded, or one matching file in the project. */
 export function locateArchive(projectRoot, explicit, packageRoot = runningPackage) {
-  const matches = file => {try {const manifest = archiveManifest(file); return manifest.name === 'playwright-pom-harness' && manifest.version === VERSION;} catch {return false;}};
+  const matches = file => {try {const manifest = archiveManifest(file); return manifest.name === 'itestflow-harness' && manifest.version === VERSION;} catch {return false;}};
   if (explicit) {
     const file = resolve(explicit);
-    if (!existsSync(file) || !matches(file)) throw new Error(`${explicit} is not the playwright-pom-harness ${VERSION} archive. For another version run: npx --yes --package "<full path to that archive>" pom-harness setup`);
+    if (!existsSync(file) || !matches(file)) throw new Error(`${explicit} is not the itestflow-harness ${VERSION} archive. For another version run: npx --yes --package "<full path to that archive>" itestflow-harness setup`);
     return file;
   }
   // npx installs into <cache>/_npx/<hash>/node_modules and records the archive spec there; no other layout counts.
   const npxRoot = dirname(dirname(packageRoot));
   if (basename(dirname(npxRoot)) === '_npx') {
     try {
-      const spec = readJsonFile(join(npxRoot, 'package.json')).dependencies?.['playwright-pom-harness'];
+      const spec = readJsonFile(join(npxRoot, 'package.json')).dependencies?.['itestflow-harness'];
       if (spec?.startsWith('file:') && matches(resolve(npxRoot, spec.slice(5)))) return resolve(npxRoot, spec.slice(5));
     } catch {/* npx recorded no readable archive spec. */}
   }
-  const found = readdirSync(projectRoot).filter(name => /^playwright-pom-harness-.+\.tgz$/.test(name)).map(name => join(projectRoot, name)).filter(matches);
+  const found = readdirSync(projectRoot).filter(name => /^itestflow-harness-.+\.tgz$/.test(name)).map(name => join(projectRoot, name)).filter(matches);
   if (found.length === 1) return found[0];
-  throw new Error(found.length ? `Several playwright-pom-harness ${VERSION} archives are in the project folder; pass --archive <path>.` : `Cannot find the playwright-pom-harness ${VERSION} archive; pass --archive <path>.`);
+  throw new Error(found.length ? `Several itestflow-harness ${VERSION} archives are in the project folder; pass --archive <path>.` : `Cannot find the itestflow-harness ${VERSION} archive; pass --archive <path>.`);
 }
 function verifyChecksum(archive) {
   const file = `${archive}.sha256`; if (!existsSync(file)) return false;
@@ -108,7 +108,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   if (stops.length) return {status: 'STOPPED', stops, warnings};
   let file, checksum;
   try {file = locateArchive(projectRoot, archive, packageRoot); checksum = verifyChecksum(file);} catch (error) {return {status: 'STOPPED', stops: [error.message], warnings};}
-  const vendored = `.harness/vendor/playwright-pom-harness-${VERSION}.tgz`, vendorPath = join(projectRoot, vendored);
+  const vendored = `.harness/vendor/itestflow-harness-${VERSION}.tgz`, vendorPath = join(projectRoot, vendored);
   if (existsSync(vendorPath) && sha256(vendorPath) !== sha256(file)) return {status: 'STOPPED', warnings, stops: [`${vendored} already exists with different bytes; remove it only if you are sure, then rerun.`]};
   // Preflight with no writes: the new version plans its whole adoption first.
   let plan, previousVersion;
@@ -116,7 +116,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   try {
     if (existsSync(manifestPath)) readJsonFile(manifestPath);
     const consumerLock = existsSync(lockPath) ? readJsonFile(lockPath) : undefined;
-    previousVersion = consumerLock?.packages?.['node_modules/playwright-pom-harness']?.version;
+    previousVersion = consumerLock?.packages?.['node_modules/itestflow-harness']?.version;
     plan = adoptProject({projectRoot, installedRoot: packageRoot, environment, mode, dryRun: true});
   }
   catch (error) {return {status: 'STOPPED', warnings, stops: error instanceof AdoptionConflict ? error.conflicts : [error.message]};}
@@ -148,13 +148,13 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
  * Its console stays visible (browser downloads); the result comes back through the run's journal.
  */
 function defaultHandoff({projectRoot, run, environment, mode, skipBrowsers, starter, checksum, warnings, kept, download}) {
-  const cli = join(projectRoot, 'node_modules/playwright-pom-harness/scripts/cli.mjs');
+  const cli = join(projectRoot, 'node_modules/itestflow-harness/scripts/cli.mjs');
   const args = [cli, 'setup', '--configure', run, ...(environment ? ['--environment', environment] : []), ...(mode ? ['--mode', mode] : []),
     ...(skipBrowsers ? ['--skip-browsers'] : []), ...(starter ? ['--starter'] : []), ...(download ? ['--download', download] : [])];
   spawnSync(process.execPath, args, {cwd: projectRoot, stdio: 'inherit', windowsHide: true, env: {...process.env, POM_HARNESS_SETUP_NOTES: JSON.stringify({checksum, warnings, kept})}});
   const result = join(projectRoot, '.harness/state/setup', run, 'result.json');
   return existsSync(result) ? readJsonFile(result) : {status: 'FAILED', stops: ['The installed harness did not complete setup.'], journal: run,
-    recovery: ['rerun "npx --no pom-harness setup"', 'or run "npx --no pom-harness setup --restore"']};
+    recovery: ['rerun "npx --no itestflow-harness setup"', 'or run "npx --no itestflow-harness setup --restore"']};
 }
 /** Stage 2's result, kept beside its journal for the bootstrap that started it. */
 export function writeResult(projectRoot, run, result) {
@@ -174,7 +174,7 @@ export function planInstalled({projectRoot, environment, mode, packageRoot = run
 export function configureInstalled({projectRoot, run, environment, mode, skipBrowsers = false, starter = false, download, carried = {}, packageRoot = runningPackage}) {
   projectRoot = resolve(projectRoot);
   const roots = consumerRoots(projectRoot, packageRoot), journal = run ? openJournal(roots, run) : startJournal(roots, {previousVersion: null, newVersion: VERSION});
-  const recovery = ['rerun "npx --no pom-harness setup" (it is idempotent)', 'or run "npx --no pom-harness setup --restore" to return to the state before this run'];
+  const recovery = ['rerun "npx --no itestflow-harness setup" (it is idempotent)', 'or run "npx --no itestflow-harness setup --restore" to return to the state before this run'];
   let adoption;
   try {adoption = adoptProject({projectRoot, installedRoot: packageRoot, environment, mode, journal});}
   catch (error) {return {status: 'FAILED', stops: error instanceof AdoptionConflict ? error.conflicts : [error.message], recovery, journal: journal.run};}
@@ -197,7 +197,7 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
       writeFileSync(manifestPath, (JSON.stringify(manifest, null, indent) + '\n').replaceAll('\n', eol)); changed.push('package.json');
     }
     // The committed archive must stay tracked even under a broad *.tgz rule.
-    const vendored = `.harness/vendor/playwright-pom-harness-${VERSION}.tgz`, notes = [];
+    const vendored = `.harness/vendor/itestflow-harness-${VERSION}.tgz`, notes = [];
     if (git(projectRoot, 'rev-parse', '--is-inside-work-tree').status === 0 && git(projectRoot, 'check-ignore', '--no-index', '-q', vendored).status === 0) {
       if (appendLine(projectRoot, '.gitignore', '!/.harness/vendor/*.tgz', journal)) changed.push('.gitignore');
       if (git(projectRoot, 'check-ignore', '--no-index', '-q', vendored).status === 0) notes.push(`${vendored} is still git-ignored, probably because a rule ignores its folder; adjust .gitignore so it is committed.`);
@@ -205,7 +205,7 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     if (appendLine(projectRoot, '.gitattributes', '/.harness/vendor/*.tgz binary', journal)) changed.push('.gitattributes');
     // Older vendored archives and the downloaded copy move into the journal, so a restore can bring them back.
     for (const name of existsSync(join(projectRoot, '.harness/vendor')) ? readdirSync(join(projectRoot, '.harness/vendor')) : []) {
-      if (/^playwright-pom-harness-.+\.tgz$/.test(name) && `.harness/vendor/${name}` !== vendored) journal.moved(`.harness/vendor/${name}`, join(projectRoot, '.harness/vendor', name));
+      if (/^itestflow-harness-.+\.tgz$/.test(name) && `.harness/vendor/${name}` !== vendored) journal.moved(`.harness/vendor/${name}`, join(projectRoot, '.harness/vendor', name));
     }
     for (const file of download ? [download, `${download}.sha256`] : []) if (existsSync(join(projectRoot, file))) journal.moved(file, join(projectRoot, file));
     const browsers = installBrowsers(projectRoot, roots, {skip: skipBrowsers || Boolean(process.env.CI), packageRoot, journal});

@@ -80,7 +80,7 @@ for(const host of ['.agents','.claude'])for(const kind of ['older installation',
  if(kind==='ordinary directory')put(root,`${rel}/SKILL.md`,'Consumer skill\n');
  else {
   if(kind==='older installation') {
-   put(previous,'package.json',JSON.stringify({name:'playwright-pom-harness',version:'0.0.1'}));
+   put(previous,'package.json',JSON.stringify({name:'itestflow-harness',version:'0.0.1'}));
    put(previous,'.agents/skills/test-data/SKILL.md','Previous harness skill\n');
   }
   createSkillLink(target,link);
@@ -161,13 +161,13 @@ test('invalid configuration is an error; Azure DevOps waits for its credential b
  assert.match(check(root).errors.join(' '),/\.harness configuration is invalid/);
 });
 test('the vendored archive must exist, match the lockfile and stay tracked',t=>{
- const root=project(t),archive='.harness/vendor/playwright-pom-harness-0.0.1.tgz';
- put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'playwright-pom-harness':`file:${archive}`}}));
+ const root=project(t),archive='.harness/vendor/itestflow-harness-0.0.1.tgz';
+ put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'itestflow-harness':`file:${archive}`}}));
  assert.match(check(root).errors.join(' '),/is missing; teammates and CI cannot install the harness/);
  put(root,archive,'synthetic archive bytes');
- put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/playwright-pom-harness':{version:'0.0.1',integrity:'sha512-other'}}}));
+ put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/itestflow-harness':{version:'0.0.1',integrity:'sha512-other'}}}));
  assert.match(check(root).errors.join(' '),/differs from the integrity recorded in package-lock\.json/);
- put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/playwright-pom-harness':{version:'0.0.1'}}}));
+ put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/itestflow-harness':{version:'0.0.1'}}}));
  assert.equal(git(root,'init','-q').status,0);put(root,'.gitignore','*.tgz\n');
  assert.match(check(root).errors.join(' '),/is git-ignored/);
  put(root,'.gitignore','*.tgz\n!/.harness/vendor/*.tgz\n');
@@ -176,8 +176,8 @@ test('the vendored archive must exist, match the lockfile and stay tracked',t=>{
  assert.deepEqual(tracked.errors,[]);assert(!tracked.notes.some(note=>note.includes('is not committed yet')));
 });
 test('an archive exception cannot reopen an ignored harness parent; checking preserves team rules and tracked files',t=>{
- const root=project(t),archive='.harness/vendor/playwright-pom-harness-0.0.1.tgz',tracked='.harness/state/team-history.json';
- put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'playwright-pom-harness':`file:${archive}`}}));
+ const root=project(t),archive='.harness/vendor/itestflow-harness-0.0.1.tgz',tracked='.harness/state/team-history.json';
+ put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'itestflow-harness':`file:${archive}`}}));
  put(root,archive,'synthetic archive bytes');put(root,tracked,'{"reviewed":true}\n');
  assert.equal(git(root,'init','-q').status,0);assert.equal(git(root,'add',tracked).status,0);
  for(const trackedArchive of [false,true]) {
@@ -195,7 +195,7 @@ test('an archive exception cannot reopen an ignored harness parent; checking pre
 });
 test('an installation without npm-shrinkwrap.json reports the gap instead of failing',t=>{
  // npm 12 packs without the shrinkwrap; the drift comparison then has nothing to compare against.
- const root=project(t),installed=join(root,'packed-without-lock');put(installed,'package.json',JSON.stringify({name:'playwright-pom-harness',version:'0.0.1'}));
+ const root=project(t),installed=join(root,'packed-without-lock');put(installed,'package.json',JSON.stringify({name:'itestflow-harness',version:'0.0.1'}));
  put(root,'package-lock.json',JSON.stringify({packages:{'':{},'node_modules/synthetic':{version:'1.0.0'}}}));
  const result=runCheck({projectRoot:root,packageRoot:installed});
  assert.deepEqual(result.errors,[]);assert.match(result.notes.join(' '),/no npm-shrinkwrap\.json, so its dependency versions were not compared/);

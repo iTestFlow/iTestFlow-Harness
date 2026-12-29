@@ -137,14 +137,14 @@ consumer data; start from the [draft template](../.agents/skills/bug-report/asse
 which deliberately contains unresolved empty values.
 
 ```text
-npx --no pom-harness bug-report prepare <report> --input <input.json>
-npx --no pom-harness bug-report show <report>
-npx --no pom-harness bug-report edit <report> --input <revision.json>
-npx --no pom-harness bug-report discover <report> --input <search.json>
-npx --no pom-harness bug-report preview <report> --format compact
-npx --no pom-harness bug-report approve <report> --preview <fingerprint>
-npx --no pom-harness bug-report file <report> --approved <fingerprint> --execute
-npx --no pom-harness bug-report reconcile <report> [--input <confirmed-id.json>]
+npx --no itestflow-harness bug-report prepare <report> --input <input.json>
+npx --no itestflow-harness bug-report show <report>
+npx --no itestflow-harness bug-report edit <report> --input <revision.json>
+npx --no itestflow-harness bug-report discover <report> --input <search.json>
+npx --no itestflow-harness bug-report preview <report> --format compact
+npx --no itestflow-harness bug-report approve <report> --preview <fingerprint>
+npx --no itestflow-harness bug-report file <report> --approved <fingerprint> --execute
+npx --no itestflow-harness bug-report reconcile <report> [--input <confirmed-id.json>]
 ```
 
 During the normal review, use `discover` with one or two groups of up to four
@@ -261,14 +261,14 @@ never changes test verdicts, assertions, generation repair counts or green runs.
 For an existing execution defect, retain its native identity and evidence:
 
 ```text
-npx --no pom-harness bug-report from-execution <report> --execution <execution-id> --fingerprint <defect-fingerprint>
+npx --no itestflow-harness bug-report from-execution <report> --execution <execution-id> --fingerprint <defect-fingerprint>
 ```
 
 Prepare screenshot annotation from its source-bound specification:
 
 ```text
-npx --no pom-harness bug-report annotate <report> --input <annotation.json>
-npx --no pom-harness bug-report review-annotation <report> --input <visual-review.json>
+npx --no itestflow-harness bug-report annotate <report> --input <annotation.json>
+npx --no itestflow-harness bug-report review-annotation <report> --input <visual-review.json>
 ```
 
 `show` returns the current `head`. An edit input supplies that exact head and a

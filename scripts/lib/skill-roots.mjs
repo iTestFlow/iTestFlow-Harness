@@ -68,12 +68,13 @@ export function discoveryEntry(path) {
   }
   return {kind:found.isDirectory()?'directory':'file'};
 }
-/** A live link to a skill inside some playwright-pom-harness copy: a previous version, a moved project or a sibling clone. */
+/** A live link to a skill inside some itestflow-harness copy: a previous version, a moved project or a sibling clone. */
 export function harnessSkillTarget(entry,name) {
   if(entry.kind!=='link' || !entry.live)return false;
   const skill=realpathSync(entry.target);
   if(!sameName(basename(skill),name) || !existsSync(join(skill,'SKILL.md')))return false;
-  try {return JSON.parse(readFileSync(join(skill,'..','..','..','package.json'),'utf8')).name==='playwright-pom-harness';} catch {return false;}
+  if(basename(dirname(skill))!=='skills' || basename(dirname(dirname(skill)))!=='.agents')return false;
+  try {return ['itestflow-harness','playwright-pom-harness'].includes(JSON.parse(readFileSync(join(skill,'..','..','..','package.json'),'utf8')).name);} catch {return false;}
 }
 /** A junction on Windows (absolute by nature); elsewhere a relative symlink, so a moved project keeps working. */
 export function createSkillLink(source,path) {
