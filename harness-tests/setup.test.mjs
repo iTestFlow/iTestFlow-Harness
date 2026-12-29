@@ -168,10 +168,51 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
 
 });
 
+function catalogArchive(root){
+ const names=readdirSync(join(packageRoot,'.agents/skills')).filter(n=>existsSync(join(packageRoot,'.agents/skills',n,'SKILL.md')));
+ return archive(join(root,archiveName),undefined,Object.fromEntries(names.map(n=>['.agents/skills/'+n+'/SKILL.md',n])));
+}
+
+test('archive catalog missing from the verified repeat archive stops before npm or journal writes',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const runs=join(root,'.harness/state/setup'),before=readdirSync(runs),npm=npmStub(root);
+ const result=setup(root,{archive:join(root,'.harness/vendor',archiveName),npm});
+ assert.equal(result.status,'STOPPED');assert.match(result.stops[0],/catalog/);
+ assert.deepEqual(npm.calls,[]);assert.deepEqual(readdirSync(runs),before);
+});
+
+for(const mode of ['clean partial','clean absent','clean complete','incomplete skill'])
+test('archive catalog restores required coverage: '+mode,t=>{
+ const root=project(t);catalogArchive(root);assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root),file=join(root,'.harness/links.json'),record=JSON.parse(readFileSync(file));
+ const rel=(mode==='incomplete skill'?'.claude':'.agents')+'/skills/test-data';
+ unlinkHarness(root,packageRoot);
+ if(mode==='incomplete skill'){
+  restoreLinks(root,installed);removeSkillLink(join(root,rel));rmSync(join(installed,'.agents/skills/test-data/SKILL.md'));
+ }else rmSync(join(root,'node_modules'),{recursive:true});
+ if(mode==='clean absent')rmSync(file);
+ else{
+  record.team='retain';if(mode!=='clean complete')record.links=record.links.filter(path=>path!==rel);
+  writeFileSync(file,JSON.stringify(record));
+ }
+ const options={archive:join(root,'.harness/vendor',archiveName),handoff:({run})=>configureInstalled({projectRoot:root,packageRoot:installedFixture(root),run,skipBrowsers:true})};
+ assert.equal(setup(root,{...options,dryRun:true}).status,'PLANNED');
+ const result=setup(root,options);assert.equal(result.status,'DONE',JSON.stringify(result.stops));
+ assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+ const restore=()=>restoreLastRun(root,{packageRoot:installed,npm:args=>{
+  const response=npmStub(root)(args);if(existsSync(file))restoreLinks(root,installed);return response;
+ }});
+ const restored=restore();assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
+ const after=JSON.parse(readFileSync(file));assert.equal(after.links.length,50);
+ if(mode!=='clean absent')assert.equal(after.team,'retain');
+ for(const path of after.links)assert.equal(realpathSync(join(root,path)),join(installed,'.agents/skills',path.split('/').pop()));
+ assert.equal(restore().status,'STOPPED');
+});
+
 for(const repeat of [false,true])
 for(const [mode,dir] of [['absent','.agents'],['partial','.agents'],['missing','.agents'],['missing','.claude']])
 test('registration repair survives restore and retry: '+(repeat?'archive ':'installed ')+mode+' '+dir,t=>{
- const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const root=project(t);catalogArchive(root);assert.equal(setup(root).status,'DONE');
  const installed=installedFixture(root);unlinkHarness(root,packageRoot);restoreLinks(root,installed);
  const file=join(root,'.harness/links.json'),record=JSON.parse(readFileSync(file)),rel=dir+'/skills/test-data';
  if(mode==='absent')rmSync(file);
@@ -607,12 +648,12 @@ for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package
 });
 for(const phase of ['install','ci'])for(const current of [false,true])
 test('pending npm '+phase+' conflict protects '+(current?'installed':'fresh')+' recovery until restored',t=>{
- const root=project(t);archive(join(root,archiveName));put(root,'package.json','{"name":"consumer"}');
+ const root=project(t);catalogArchive(root);put(root,'package.json','{"name":"consumer"}');
  let installed;
  if(current){
   assert.equal(setup(root).status,'DONE');installed=installedFixture(root);
   unlinkHarness(root,packageRoot);restoreLinks(root,installed);
-  if(!existsSync(join(root,archiveName)))archive(join(root,archiveName));
+  if(!existsSync(join(root,archiveName)))catalogArchive(root);
  }
  const file=join(root,'package.json'),original=readFileSync(file),stub=npmStub(root);
  const failed=setup(root,{npm:args=>{

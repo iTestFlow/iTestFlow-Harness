@@ -119,7 +119,7 @@ function managedHook(current = '', legacy = false) {
   return hooks.length ? current.replace(oldHook, POSTINSTALL) : current ? POSTINSTALL + ' && ' + current : POSTINSTALL;
 }
 
-function previousInstall(roots, manifest, lock) {
+function previousInstall(roots, manifest, lock, targetArchive) {
   const prior = [];
   for (const name of [LEGACY, CURRENT]) {
     const spec = manifest.devDependencies?.[name], entry = lock?.packages?.['node_modules/' + name];
@@ -134,7 +134,12 @@ function previousInstall(roots, manifest, lock) {
         || (root && root.devDependencies?.[name] !== spec)) conflict();
     const archive = consumerPath(roots, spec.slice(5));
     if (!existsSync(archive) || integrity(archive) !== entry.integrity) conflict();
-    const pkg = archiveManifest(archive);
+    // Preflight already compared the target bytes. A clean checkout or interrupted
+    // install may have no usable local catalog, so capture it from that exact archive.
+    const packaged = !prior.length && name === CURRENT && spec.slice(5) === targetArchive ? new Set() : undefined;
+    const pkg = archiveManifest(archive, packaged);
+    if (packaged && pkg.version !== VERSION) conflict();
+    if (packaged && !packaged.size) throw new Error('Missing skill catalog. Restore the complete verified archive and matching lockfile before setup.');
     if (pkg.name !== name || pkg.version !== entry.version || !/^\d+\.\d+\.\d+$/.test(pkg.version)) conflict();
     if (existsSync(installed)) {
       if (relative(realpathSync(installed), installed)) conflict();
@@ -144,7 +149,8 @@ function previousInstall(roots, manifest, lock) {
     const runtime = ['@playwright/test', 'playwright', 'allure', 'allure-playwright', 'allure-js-commons']
       .filter(dep => (manifest.devDependencies?.[dep] || manifest.dependencies?.[dep]) && lock.packages['node_modules/' + dep]?.version);
     const catalog = join(dirname(installed), '.agents/skills');
-    const skills = existsSync(catalog) ? readdirSync(catalog).filter(skill => existsSync(join(catalog, skill, 'SKILL.md'))) : [];
+    const skills = packaged ? [...packaged].sort() : existsSync(catalog)
+      ? readdirSync(catalog).filter(skill => existsSync(join(catalog, skill, 'SKILL.md'))) : [];
     prior.push({name, version: pkg.version, archive: spec.slice(5), runtime, skills});
   }
   if (prior.length > 1) {
@@ -188,7 +194,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     const roots = consumerRoots(projectRoot, packageRoot);
     for (const path of ['package-lock.json', vendored, 'node_modules']) setupPath(roots, path);
     pendingMigration(roots);
-    prior = previousInstall(roots, manifest, lock);
+    prior = previousInstall(roots, manifest, lock, vendored);
     starter = !prior.length && !hasPlaywrightFramework(projectRoot);
     checkSetupPaths(roots, starter);
     hook = managedHook(manifest.scripts?.postinstall, prior[0]?.name === LEGACY);
