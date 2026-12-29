@@ -2,7 +2,7 @@ import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync,realpathSync
 import {join,dirname,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {consumerRoots,consumerPath,packageRoot} from './consumer-paths.mjs';
+import {consumerRoots,consumerPath,setupPath,packageRoot} from './consumer-paths.mjs';
 import {discoveryEntry,harnessSkillTarget,createSkillLink,removeSkillLink} from './skill-roots.mjs';
 import {identifier,readJson,validateConfiguration} from './project-config.mjs';
 import {secretFindings} from './package-validation.mjs';
@@ -242,10 +242,11 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
   for(const resource of ['Queries','apisCollections'])if(!existsSync(consumerPath(roots,`resources/${resource}/README.md`)))planFile(`resources/${resource}/README.md`,readFileSync(join(roots.packageRoot,`resources/${resource}/README.md`)));
   planFile('.harness/installation.json',JSON.stringify({packageVersion,migrated},null,2)+'\n',{merge:true});
   if(conflicts.length)throw new AdoptionConflict(conflicts);
+  for(const action of actions)setupPath(roots,action.file);
 
   if(!dryRun) {
     for(const action of actions) {
-      const current=consumerPath(roots,action.file);
+      const current=setupPath(roots,action.file);
       if(current!==action.target || (action.kind==='replace' && digest(readFileSync(current))!==action.before))throw new Error('Consumer changed after adoption planning; rerun the plan.');
       journal?.file?.(action.file,action.kind==='replace'?readFileSync(current):null,action.bytes);
       mkdirSync(dirname(current),{recursive:true});writeFileSync(current,action.bytes,{flag:action.kind==='create'?'wx':'w'});

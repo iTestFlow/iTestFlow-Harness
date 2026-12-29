@@ -318,6 +318,18 @@ test('an earlier released block is replaced in place; an edited block stops adop
  const edited=project(t);put(edited,'CLAUDE.md',releasedBlock.replace('derive-only.','derive-only. Team addition.'));
  assert.throws(()=>adopt(edited),/edited harness instruction block in CLAUDE\.md/);assert(!existsSync(join(edited,'AGENTS.md')));
 });
+test('linked instructions are preserved on a no-op and refused before a managed rewrite',t=>{
+ const root=project(t),target=join(root,'docs/team.md');
+ put(root,'docs/team.md',releasedBlock);symlinkSync(target,join(root,'AGENTS.md'),'file');
+ for(const dryRun of [true,false]){
+  assert.throws(()=>adoptProject({projectRoot:root,dryRun}),/linked setup path AGENTS\.md/);
+  assert.equal(readFileSync(target,'utf8'),releasedBlock);assert(!existsSync(join(root,'.harness')));
+ }
+ writeFileSync(target,INSTRUCTION_BLOCK);
+ assert(!adopt(root).changes.some(change=>change.file==='AGENTS.md'));
+ assert.equal(readFileSync(target,'utf8'),INSTRUCTION_BLOCK);
+});
+
 test('a pre-release 3.1.0 block is replaced in place by the block with the branch rule',t=>{
  const root=project(t);put(root,'CLAUDE.md',`Team rules\n\n${prerelease310Block}\n`);adopt(root);
  const claude=readFileSync(join(root,'CLAUDE.md'),'utf8');

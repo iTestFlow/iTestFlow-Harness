@@ -217,6 +217,55 @@ test('a recorded path cannot authorize repair or unlink of a foreign dangling li
  assert.equal(realpathSync(path),join(installed,rel));
 });
 
+test('setup preflights linked attributes and starter destinations before npm or managed writes',t=>{
+ for(const file of ['.gitattributes','src/utils']){
+  const root=project(t),outside=project(t),npm=npmStub(root);archive(join(root,archiveName));
+  put(outside,'team','keep');
+  if(file==='.gitattributes')symlinkSync(join(outside,'team'),join(root,file),'file');
+  else createSkillLink(outside,join(root,file));
+  for(const dryRun of [true,false]){
+   const result=setup(root,{npm,dryRun});assert.equal(result.status,'STOPPED');
+   assert(result.stops.some(message=>message.includes(file)),JSON.stringify(result.stops));
+  }
+  assert.equal(configureInstalled({projectRoot:root,packageRoot,starter:true,skipBrowsers:true}).status,'STOPPED');
+  assert.deepEqual(npm.calls,[]);assert(!existsSync(join(root,'.harness')));assert(!existsSync(join(root,'package.json')));
+  assert.deepEqual(readdirSync(outside),['team']);assert.equal(readFileSync(join(outside,'team'),'utf8'),'keep');
+ }
+});
+
+test('restore stops before a v3.1.0 hook can replace a preserved foreign retired junction',t=>{
+ const root=project(t),name='playwright-pom-harness',version='3.1.0',path='.harness/vendor/'+name+'-'+version+'.tgz';
+ const old=archive(join(root,path),{name,version}),spec='file:'+path;
+ put(root,'package.json',JSON.stringify({scripts:{postinstall:POSTINSTALL.replace('itestflow-harness',name)},devDependencies:{[name]:spec}}));
+ put(root,'package-lock.json',JSON.stringify({packages:{['node_modules/'+name]:{version,resolved:spec,integrity:integrity(old)}}}));
+ const links=['.agents/skills/automate-suite','.claude/skills/automate-suite'],source=join(root,'node_modules',name,links[0]);
+ put(root,'node_modules/'+name+'/package.json',JSON.stringify({name,version}));put(source,'SKILL.md','old');
+ put(root,'.harness/links.json',JSON.stringify({version:1,links}));
+ const foreign=join(root,'team/automate-suite'),link=join(root,links[0]);
+ mkdirSync(foreign,{recursive:true});createSkillLink(foreign,link);rmSync(foreign,{recursive:true});
+ createSkillLink(source,join(root,links[1]));
+ archive(join(root,archiveName));const applied=setup(root);assert.equal(applied.status,'DONE',JSON.stringify(applied.stops));
+ assert.equal(discoveryEntry(link).target,foreign);
+ let calls=0;
+ const npm=()=>{
+  calls++;installShim(root,name);
+  // The released hook replaces every recorded dangling link.
+  for(const rel of links){
+   const target=join(root,rel),entry=discoveryEntry(target);
+   if(entry.kind==='link'&&!entry.live)removeSkillLink(target);
+   if(!existsSync(target))createSkillLink(source,target);
+  }
+  return {status:0};
+ };
+ const failed=restoreLastRun(root,{packageRoot,npm});
+ assert.equal(failed.status,'FAILED');assert(failed.stops[0].includes(links[0]),failed.stops[0]);
+ assert.equal(calls,0);assert.equal(discoveryEntry(link).target,foreign);
+ assert(existsSync(join(root,'.harness/state/setup',applied.journal,'journal.json')));
+ mkdirSync(foreign);removeSkillLink(link);createSkillLink(source,link);
+ const retry=restoreLastRun(root,{packageRoot,npm});assert.equal(retry.status,'RESTORED',JSON.stringify(retry.stops));
+ assert.equal(calls,1);for(const rel of links)assert.equal(realpathSync(join(root,rel)),realpathSync(source));
+});
+
 test('restore never falls through to an older run and preserves the first installation',t=>{
  const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
  const result=configureInstalled({projectRoot:root,packageRoot,skipBrowsers:true});

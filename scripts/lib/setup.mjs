@@ -1,7 +1,7 @@
 import {existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, readdirSync, realpathSync, rmSync} from 'node:fs';
 import {join, dirname, basename, resolve, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {packageRoot as runningPackage, consumerRoots, consumerPath} from './consumer-paths.mjs';
+import {packageRoot as runningPackage, consumerRoots, consumerPath, setupPath} from './consumer-paths.mjs';
 import {adoptProject, AdoptionConflict, LINKS_FILE, DISCOVERY_DIRS, isPointer, rootsPointer} from './adoption.mjs';
 import {discoveryEntry, harnessSkillTarget, createSkillLink, removeSkillLink} from './skill-roots.mjs';
 import {archiveManifest, sha256, integrity} from './archive.mjs';
@@ -179,17 +179,17 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   const vendored = `.harness/vendor/itestflow-harness-${VERSION}.tgz`, vendorPath = join(projectRoot, vendored);
   if (existsSync(vendorPath) && sha256(vendorPath) !== sha256(file)) return {status: 'STOPPED', warnings, stops: [`${vendored} already exists with different bytes; remove it only if you are sure, then rerun.`]};
   // Preflight with no writes: the new version plans its whole adoption first.
-  let plan, manifest, prior, hook, lock;
+  let plan, manifest, prior, hook, lock, starter;
   const manifestPath = join(projectRoot, 'package.json'), lockPath = join(projectRoot, 'package-lock.json');
   try {
     manifest = existsSync(manifestPath) ? readJsonFile(manifestPath) : {};
     lock = existsSync(lockPath) ? readJsonFile(lockPath) : undefined;
     const roots = consumerRoots(projectRoot, packageRoot);
-    for (const path of ['package.json', 'package-lock.json', vendored, 'node_modules']) {
-      if (relative(consumerPath(roots, path), join(roots.projectRoot, path))) throw new Error('Review linked setup path: ' + path);
-    }
+    for (const path of ['package-lock.json', vendored, 'node_modules']) setupPath(roots, path);
     pendingMigration(roots);
     prior = previousInstall(roots, manifest, lock);
+    starter = !prior.length && !hasPlaywrightFramework(projectRoot);
+    checkSetupPaths(roots, starter);
     hook = managedHook(manifest.scripts?.postinstall, prior[0]?.name === LEGACY);
     plan = adoptProject({projectRoot, installedRoot: packageRoot, environment, mode, dryRun: true, plannedRoot: join(roots.projectRoot, 'node_modules', CURRENT)});
   }
@@ -206,9 +206,9 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     ...plan.links.map(link => link.kind + ' ' + link.path),
   ];
   if (dryRun) return {status: 'PLANNED', version: VERSION, previousPackage, previousVersion, migration, archive: file, checksum, warnings,
-    changes: [...files, ...plan.changes.map(change => change.file)], links: summarizeLinks(plan.links), reports, starter: !prior.length && !hasPlaywrightFramework(projectRoot)};
+    changes: [...files, ...plan.changes.map(change => change.file)], links: summarizeLinks(plan.links), reports, starter};
   const roots = consumerRoots(projectRoot, packageRoot);
-  const starter = !prior.length && !hasPlaywrightFramework(projectRoot), dependencies = starter ? starterDependencies(packageRoot, projectRoot) : {install: [], kept: []};
+  const dependencies = starter ? starterDependencies(packageRoot, projectRoot) : {install: [], kept: []};
   let journal = startJournal(roots, {migrating: legacy, previousPackage, previousVersion: previousVersion ?? null, newVersion: VERSION, starter, files, migration, prior});
   for (const path of ['package.json', 'package-lock.json']) journal.file(path, existsSync(join(projectRoot, path)) ? readFileSync(join(projectRoot, path)) : null);
   journal.modules(existsSync(join(projectRoot, 'node_modules')));
@@ -288,13 +288,14 @@ function defaultHandoff({projectRoot, run, environment, mode, skipBrowsers, star
 }
 /** Stage 2's result, kept beside its journal for the bootstrap that started it. */
 export function writeResult(projectRoot, run, result) {
-  writeFileSync(join(projectRoot, '.harness/state/setup', run, 'result.json'), JSON.stringify(result, null, 2) + '\n');
+  writeFileSync(setupPath(consumerRoots(projectRoot), '.harness/state/setup/' + run + '/result.json'), JSON.stringify(result, null, 2) + '\n');
   return result;
 }
 
 /** The installed copy's preview of a repair or new environment: the adoption plan, nothing written. */
 export function planInstalled({projectRoot, environment, mode, packageRoot = runningPackage}) {
   try {
+    checkSetupPaths(consumerRoots(projectRoot, packageRoot), false);
     const plan = adoptProject({projectRoot: resolve(projectRoot), installedRoot: packageRoot, environment, mode, dryRun: true});
     return {status: 'PLANNED', version: VERSION, changes: plan.changes.map(change => change.file), links: summarizeLinks(plan.links), reports: plan.reports};
   } catch (error) {return {status: 'STOPPED', stops: error instanceof AdoptionConflict ? error.conflicts : [error.message]};}
@@ -305,6 +306,11 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
   projectRoot = resolve(projectRoot);
   const roots = consumerRoots(projectRoot, packageRoot);
   const repair = !run && installedProject(packageRoot) === roots.projectRoot;
+  try {checkSetupPaths(roots, starter);}
+  catch (error) {
+    if (!run) return {status: 'STOPPED', stops: [error.message]};
+    return {status: 'FAILED', stops: [error.message], journal: run, recovery: ['Run setup --restore from the verified target archive.']};
+  }
   let prior;
   if (!run) {
     try {
@@ -327,13 +333,14 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     const seeded = [];
     if (starter) {
       for (const [file, source] of [...STARTER_FILES.map(file => [file, join(packageRoot, 'examples', file)]), ['.env.example', join(packageRoot, '.env.example')], ['README.md', join(packageRoot, 'examples/README.runbook.md')]]) {
-        const target = join(projectRoot, file); if (existsSync(target)) continue;
+        if (existsSync(join(projectRoot, file))) continue;
+        const target = setupPath(roots, file);
         journal.file(file, null, readFileSync(source)); mkdirSync(dirname(target), {recursive: true}); copyFileSync(source, target); journal.checkpoint(file); seeded.push(file);
       }
     }
     const changed = [...adoption.changes.map(change => change.file).filter(file => !machineLocal(file)), ...seeded];
     // Teammates: npm install restores the links through a guarded postinstall.
-    const manifestPath = join(projectRoot, 'package.json'), manifestText = readFileSync(manifestPath, 'utf8'), manifest = JSON.parse(manifestText);
+    const manifestPath = setupPath(roots, 'package.json'), manifestText = readFileSync(manifestPath, 'utf8'), manifest = JSON.parse(manifestText);
     const current = manifest.scripts?.postinstall;
     const hook = managedHook(current, journal.record.previousPackage === LEGACY);
     if (current !== hook) {
@@ -346,10 +353,10 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     // The committed archive must stay tracked even under a broad *.tgz rule.
     const vendored = `.harness/vendor/itestflow-harness-${VERSION}.tgz`, notes = [];
     if (git(projectRoot, 'rev-parse', '--is-inside-work-tree').status === 0 && git(projectRoot, 'check-ignore', '--no-index', '-q', vendored).status === 0) {
-      if (appendLine(projectRoot, '.gitignore', '!/.harness/vendor/*.tgz', journal)) changed.push('.gitignore');
+      if (appendLine(roots, '.gitignore', '!/.harness/vendor/*.tgz', journal)) changed.push('.gitignore');
       if (git(projectRoot, 'check-ignore', '--no-index', '-q', vendored).status === 0) notes.push(`${vendored} is still git-ignored, probably because a rule ignores its folder; adjust .gitignore so it is committed.`);
     }
-    if (appendLine(projectRoot, '.gitattributes', '/.harness/vendor/*.tgz binary', journal)) changed.push('.gitattributes');
+    if (appendLine(roots, '.gitattributes', VENDOR_RULE, journal)) changed.push('.gitattributes');
     // Only retire a previously verified same-name archive. Keep older identities and unrelated files.
     const old = journal.record.prior?.find(item => item.name === CURRENT);
     if (old && old.archive === `.harness/vendor/itestflow-harness-${old.version}.tgz` && old.archive !== vendored) journal.moved(old.archive, join(projectRoot, old.archive));
@@ -371,9 +378,24 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
       checksum: carried.checksum ?? false, upgradeActions: upgradeActions(previousVersion, VERSION, join(packageRoot, 'CHANGELOG.md')), next: nextSteps(starter)};
   } catch (error) {return {status: 'FAILED', stops: [error.message], recovery, journal: journal.run};}
 }
-function appendLine(projectRoot, file, line, journal) {
-  const path = join(projectRoot, file), text = existsSync(path) ? readFileSync(path, 'utf8') : '';
+const VENDOR_RULE = '/.harness/vendor/*.tgz binary';
+function checkSetupPaths(roots, starter) {
+  for (const file of ['package.json', '.harness/state/setup/browsers.json']) setupPath(roots, file);
+  appendLine(roots, '.gitattributes', VENDOR_RULE); // Preflight only, no journal.
+  const ignore = consumerPath(roots, '.gitignore');
+  if (relative(ignore, join(roots.projectRoot, '.gitignore')) &&
+      git(roots.projectRoot, 'check-ignore', '--no-index', '-q', `.harness/vendor/itestflow-harness-${VERSION}.tgz`).status === 0)
+    appendLine(roots, '.gitignore', '!/.harness/vendor/*.tgz');
+  if (starter) for (const file of [...STARTER_FILES, '.env.example', 'README.md'])
+    if (!existsSync(join(roots.projectRoot, file))) setupPath(roots, file);
+}
+function appendLine(roots, file, line, journal) {
+  let path;
+  try {path = consumerPath(roots, file);} catch {throw new Error('Review linked setup path ' + file + ' before retrying.');}
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
   if (text.split(/\r?\n/).includes(line)) return false;
+  setupPath(roots, file);
+  if (!journal) return false;
   const next = `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`;
   journal.file(file, existsSync(path) ? Buffer.from(text) : null, next);
   writeFileSync(path, next); journal.checkpoint(file); return true;
@@ -391,7 +413,7 @@ function installBrowsers(projectRoot, roots, {skip, packageRoot, journal}) {
     const projectCli = join(projectRoot, 'node_modules/@playwright/test/cli.js');
     status.project = existsSync(projectCli) ? run(projectCli) : 'not installed';
   }
-  const file = consumerPath(roots, '.harness/state/setup/browsers.json'); mkdirSync(dirname(file), {recursive: true});
+  const file = setupPath(roots, '.harness/state/setup/browsers.json'); mkdirSync(dirname(file), {recursive: true});
   const previous = existsSync(file) ? readJsonFile(file) : {};
   // A skipped run keeps an earlier successful download on record.
   const next = JSON.stringify({...previous, ...Object.fromEntries(Object.entries(status).filter(([, value]) => value !== 'skipped'))}, null, 2) + '\n';
@@ -458,7 +480,7 @@ export function restoreLinks(projectRoot = process.cwd(), packageRoot = runningP
     return {restored, problems};
   }
   for (const file of files) {
-    const target = consumerPath(roots, file), expected = rootsPointer(roots, dirname(file));
+    const target = setupPath(roots, file), expected = rootsPointer(roots, dirname(file));
     if (!existsSync(target) || (isPointer(readFileSync(target, 'utf8')) && readFileSync(target, 'utf8') !== expected)) {mkdirSync(dirname(target), {recursive: true}); writeFileSync(target, expected); restored.push(file);}
     else if (!isPointer(readFileSync(target, 'utf8'))) problems.push(file);
   }
@@ -475,7 +497,7 @@ export function unlinkHarness(projectRoot, packageRoot = runningPackage) {
     else if (entry.kind !== 'missing') kept.push(rel);
   }
   for (const file of files) {
-    const target = consumerPath(roots, file);
+    const target = setupPath(roots, file);
     if (existsSync(target) && isPointer(readFileSync(target, 'utf8'))) {rmSync(target); removed.push(file);}
   }
   return {removed, kept};
@@ -540,7 +562,26 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
           || report.errors.length) throw new Error('Previous required skills or configuration are not ready. Review ' + bin + ' check.');
     }
   };
-  try {return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm, verify})};}
+  const reinstall = args => {
+    // Old postinstall versions replace any dangling link in their record,
+    // even a retired skill deliberately left outside the migration journal.
+    if (previousPackage) {
+      const record = setupPath(roots, LINKS_FILE);
+      if (existsSync(record)) {
+        const {links, files = []} = managedPaths(roots, record);
+        for (const rel of links) {
+          const entry = discoveryEntry(join(roots.projectRoot, rel));
+          if (entry.kind === 'missing') continue;
+          const expected = join(roots.projectRoot, 'node_modules', previousPackage, '.agents/skills', basename(rel));
+          if (entry.kind !== 'link' || relative(expected, entry.target))
+            throw new Error('Review ' + rel + ' before npm ci. Move the foreign entry aside or restore its previous managed target.');
+        }
+        for (const file of files) setupPath(roots, file);
+      }
+    }
+    return npm(args);
+  };
+  try {return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm: reinstall, verify})};}
   catch (error) {return {status: 'FAILED', ...details, stops: [error.message],
     recovery: [...(journal.record.npmPhase === 'install' ? ['Interrupted npm install. Back up later edits, reconcile package.json and package-lock.json with their pre-run journal blobs, then retry.'] : []),
       'Keep .harness/state/setup/' + journal.run + '. Resolve the conflict and retry setup --restore from the verified target archive.']};}
