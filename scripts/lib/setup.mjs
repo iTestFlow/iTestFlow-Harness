@@ -454,6 +454,13 @@ function managedPaths(roots, record) {
   return data;
 }
 
+// A linked pointer belongs to the consumer. Preserve it without following
+// its target, and let the other host finish repair or unlink.
+function pointerPath(roots, file, kept) {
+  try {return setupPath(roots, file);}
+  catch {kept.push(file); return undefined;}
+}
+
 /** Recreates the managed links and pointers after npm install, from the committed record only. */
 export function restoreLinks(projectRoot = process.cwd(), packageRoot = runningPackage, configuring = false) {
   const roots = consumerRoots(projectRoot, packageRoot);
@@ -480,7 +487,9 @@ export function restoreLinks(projectRoot = process.cwd(), packageRoot = runningP
     return {restored, problems};
   }
   for (const file of files) {
-    const target = setupPath(roots, file), expected = rootsPointer(roots, dirname(file));
+    const target = pointerPath(roots, file, problems);
+    if (!target) continue;
+    const expected = rootsPointer(roots, dirname(file));
     if (!existsSync(target) || (isPointer(readFileSync(target, 'utf8')) && readFileSync(target, 'utf8') !== expected)) {mkdirSync(dirname(target), {recursive: true}); writeFileSync(target, expected); restored.push(file);}
     else if (!isPointer(readFileSync(target, 'utf8'))) problems.push(file);
   }
@@ -497,7 +506,8 @@ export function unlinkHarness(projectRoot, packageRoot = runningPackage) {
     else if (entry.kind !== 'missing') kept.push(rel);
   }
   for (const file of files) {
-    const target = setupPath(roots, file);
+    const target = pointerPath(roots, file, kept);
+    if (!target) continue;
     if (existsSync(target) && isPointer(readFileSync(target, 'utf8'))) {rmSync(target); removed.push(file);}
   }
   return {removed, kept};

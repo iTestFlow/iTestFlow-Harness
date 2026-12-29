@@ -631,6 +631,28 @@ test('the postinstall guard exits cleanly when dev dependencies were omitted',t=
  const root=project(t),code=POSTINSTALL.match(/^node -e "(.*)"$/)[1];
  const result=spawnSync(process.execPath,['-e',code],{cwd:root,encoding:'utf8'});assert.equal(result.status,0,result.stderr);
 });
+test('linked ROOTS.md stays consumer-owned while repair and unlink process the other host',t=>{
+ const root=project(t),installed=installedFixture(root);
+ put(installed,'package.json',JSON.stringify({name:'itestflow-harness',version:VERSION}));
+ adoptProject({projectRoot:root,installedRoot:installed});
+ const alias='.agents/skills/ROOTS.md',peer='.claude/skills/ROOTS.md',path=join(root,alias),other=join(root,peer);
+ const bytes=readFileSync(path,'utf8'),expected=readFileSync(other,'utf8'),target=join(root,'docs/team/pointer.md');
+ put(root,'docs/team/pointer.md',bytes);rmSync(path);symlinkSync(target,path,'file');
+ assert.deepEqual(adoptProject({projectRoot:root,installedRoot:installed,dryRun:true}).changes,[]);
+ for(const content of [bytes,bytes.replace('itestflow-harness','playwright-pom-harness')]){
+  writeFileSync(target,content);rmSync(other);
+  const repair=restoreLinks(root,installed);
+  assert.deepEqual(repair.problems,[alias]);assert.deepEqual(repair.restored,[peer]);
+  assert.equal(readFileSync(other,'utf8'),expected);assert.equal(realpathSync(path),target);
+  assert.equal(readFileSync(target,'utf8'),content);
+ }
+ writeFileSync(target,bytes);
+ const result=unlinkHarness(root,installed);
+ assert.deepEqual(result.kept,[alias]);assert(result.removed.includes(peer));assert(!existsSync(other));
+ for(const host of ['.agents','.claude'])assert(!existsSync(join(root,host,'skills/test-data')));
+ assert.equal(realpathSync(path),target);assert.equal(readFileSync(target,'utf8'),bytes);
+});
+
 test('installed links are restored after npm ci and removed by unlink; team content is kept',t=>{
  const root=project(t),installed=join(root,'node_modules/itestflow-harness');
  for(const dir of ['.agents/skills','resources'])cpSync(join(packageRoot,dir),join(installed,dir),{recursive:true});
