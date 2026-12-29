@@ -131,7 +131,7 @@ reruns cannot erase earlier valid FAILs.
 Read existing status and inspect the candidate/history before authoring:
 
 ```sh
-npx --no pom-harness generate status --id <source-id>
+npx --no itestflow-harness generate status --id <source-id>
 ```
 
 Keep the candidate mapping from [CANDIDATE](PIPELINE.md#6-candidate). Test defects,
@@ -156,11 +156,11 @@ status is `NEEDS_REVIEW`. The artifact is a nonempty consumer-relative file. Cre
 a new artifact rather than changing one already bound to a candidate.
 
 ```sh
-npx --no pom-harness generate candidate --id <source-id> --input .harness/state/candidate.json
-npx --no pom-harness generate review --id <source-id> --input .harness/state/review.json
-npx --no pom-harness generate verify --id <source-id>
-npx --no pom-harness generate verify --id <source-id>
-npx --no pom-harness generate status --id <source-id>
+npx --no itestflow-harness generate candidate --id <source-id> --input .harness/state/candidate.json
+npx --no itestflow-harness generate review --id <source-id> --input .harness/state/review.json
+npx --no itestflow-harness generate verify --id <source-id>
+npx --no itestflow-harness generate verify --id <source-id>
+npx --no itestflow-harness generate status --id <source-id>
 ```
 
 The review must come from a fresh independent reviewer under
@@ -195,7 +195,7 @@ The repair scope of a revision can include case IDs from either handoff. Verify 
 revised scope and keep removed cases' existing evidence in history.
 
 ```sh
-npx --no pom-harness generate revise --id <existing-source-id> --input .harness/state/revise.json
+npx --no itestflow-harness generate revise --id <existing-source-id> --input .harness/state/revise.json
 ```
 
 `revise` reassesses evidence and atomically appends the changed handoff and candidate

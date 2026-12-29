@@ -490,7 +490,7 @@ test('mixed reporter versions withhold unverifiable delivery and retain native p
   // Prior copied reporter calls the three-argument interface.
   assert.throws(()=>captureAllureResults({projectRoot:root},'reports/mixed','reports/allure-results'),/producer association/);
   // Older installed package has no attempt-verification capability.
-  const link=join(root,'node_modules/playwright-pom-harness');
+  const link=join(root,'node_modules/itestflow-harness');
   renameSync(link,link+'-installed');
   mkdirSync(join(link,'scripts/lib/reporting'),{recursive:true});
   writeFileSync(join(link,'scripts/lib/reporting/allure.mjs'),"export function reserveAllureReport(){throw Error('old helper')}");

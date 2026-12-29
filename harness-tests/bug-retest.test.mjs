@@ -527,7 +527,7 @@ test('installed Claude and Codex links lead to the same narrow set of ordinary v
   const examples = readFileSync(join(packageRoot, 'docs/retesting.md'), 'utf8');
   for (const prompt of ['12345 on qa', 'PROJ-123 on staging', '12345 on qa with regression', 'PROJ-123 on staging and update results'])
     assert.ok(examples.includes('/retest-bug ' + prompt));
-  assert.ok(examples.includes('$retest-bug') && examples.includes('$playwright-pom-harness:retest-bug'));
+  assert.ok(examples.includes('$retest-bug') && examples.includes('$itestflow-harness:retest-bug'));
 });
 
 test('an unrelated regression failure keeps the original decision intact and remains a separate execution', async t => {

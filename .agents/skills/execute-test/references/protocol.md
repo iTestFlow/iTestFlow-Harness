@@ -1,6 +1,6 @@
 # Live protocol
 
-All commands use `npx --no pom-harness execute` in the consumer project.
+All commands use `npx --no itestflow-harness execute` in the consumer project.
 
 ```sh
 execute next <exec>

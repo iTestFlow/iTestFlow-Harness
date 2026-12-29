@@ -2,7 +2,7 @@ import {readFileSync,writeFileSync,mkdirSync,existsSync,readdirSync,realpathSync
 import {join,dirname,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {consumerRoots,consumerPath,packageRoot} from './consumer-paths.mjs';
+import {consumerRoots,consumerPath,setupPath,packageRoot} from './consumer-paths.mjs';
 import {discoveryEntry,harnessSkillTarget,createSkillLink,removeSkillLink} from './skill-roots.mjs';
 import {identifier,readJson,validateConfiguration} from './project-config.mjs';
 import {secretFindings} from './package-validation.mjs';
@@ -19,7 +19,7 @@ const mutable=[
 export const DISCOVERY_DIRS=['.agents/skills','.claude/skills'];
 export const LINKS_FILE='.harness/links.json';
 const BLOCK_START='<!-- playwright-pom-harness -->',BLOCK_END='<!-- /playwright-pom-harness -->';
-const instruction=`${BLOCK_START}\nUse the harness skills linked under \`.claude/skills\` and \`.agents/skills\`; resolve linked skills to their real package path for references. To install, update or configure the harness, follow the \`harness-setup\` skill. If the harness skills are missing, run \`npx --no pom-harness setup\`. Keep package content immutable and consumer state under \`.harness\`. Preserve this project's existing instructions and code. Imported team libraries are derive-only.\n\n`+
+const instruction=`${BLOCK_START}\nUse the harness skills linked under \`.claude/skills\` and \`.agents/skills\`; resolve linked skills to their real package path for references. To install, update or configure the harness, follow the \`harness-setup\` skill. If the harness skills are missing, run \`npx --no itestflow-harness setup\`. Keep package content immutable and consumer state under \`.harness\`. Preserve this project's existing instructions and code. Imported team libraries are derive-only.\n\n`+
   `Use \`context-qa\` only when the user explicitly invokes its discovered skill command or mention. Ordinary questions do not activate it. Its captured-only boundary covers the invoked request and necessary clarifications, then ends; later snapshot-only answers require another invocation. Answer only from selected saved business work items and documents using local \`context read\` / \`context search\`. Explain the business directly with readable work-item/document citations; keep hashes and storage diagnostics internal unless requested. Never silently fetch or refresh missing evidence. Reuse an established compatible context ID; clarify only ambiguous scope. Use \`project-context\` to build, retrieve or update selected business context with saved or new criteria, and \`context-update\` to refresh saved selection. Exact IDs stay fixed; criteria discover new matching items. Only explicitly selected attachments are included. Repository/POM/code/configuration content is outside business context. Preserve host-native permissions.\n\n`+
   `Use \`test-case-design\` to design or revise source-grounded cases from a selected story or supplied requirements, review full cases in chat, and optionally publish an approved selection. Reuse the requirements acceptance inventory and selected business context; do not implicitly invoke context-qa or refresh context. Case publication does not establish execution or automation success.\n\n`+
   `Never commit or push directly to the default branch. Reuse the ongoing feature branch and add commits; otherwise create one named \`automation/<source-id>-<slug>\` for generated suites, \`harness/<topic>\` for harness setup or updates, \`feature/<topic>\` for new framework code, or \`fix/<topic>\` for fixes. Deliver through a pull request, and commit, push or open one only with the user's authorization.\n${BLOCK_END}`;
@@ -45,7 +45,7 @@ export class AdoptionConflict extends Error {
  * All conflicts are collected and reported together. A journal, when given, sees each
  * file, folder and link before it changes, so the caller can restore the run.
  */
-export function adoptProject({projectRoot,installedRoot=packageRoot,environment,mode,dryRun=false,journal}) {
+export function adoptProject({projectRoot,installedRoot=packageRoot,environment,mode,dryRun=false,journal,plannedRoot}) {
   const roots=consumerRoots(projectRoot,installedRoot),actions=[],links=[],folders=[],conflicts=[],reports=[],kept=new Set();
   // Legacy state is read only from real .claude/skills folders; a harness link there resolves into the package.
   const legacySkills=new Set();
@@ -53,6 +53,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
   const receiptPath=consumerPath(roots,'.harness/installation.json');
   const previous=existsSync(receiptPath)?readJson(receiptPath):{migrated:{}};
   const migrated={...previous.migrated};
+  const destination=dryRun && plannedRoot?{...roots,packageRoot:plannedRoot}:roots;
   const skills=readdirSync(join(roots.packageRoot,'.agents/skills')).filter(n=>existsSync(join(roots.packageRoot,'.agents/skills',n,'SKILL.md'))).sort();
   if(!skills.length)throw new Error('No canonical skills available.');
   const packageVersion=readFileSync(join(roots.packageRoot,'VERSION'),'utf8').trim();
@@ -87,12 +88,26 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     const listed=new Set(result.stdout.split('\0').filter(Boolean));return paths.filter(path=>listed.has(path));
   };
 
-  const linksPath=consumerPath(roots,LINKS_FILE);let listed=[];
-  if(existsSync(linksPath)) {
-    const record=readJson(linksPath);
+  const linksPath=consumerPath(roots,LINKS_FILE), record=existsSync(linksPath)?readJson(linksPath):undefined;
+  let listed=[];
+  if(record!==undefined) {
     if(record?.version!==1 || !Array.isArray(record.links) || record.links.some(path=>typeof path!=='string' || !/^\.(?:agents|claude)\/skills\/[a-z][a-z0-9-]*$/.test(path)))conflict(`Review ${LINKS_FILE}; it is not a harness link record.`);
     else listed=record.links;
   }
+  // A moved Windows project leaves absolute junctions behind. Require
+  // both recorded host links to agree on the same former installation.
+  const managedLink=(entry,name,rel)=>{
+    if(harnessSkillTarget(entry,name,listed.includes(rel)?roots.projectRoot:undefined))return true;
+    if(process.platform!=='win32' || entry.live || !listed.includes(rel))return false;
+    const oldRoot=join(entry.target,'../../../../..');
+    if(!harnessSkillTarget(entry,name,oldRoot))return false;
+    return DISCOVERY_DIRS.every(dir=>{
+      const peer=dir+'/'+name;
+      if(!listed.includes(peer) || relative(consumerPath(roots,dir),join(roots.projectRoot,dir)))return false;
+      const other=discoveryEntry(join(roots.projectRoot,peer));
+      return other.kind==='link' && !other.live && other.target===entry.target;
+    });
+  };
   const planLegacyFolder=(rel,path,source)=>{
     const files=[],nested=[];
     const visit=dir=>{for(const entry of readdirSync(dir,{withFileTypes:true})){const child=join(dir,entry.name);if(entry.isSymbolicLink())nested.push(child);else if(entry.isDirectory())visit(child);else files.push(posix(relative(roots.projectRoot,child)));}};
@@ -117,15 +132,16 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     folders.push({rel,path,files});if(source)links.push({kind:'create',rel,path,source});
   };
   for(const dir of DISCOVERY_DIRS) {
-    const parent=consumerPath(roots,dir); // A discovery folder resolving outside the project or into the package is refused.
+    const parent=consumerPath(roots,dir);
+    if(relative(join(roots.projectRoot,dir),parent))throw new Error('Review linked discovery directory '+dir);
     for(const name of skills) {
       const rel=`${dir}/${name}`,path=join(parent,name),source=join(roots.packageRoot,'.agents/skills',name),entry=discoveryEntry(path);
       if(dir==='.claude/skills' && entry.kind==='directory')legacySkills.add(name);
       if(entry.kind==='missing') {links.push({kind:'create',rel,path,source});continue;}
       if(entry.kind==='link') {
-        if(entry.live && realpathSync(path)===realpathSync(source))continue;
+        if(entry.live && (realpathSync(path)===realpathSync(source) || !relative(entry.target,join(destination.packageRoot,'.agents/skills',name))))continue;
         // Only a link is ever repaired; listing a path never authorizes replacing content.
-        if(harnessSkillTarget(entry,name) || (!entry.live && listed.includes(rel)))links.push({kind:'repair',rel,path,source,previous:entry.target});
+        if(managedLink(entry,name,rel))links.push({kind:'repair',rel,path,source,previous:entry.target});
         else conflict(`${rel} links to something other than this harness; review or remove it.`);
         continue;
       }
@@ -144,7 +160,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     if(entry.kind==='directory' && rel.startsWith('.claude/')) {
       legacySkills.add('automate-suite');planLegacyFolder(rel,path);continue;
     }
-    if(entry.kind==='link' && (harnessSkillTarget(entry,'automate-suite') || (!entry.live && listed.includes(rel))))links.push({kind:'remove',rel,path,previous:entry.target});
+    if(entry.kind==='link' && managedLink(entry,'automate-suite',rel))links.push({kind:'remove',rel,path,previous:entry.target});
     else reports.push(`Kept ${rel}: consumer-owned content is preserved. Review its instructions and rename it if needed; the harness now uses /automate-test.`);
   }
   for(const rel of listed) {
@@ -152,17 +168,17 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     if(renamedPaths.includes(rel))continue;
     const path=join(roots.projectRoot,rel),entry=discoveryEntry(path);
     if(entry.kind==='missing')continue;
-    if(entry.kind==='link' && (!entry.live || harnessSkillTarget(entry,name)))links.push({kind:'remove',rel,path,previous:entry.target});
+    if(entry.kind==='link' && managedLink(entry,name,rel))links.push({kind:'remove',rel,path,previous:entry.target});
     else reports.push(`Kept ${rel}: the harness no longer ships this skill, and the entry is not a harness link.`);
   }
   for(const dir of DISCOVERY_DIRS) {
     const file=`${dir}/ROOTS.md`,target=consumerPath(roots,file);
     if(existsSync(target) && !isPointer(readFileSync(target,'utf8'))) {conflict(`Review ${file}; the harness writes a pointer file there.`);continue;}
-    planFile(file,rootsPointer(roots,dir),{merge:true});
+    planFile(file,rootsPointer(destination,dir),{merge:true});
   }
   const managedLinks=DISCOVERY_DIRS.flatMap(dir=>skills.map(name=>`${dir}/${name}`)).filter(rel=>!kept.has(rel));
   const managedFiles=DISCOVERY_DIRS.map(dir=>`${dir}/ROOTS.md`);
-  planFile(LINKS_FILE,JSON.stringify({version:1,links:managedLinks,files:managedFiles},null,2)+'\n',{merge:true});
+  planFile(LINKS_FILE,JSON.stringify({...record,version:1,links:managedLinks,files:managedFiles},null,2)+'\n',{merge:true});
 
   // Configuration is optional: environments are added deliberately, with their mode.
   const configPath=consumerPath(roots,'.harness/project.json'),targetPath=consumerPath(roots,'.harness/targets.json');
@@ -202,6 +218,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
   for(const file of ['AGENTS.md','CLAUDE.md']) {
     const path=consumerPath(roots,file),existing=existsSync(path)?readFileSync(path,'utf8'):'';
     const eol=existing.includes('\r\n')?'\r\n':'\n',normalized=existing.replaceAll('\r\n','\n'),start=normalized.indexOf(BLOCK_START);
+    if(normalized.split(BLOCK_START).length!==normalized.split(BLOCK_END).length || normalized.split(BLOCK_START).length>2) {conflict(`Review the incomplete or duplicate harness instruction block in ${file}.`);continue;}
     if(start<0) {planFile(file,existing+(existing?eol+eol:'')+instruction.replaceAll('\n',eol)+eol,{merge:true});continue;}
     const end=normalized.indexOf(BLOCK_END,start);
     if(end<0) {conflict(`Review the incomplete harness instruction block in ${file}.`);continue;}
@@ -225,20 +242,22 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
   for(const resource of ['Queries','apisCollections'])if(!existsSync(consumerPath(roots,`resources/${resource}/README.md`)))planFile(`resources/${resource}/README.md`,readFileSync(join(roots.packageRoot,`resources/${resource}/README.md`)));
   planFile('.harness/installation.json',JSON.stringify({packageVersion,migrated},null,2)+'\n',{merge:true});
   if(conflicts.length)throw new AdoptionConflict(conflicts);
+  for(const action of actions)setupPath(roots,action.file);
 
   if(!dryRun) {
     for(const action of actions) {
-      const current=consumerPath(roots,action.file);
+      const current=setupPath(roots,action.file);
       if(current!==action.target || (action.kind==='replace' && digest(readFileSync(current))!==action.before))throw new Error('Consumer changed after adoption planning; rerun the plan.');
-      journal?.file?.(action.file,action.kind==='replace'?readFileSync(current):null);
+      journal?.file?.(action.file,action.kind==='replace'?readFileSync(current):null,action.bytes);
       mkdirSync(dirname(current),{recursive:true});writeFileSync(current,action.bytes,{flag:action.kind==='create'?'wx':'w'});
+      journal?.checkpoint?.(action.file);
     }
     for(const folder of folders) {
       if(discoveryEntry(folder.path).kind!=='directory')throw new Error('Consumer changed after adoption planning; rerun the plan.');
       journal?.folder?.(folder.rel,folder.path);rmSync(folder.path,{recursive:true});
     }
     for(const link of links) {
-      journal?.link?.(link.rel,link.previous??null);
+      journal?.link?.(link.rel,link.previous??null,link.source);
       if(link.kind!=='create')removeSkillLink(link.path);
       if(link.kind!=='remove')createSkillLink(link.source,link.path);
     }

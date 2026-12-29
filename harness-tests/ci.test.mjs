@@ -67,8 +67,8 @@ function temporary(t) {
 function graph(t, {duplicate = false} = {}) {
   const root = temporary(t), item = {version: '1.0.0', resolved: 'https://registry.npmjs.org/synthetic/-/synthetic-1.0.0.tgz', integrity: 'sha512-synthetic'};
   const expected = {packages: {'': {version: '1.0.0'}, 'node_modules/synthetic': item}};
-  const paths = ['node_modules/playwright-pom-harness/node_modules/synthetic', ...(duplicate ? ['node_modules/synthetic'] : [])];
-  const actual = {packages: {'': {}, 'node_modules/playwright-pom-harness': {version: '1.0.0'}, ...Object.fromEntries(paths.map(path => [path, {...item}]))}};
+  const paths = ['node_modules/itestflow-harness/node_modules/synthetic', ...(duplicate ? ['node_modules/synthetic'] : [])];
+  const actual = {packages: {'': {}, 'node_modules/itestflow-harness': {version: '1.0.0'}, ...Object.fromEntries(paths.map(path => [path, {...item}]))}};
   for (const path of paths) save(join(root, path, 'package.json'), {name: 'synthetic', version: item.version});
   save(join(root, 'package-lock.json'), actual); return {root, expected, actual, paths};
 }
@@ -287,7 +287,7 @@ test('CI rejects an in-package audit before beginning checks or writing fixtures
 test('source CI prepares the locked publication archive externally and passes its exact checksum to the gate', t => {
   const root = temporary(t), audit = join(temporary(t), 'audit');
   const original = JSON.parse(readFileSync(join(resolvePackage(), 'npm-shrinkwrap.json'), 'utf8'));
-  const name = 'playwright-pom-harness', version = '1.0.0';
+  const name = 'itestflow-harness', version = '1.0.0';
   save(join(root, 'package.json'), {name, version, private: true, bundleDependencies: true, files: ['scripts', 'harness-tests', '.claude-plugin/plugin.json', 'VERSION', 'npm-shrinkwrap.json'], dependencies: {tslib: original.packages['node_modules/tslib'].version}});
   save(join(root, 'npm-shrinkwrap.json'), {name, version, lockfileVersion: 3, requires: true, packages: {'': {name, version, dependencies: {tslib: original.packages['node_modules/tslib'].version}}, 'node_modules/tslib': original.packages['node_modules/tslib']}});
   save(join(root, '.claude-plugin/plugin.json'), {version}); writeFileSync(join(root, 'VERSION'), version);

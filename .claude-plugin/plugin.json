@@ -1,5 +1,5 @@
 {
-  "name": "playwright-pom-harness",
+  "name": "itestflow-harness",
   "version": "5.1.0",
   "description": "Canonical POM skills with consumer-owned state and local-source onboarding.",
   "license": "MIT",

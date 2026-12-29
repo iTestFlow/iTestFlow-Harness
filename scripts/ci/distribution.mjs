@@ -11,7 +11,7 @@ const identity = ([path, item]) => `${path.split('node_modules/').at(-1)}@${item
  */
 export function validateInstalledGraph(installation, expected, archive) {
   const root = realpathSync(installation), actual = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
-  const harness = 'node_modules/playwright-pom-harness', recordFile = join(root, harness, RUNTIME_BUNDLE_RECORD);
+  const harness = 'node_modules/itestflow-harness', recordFile = join(root, harness, RUNTIME_BUNDLE_RECORD);
   let bundled;
   if (existsSync(recordFile)) {
     const record = JSON.parse(readFileSync(recordFile, 'utf8'));
@@ -22,7 +22,7 @@ export function validateInstalledGraph(installation, expected, archive) {
   const expectedEntries = Object.entries(expected.packages).filter(([path]) => path);
   assert(expectedEntries.length > 0, 'Empty dependency lock.');
   const allowed = new Map(expectedEntries.map(entry => [identity(entry), entry[1]])), seen = new Set(); let installedNodes = 0;
-  for (const entry of Object.entries(actual.packages).filter(([path]) => path && path !== 'node_modules/playwright-pom-harness')) {
+  for (const entry of Object.entries(actual.packages).filter(([path]) => path && path !== 'node_modules/itestflow-harness')) {
     const [path, item] = entry, key = identity(entry), cleared = allowed.get(key);
     const verifiedBundle = bundled?.has(path) && item.inBundle === true;
     assert(cleared && (item.integrity === cleared.integrity || verifiedBundle && item.integrity === undefined)

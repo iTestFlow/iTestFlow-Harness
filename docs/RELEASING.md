@@ -7,7 +7,7 @@ releases. Merge changes as they become ready; collect pending changelog entries 
 
 Manually dispatched `Harness release` builds one npm 11 archive on `main`, validates
 those exact bytes on Windows and Linux, and creates a **draft** GitHub release with
-`playwright-pom-harness-<version>.tgz` and its `.tgz.sha256` file. Users and AIs continue
+`itestflow-harness-<version>.tgz` and its `.tgz.sha256` file. Users and AIs continue
 downloading both files from one published tag ([Get started](../README.md#get-started)).
 The npm package stays private and is never published to the registry.
 
@@ -99,7 +99,7 @@ Open the draft URL in the workflow summary. Confirm the version, source commit,
 workflow link, changelog notes and two assets. Download both files and verify:
 
 ```sh
-sha256sum -c playwright-pom-harness-<version>.tgz.sha256
+sha256sum -c itestflow-harness-<version>.tgz.sha256
 ```
 
 From [provenance](PROVENANCE.md):
@@ -134,7 +134,7 @@ matching drafts with their tags can still finish missing uploads after `main` mo
   and use a skill in a running session, including reading its references. Claude needs
   `/reload-skills` when its skills folder is new.
 
-Optional, owner only: register the `pom-harness` and `playwright-pom-harness` names on
+Optional, owner only: register the `itestflow-harness` and `itestflow-harness` names on
 npm as protection. Adoption does not depend on it. The archive is a local path,
 `npx --no` refuses to download packages, and the CLI runs only as the project's own
 verified installation.

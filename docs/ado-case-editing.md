@@ -3,7 +3,7 @@
 See [tracker providers](tracker-providers.md) for shared Azure/Jira selection,
 Xray/Zephyr Scale capabilities, and local cases without a plugin. This page retains the Azure-specific compatibility contract.
 
-`pom-harness edit-cases` changes selected existing cases in the configured ADO
+`itestflow-harness edit-cases` changes selected existing cases in the configured ADO
 project. It does not create cases, alter suites, or accept changed requirements.
 The process's `Microsoft.TestCaseCategory` determines eligible types.
 
@@ -48,9 +48,9 @@ Input is limited to 2 MiB, 100 selected cases and 1,000 steps per case; individu
 content values to 64 KiB. Requests also respect configured ADO body bounds.
 
 ```sh
-npx --no pom-harness edit-cases --input .harness/runs/case-edit/proposal.json
+npx --no itestflow-harness edit-cases --input .harness/runs/case-edit/proposal.json
 # Review the destination, revisions, complete before/after changes and fingerprint.
-npx --no pom-harness edit-cases --input .harness/runs/case-edit/proposal.json --execute --approval <preview-fingerprint>
+npx --no itestflow-harness edit-cases --input .harness/runs/case-edit/proposal.json --execute --approval <preview-fingerprint>
 ```
 
 Preview is the default; `--dry-run` is its explicit alias. It performs authenticated
@@ -88,7 +88,7 @@ and two fresh scoped green verification runs. Case edits never mark automation
 verified or rewrite frozen execution/generation state.
 
 ```sh
-npx --no pom-harness fetch-suite --plan 1 --suite 2 --revisions --out .harness/runs/case-edit/refetched
+npx --no itestflow-harness fetch-suite --plan 1 --suite 2 --revisions --out .harness/runs/case-edit/refetched
 ```
 
 ## Implementation and proof

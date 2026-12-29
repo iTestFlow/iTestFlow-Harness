@@ -7,8 +7,36 @@ import {spawnSync} from 'node:child_process';
 import {packageRoot} from '../scripts/lib/consumer-paths.mjs';
 import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {createSkillLink, discoveryEntry, removeSkillLink} from '../scripts/lib/skill-roots.mjs';
-import {runCheck, READY, UNAVAILABLE, WAITING, OPTIONAL} from '../scripts/lib/check.mjs';
+import {migrationNotes, runCheck, READY, UNAVAILABLE, WAITING, OPTIONAL} from '../scripts/lib/check.mjs';
 
+test('only incompatible reporter code blocks delivery',t=>{
+ const root=project(t),file='src/utils/AllureReport.ts';
+ for(const [source,blocked] of [
+  ['// Upgraded from playwright-pom-harness',false],
+  ['/* captureAllureResults(a,b,c) */',false],
+  ['const note = "before: captureAllureResults(a,b,c)";',false],
+  ["const note = `await import('playwright-pom-harness/scripts/lib/reporting/allure.mjs')`",false],
+  ['helper.captureAllureResults(\n roots,\n run.directory,\n this.options.resultsDir ?? allureConfig.resultsDir,\n)',true],
+  ['helper.captureAllureResults(roots, run.directory, results, attempts,)',false],
+  ["helper.captureAllureResults(roots, run.directory, 'allure-results')",true],
+  ['helper.captureAllureResults(roots, run.directory, "results, archived",)',true],
+  ["helper.captureAllureResults(roots, run.directory, 'allure-results', attempts)",false],
+  ["helper.captureAllureResults(roots, run.directory, results, 'example')",false],
+  ['const note = "helper.captureAllureResults(roots, run.directory, \'allure-results\')";',false],
+  ['const history="playwright-pom-harness"',false],
+  ["await import(pathToFileURL(require.resolve('playwright-pom-harness/scripts/lib/reporting/allure.mjs')).href)",true],
+  ["import 'playwright-pom-harness/scripts/lib/reporting/allure.mjs'",true],
+  ["// import 'playwright-pom-harness/scripts/lib/reporting/allure.mjs'",false],
+  ['captureAllureResults(findRoots(), run.directory, resultsDir)',true],
+  ['captureAllureResults(findRoots(), run.directory, resultsDir, attempts)',false],
+  ['await import("playwright-pom-harness/scripts/lib/reporting/allure.mjs")',true],
+  ['helper.captureAllureResults(roots, run.directory, this.options.resultsDir ?? allureConfig.resultsDir)',true],
+  ['helper.captureAllureResults(roots, run.directory, results, attempts)',false]
+ ]){
+  put(root,file,source);
+  assert.equal(migrationNotes(root,{}).some(note=>note.includes('import-only')),blocked,source);
+ }
+});
 function project(t) {
  const base=realpathSync(tmpdir()),root=mkdtempSync(join(base,'pom-check-'));
  t.after(()=>{const rel=relative(base,realpathSync(root));assert(!isAbsolute(rel)&&rel.startsWith('pom-check-'));rmSync(root,{recursive:true,force:true});});return root;
@@ -17,6 +45,24 @@ function put(root,path,text){const file=join(root,path);mkdirSync(dirname(file),
 const check=(root,options={})=>runCheck({projectRoot:root,packageRoot,...options});
 const status=(result,prefix)=>result.features.find(item=>item.name.startsWith(prefix));
 const git=(root,...args)=>spawnSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true});
+test('migration notes keep foreign, broken and unreadable paths manual without reading their contents',t=>{
+ const root=project(t),outside=project(t);
+ put(outside,'settings.json','pom-harness PRIVATE');
+ put(outside,'AllureReport.ts','playwright-pom-harness PRIVATE');
+ put(outside,'foreign.yml','pom-harness PRIVATE');
+ for(const dir of ['.claude','src/utils','.github/workflows'])createSkillLink(outside,join(root,dir));
+ mkdirSync(join(root,'azure-pipelines.yml'));
+ const notes=migrationNotes(root,{});
+ for(const file of ['.claude/settings.json','src/utils/AllureReport.ts','.github/workflows','azure-pipelines.yml'])
+  assert(notes.some(note=>note.includes(file+' manually')),file);
+ assert(!notes.join(' ').match(/PRIVATE|foreign.yml|legacy Harness|import-only/));
+ removeSkillLink(join(root,'.claude'));
+ const broken=join(root,'absent');
+ mkdirSync(broken);createSkillLink(broken,join(root,'.claude'));rmSync(broken,{recursive:true});
+ assert(migrationNotes(root,{}).some(note=>note.includes('.claude/settings.json manually')));
+ mkdirSync(broken);
+});
+
 // Snapshot consumer bytes and link destinations without following package links.
 function snapshot(root) {
  const entries=[];
@@ -80,7 +126,7 @@ for(const host of ['.agents','.claude'])for(const kind of ['older installation',
  if(kind==='ordinary directory')put(root,`${rel}/SKILL.md`,'Consumer skill\n');
  else {
   if(kind==='older installation') {
-   put(previous,'package.json',JSON.stringify({name:'playwright-pom-harness',version:'0.0.1'}));
+   put(previous,'package.json',JSON.stringify({name:'itestflow-harness',version:'0.0.1'}));
    put(previous,'.agents/skills/test-data/SKILL.md','Previous harness skill\n');
   }
   createSkillLink(target,link);
@@ -161,13 +207,13 @@ test('invalid configuration is an error; Azure DevOps waits for its credential b
  assert.match(check(root).errors.join(' '),/\.harness configuration is invalid/);
 });
 test('the vendored archive must exist, match the lockfile and stay tracked',t=>{
- const root=project(t),archive='.harness/vendor/playwright-pom-harness-0.0.1.tgz';
- put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'playwright-pom-harness':`file:${archive}`}}));
+ const root=project(t),archive='.harness/vendor/itestflow-harness-0.0.1.tgz';
+ put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'itestflow-harness':`file:${archive}`}}));
  assert.match(check(root).errors.join(' '),/is missing; teammates and CI cannot install the harness/);
  put(root,archive,'synthetic archive bytes');
- put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/playwright-pom-harness':{version:'0.0.1',integrity:'sha512-other'}}}));
+ put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/itestflow-harness':{version:'0.0.1',integrity:'sha512-other'}}}));
  assert.match(check(root).errors.join(' '),/differs from the integrity recorded in package-lock\.json/);
- put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/playwright-pom-harness':{version:'0.0.1'}}}));
+ put(root,'package-lock.json',JSON.stringify({packages:{'node_modules/itestflow-harness':{version:'0.0.1'}}}));
  assert.equal(git(root,'init','-q').status,0);put(root,'.gitignore','*.tgz\n');
  assert.match(check(root).errors.join(' '),/is git-ignored/);
  put(root,'.gitignore','*.tgz\n!/.harness/vendor/*.tgz\n');
@@ -176,8 +222,8 @@ test('the vendored archive must exist, match the lockfile and stay tracked',t=>{
  assert.deepEqual(tracked.errors,[]);assert(!tracked.notes.some(note=>note.includes('is not committed yet')));
 });
 test('an archive exception cannot reopen an ignored harness parent; checking preserves team rules and tracked files',t=>{
- const root=project(t),archive='.harness/vendor/playwright-pom-harness-0.0.1.tgz',tracked='.harness/state/team-history.json';
- put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'playwright-pom-harness':`file:${archive}`}}));
+ const root=project(t),archive='.harness/vendor/itestflow-harness-0.0.1.tgz',tracked='.harness/state/team-history.json';
+ put(root,'package.json',JSON.stringify({name:'synthetic',devDependencies:{'itestflow-harness':`file:${archive}`}}));
  put(root,archive,'synthetic archive bytes');put(root,tracked,'{"reviewed":true}\n');
  assert.equal(git(root,'init','-q').status,0);assert.equal(git(root,'add',tracked).status,0);
  for(const trackedArchive of [false,true]) {
@@ -195,7 +241,7 @@ test('an archive exception cannot reopen an ignored harness parent; checking pre
 });
 test('an installation without npm-shrinkwrap.json reports the gap instead of failing',t=>{
  // npm 12 packs without the shrinkwrap; the drift comparison then has nothing to compare against.
- const root=project(t),installed=join(root,'packed-without-lock');put(installed,'package.json',JSON.stringify({name:'playwright-pom-harness',version:'0.0.1'}));
+ const root=project(t),installed=join(root,'packed-without-lock');put(installed,'package.json',JSON.stringify({name:'itestflow-harness',version:'0.0.1'}));
  put(root,'package-lock.json',JSON.stringify({packages:{'':{},'node_modules/synthetic':{version:'1.0.0'}}}));
  const result=runCheck({projectRoot:root,packageRoot:installed});
  assert.deepEqual(result.errors,[]);assert.match(result.notes.join(' '),/no npm-shrinkwrap\.json, so its dependency versions were not compared/);

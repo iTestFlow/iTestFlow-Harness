@@ -88,7 +88,7 @@ export function prepareCandidate(root, directory, version, context) {
   releaseVersion(root, version); assert(!within(realFuture(root), realFuture(directory)), 'Keep the release candidate outside the package.');
   mkdirSync(directory, {mode: 0o700});
   const {file, ...archive} = packRuntimeArchive(root, directory);
-  const name = `playwright-pom-harness-${version}.tgz`; assert.equal(archive.name, name);
+  const name = `itestflow-harness-${version}.tgz`; assert.equal(archive.name, name);
   const candidate = {schemaVersion: 1, version, ...context, archive};
   writeFileSync(join(directory, `${name}.sha256`), `${archive.sha256}  ${name}\n`, {flag: 'wx'});
   writeFileSync(join(directory, 'candidate.json'), JSON.stringify(candidate, null, 2) + '\n', {flag: 'wx'});
@@ -99,7 +99,7 @@ export function readCandidate(root, directory, context) {
   const candidate = json(join(directory, 'candidate.json')); assert.equal(candidate.schemaVersion, 1);
   for (const key of ['repository', 'commit', 'runId']) assert.equal(candidate[key], context[key], `The candidate ${key} differs from this dispatch.`);
   releaseVersion(root, candidate.version);
-  const name = `playwright-pom-harness-${candidate.version}.tgz`; assert.equal(candidate.archive?.name, name);
+  const name = `itestflow-harness-${candidate.version}.tgz`; assert.equal(candidate.archive?.name, name);
   assert.equal(readFileSync(join(directory, `${name}.sha256`), 'utf8'), `${candidate.archive.sha256}  ${name}\n`, 'The checksum file differs from the candidate.');
   assert.deepEqual(inspectArchive(join(directory, name), root, candidate.archive.sha256), candidate.archive, 'The candidate archive metadata differs.');
   return candidate;

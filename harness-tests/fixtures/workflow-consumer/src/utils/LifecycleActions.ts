@@ -1,11 +1,11 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from '@playwright/test';
-import { consumerRoots } from 'playwright-pom-harness/scripts/lib/consumer-paths.mjs';
-import { loadEnvironment } from 'playwright-pom-harness/scripts/lib/project-config.mjs';
-import { attachResult } from 'playwright-pom-harness/scripts/lib/reporting/index.mjs';
-import { executeHostCases } from 'playwright-pom-harness/harness-tests/fixtures/host-execution.mjs';
-import { lifecycleCases, recordGeneratedExecution } from 'playwright-pom-harness/harness-tests/fixtures/workflow.mjs';
+import { consumerRoots } from 'itestflow-harness/scripts/lib/consumer-paths.mjs';
+import { loadEnvironment } from 'itestflow-harness/scripts/lib/project-config.mjs';
+import { attachResult } from 'itestflow-harness/scripts/lib/reporting/index.mjs';
+import { executeHostCases } from 'itestflow-harness/harness-tests/fixtures/host-execution.mjs';
+import { lifecycleCases, recordGeneratedExecution } from 'itestflow-harness/harness-tests/fixtures/workflow.mjs';
 
 /** Test-only reuse of the reviewed M11 callbacks. Normal consumers do not depend on proof fixtures. */
 export class LifecycleActions {

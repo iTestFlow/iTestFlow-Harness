@@ -1,5 +1,5 @@
 {
-  "name": "playwright-pom-harness",
+  "name": "itestflow-harness",
   "version": "5.1.0",
   "private": true,
   "license": "MIT",
@@ -9,7 +9,7 @@
   },
   "description": "Portable Playwright POM skills, lifecycle hooks and package validation.",
   "bin": {
-    "pom-harness": "scripts/cli.mjs"
+    "itestflow-harness": "scripts/cli.mjs"
   },
   "scripts": {
     "check:syntax": "node scripts/validate-package.mjs syntax",

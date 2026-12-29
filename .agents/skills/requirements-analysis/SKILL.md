@@ -19,7 +19,7 @@ browser review UI, server or HTML download/import is needed.
 
 Resolve known project/application, story, supplied files and prior analysis ID from
 the conversation/project. Bundle only genuinely missing choices; do not ask users
-to repaste accessible content. Create a consumer request and run `pom-harness
+to repaste accessible content. Create a consumer request and run `itestflow-harness
 requirements prepare --id <id> --request <file>`. Local mode never resolves remote
 credentials. ADO mode loads available title, description, AC, paginated discussion
 and supplied attachments through existing adapters. Inspect omissions; use supported

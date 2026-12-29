@@ -318,6 +318,18 @@ test('an earlier released block is replaced in place; an edited block stops adop
  const edited=project(t);put(edited,'CLAUDE.md',releasedBlock.replace('derive-only.','derive-only. Team addition.'));
  assert.throws(()=>adopt(edited),/edited harness instruction block in CLAUDE\.md/);assert(!existsSync(join(edited,'AGENTS.md')));
 });
+test('linked instructions are preserved on a no-op and refused before a managed rewrite',t=>{
+ const root=project(t),target=join(root,'docs/team.md');
+ put(root,'docs/team.md',releasedBlock);symlinkSync(target,join(root,'AGENTS.md'),'file');
+ for(const dryRun of [true,false]){
+  assert.throws(()=>adoptProject({projectRoot:root,dryRun}),/linked setup path AGENTS\.md/);
+  assert.equal(readFileSync(target,'utf8'),releasedBlock);assert(!existsSync(join(root,'.harness')));
+ }
+ writeFileSync(target,INSTRUCTION_BLOCK);
+ assert(!adopt(root).changes.some(change=>change.file==='AGENTS.md'));
+ assert.equal(readFileSync(target,'utf8'),INSTRUCTION_BLOCK);
+});
+
 test('a pre-release 3.1.0 block is replaced in place by the block with the branch rule',t=>{
  const root=project(t);put(root,'CLAUDE.md',`Team rules\n\n${prerelease310Block}\n`);adopt(root);
  const claude=readFileSync(join(root,'CLAUDE.md'),'utf8');
@@ -327,9 +339,9 @@ test('a pre-release 3.1.0 block is replaced in place by the block with the branc
 });
 test('links are repaired after a project move and from an old sibling clone; foreign links stop',t=>{
  const base=project(t),first=join(base,'first'),moved=join(base,'moved');mkdirSync(first);
- adoptProject({projectRoot:first,installedRoot:installedCopy(join(first,'node_modules/playwright-pom-harness'))});
+ adoptProject({projectRoot:first,installedRoot:installedCopy(join(first,'node_modules/itestflow-harness'))});
  renameSync(first,moved);
- const installed=join(moved,'node_modules/playwright-pom-harness'),result=adoptProject({projectRoot:moved,installedRoot:installed});
+ const installed=join(moved,'node_modules/itestflow-harness'),result=adoptProject({projectRoot:moved,installedRoot:installed});
  for(const dir of ['.agents/skills','.claude/skills'])for(const name of shipped)assert.equal(realpathSync(join(moved,dir,name)),realpathSync(join(installed,'.agents/skills',name)));
  // Windows junctions are absolute and dangle after a move; POSIX links are relative and survive it.
  assert.equal(result.links.filter(link=>link.kind==='repair').length,process.platform==='win32'?shipped.length*2:0);
@@ -345,18 +357,22 @@ test('links are repaired after a project move and from an old sibling clone; for
 });
 test('links of skills no longer shipped are removed; non-links at those paths are kept',t=>{
  const root=project(t);adopt(root);
- const record=JSON.parse(readFileSync(join(root,'.harness/links.json'),'utf8'));record.links.push('.agents/skills/retired-skill','.claude/skills/retired-skill');
+ const record=JSON.parse(readFileSync(join(root,'.harness/links.json'),'utf8'));record.links.push('.agents/skills/retired-skill','.claude/skills/retired-skill','.agents/skills/foreign-retired');
  writeFileSync(join(root,'.harness/links.json'),JSON.stringify(record));
- const retired=join(root,'retired-target');mkdirSync(retired);symlinkSync(retired,join(root,'.agents/skills/retired-skill'),'junction');rmSync(retired,{recursive:true});
+ const retired=join(root,'node_modules/playwright-pom-harness/.agents/skills/retired-skill');mkdirSync(retired,{recursive:true});symlinkSync(retired,join(root,'.agents/skills/retired-skill'),'junction');rmSync(retired,{recursive:true});
+ const foreign=join(root,'retired-target'),link=join(root,'.agents/skills/foreign-retired');
+ mkdirSync(foreign);createSkillLink(foreign,link);rmSync(foreign,{recursive:true});
  put(root,'.claude/skills/retired-skill/SKILL.md','team-owned');
  const result=adopt(root);
  assert.deepEqual(result.links.filter(link=>link.kind==='remove').map(link=>link.path),['.agents/skills/retired-skill']);
+ assert.equal(discoveryEntry(link).target,foreign);assert(result.reports.some(note=>note.includes('foreign-retired')));
+ mkdirSync(foreign);
  assert.equal(readFileSync(join(root,'.claude/skills/retired-skill/SKILL.md'),'utf8'),'team-owned');assert(result.reports.some(report=>report.includes('.claude/skills/retired-skill')));
 });
 
 for(const state of ['live','dangling','unlisted'])test(`automate-test upgrade removes ${state} old-name managed links without an alias`,t=>{
- const root=project(t),previous=project(t),old='.agents/skills/automate-suite';
- put(previous,'package.json','{"name":"playwright-pom-harness","version":"3.1.0"}');put(previous,`${old}/SKILL.md`,'Previous harness skill\n');
+ const root=project(t),previous=state==='dangling'?join(root,'node_modules/itestflow-harness'):project(t),old='.agents/skills/automate-suite';
+ put(previous,'package.json','{"name":"itestflow-harness","version":"3.1.0"}');put(previous,`${old}/SKILL.md`,'Previous harness skill\n');
  adopt(root);
  const record=JSON.parse(readFileSync(join(root,'.harness/links.json'),'utf8'));
  for(const dir of ['.agents/skills','.claude/skills']) {

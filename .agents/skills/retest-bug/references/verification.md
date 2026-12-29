@@ -1,6 +1,6 @@
 # Direct verification
 
-All commands below follow `npx --no pom-harness execute` in the consumer.
+All commands below follow `npx --no itestflow-harness execute` in the consumer.
 Use `inspect-bug <id-or-key> --environment qa [--provider ado|jira]` once.
 Resolve ambiguity before selecting. Check the returned site, project, type,
 revision, role, data, configuration, build, omissions and conflicts. For a

@@ -1,8 +1,8 @@
-import {existsSync, readFileSync, readdirSync, appendFileSync, realpathSync} from 'node:fs';
+import {existsSync, lstatSync, statSync, readFileSync, readdirSync, appendFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {consumerRoots, consumerPath} from './consumer-paths.mjs';
-import {discoveryEntry} from './skill-roots.mjs';
+import {discoveryEntry, within, realFuture} from './skill-roots.mjs';
 import {LINKS_FILE} from './adoption.mjs';
 import {readJson, validateConfiguration} from './project-config.mjs';
 import {consumerEnvironment} from './consumer-env.mjs';
@@ -20,6 +20,54 @@ const ALLURE = {allure: '3.19.1', 'allure-playwright': '3.13.0', 'allure-js-comm
 const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types';
 const installedVersion = (projectRoot, name) => {try {return JSON.parse(readFileSync(join(projectRoot, 'node_modules', name, 'package.json'), 'utf8')).version;} catch {return undefined;}};
 const git = (cwd, ...args) => spawnSync('git', args, {cwd, encoding: 'utf8', windowsHide: true});
+
+// Resolve the known files one component at a time. Never list an external
+// workflows directory or follow a replacement junction, including across drives.
+function reviewPath(root, file) {
+  let path = root;
+  for (const part of file.split('/')) {
+    path = join(path, part);
+    if (!within(root, path)) throw new Error('Outside project');
+    const info = lstatSync(path, {throwIfNoEntry: false});
+    if (!info) {realFuture(path); return undefined;}
+    if (info.isSymbolicLink() || !within(root, realpathSync(path))) throw new Error('Linked path');
+  }
+  return path;
+}
+
+export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
+  const notes = [], workflows = '.github/workflows', files = ['azure-pipelines.yml'];
+  const manual = file => notes.push('Review ' + file + ' manually with docs/migration-v6.md.');
+  try {
+    const directory = reviewPath(projectRoot, workflows);
+    if (directory) for (const name of readdirSync(directory)) if (/\.ya?ml$/.test(name)) files.push(workflows + '/' + name);
+  } catch {manual(workflows);}
+  for (const [key, value] of Object.entries(manifest.scripts ?? {})) {
+    if (/\bpom-harness\b/.test(value) && !value.includes("import('playwright-pom-harness/scripts/postinstall.mjs')"))
+      notes.push('Review legacy command in package.json scripts.' + key + ' with docs/migration-v6.md.');
+  }
+  for (const file of ['src/utils/AllureReport.ts', '.claude/settings.json', '.claude/settings.local.json', ...files]) {
+    let text;
+    try {
+      const path = reviewPath(projectRoot, file);
+      if (!path) continue;
+      const info = statSync(path);
+      if (!info.isFile() || info.size > 1024 * 1024) {manual(file); continue;}
+      text = readFileSync(path, 'utf8');
+    } catch {manual(file); continue;}
+    if (files.includes(file)) pipelines.set(file, text);
+    // Ignore examples and comments. Keep literal legacy module specifiers for the import checks.
+    const reporter = file.endsWith('AllureReport.ts') ? text.replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`/g,
+      token => token.startsWith('/') ? ' ' : /^['"]playwright-pom-harness(?:\/|['"])/.test(token) ? "'playwright-pom-harness'" : 'literal') : '';
+    if (/(?:\bfrom\s*|(?:^|;)\s*import\s*|\b(?:import|require(?:\.resolve)?)\s*\(\s*)['"]playwright-pom-harness(?:\/|['"])/m.test(reporter)
+        || /\bcaptureAllureResults\s*\(\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\s*\?\?\s*[\w$.]+)?\s*,?\s*\)/.test(reporter))
+      notes.push(file + ': import-only migration cannot verify attempts. Review AllureReport, Evidence, Logger, config, dependencies and CI delivery together in docs/migration-v6.md.');
+    else if (/\bcaptureAllureResults\s*\(/.test(reporter) && !/\bcaptureAllureResults\s*\([^,()]+,[^,()]+,[^,()]+,\s*[\w$.]+\s*,?\s*\)/.test(reporter)) manual(file);
+    else if (/\bpom-harness\b/.test(text)) notes.push('Review legacy Harness reference in ' + file + ' with docs/migration-v6.md.');
+  }
+  return notes;
+}
 
 /** Per-feature readiness. Secret values are never printed or persisted; only names are reported.
  * Errors (exit 1) are reserved for a broken installation or invalid configuration, so a CI run
@@ -58,10 +106,10 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
   }
 
   // The committed archive: present, matching the lockfile, tracked so teammates and CI can install it.
-  const spec = manifest.devDependencies?.['playwright-pom-harness'] ?? manifest.dependencies?.['playwright-pom-harness'];
+  const spec = manifest.devDependencies?.['itestflow-harness'] ?? manifest.dependencies?.['itestflow-harness'];
   if (!spec?.startsWith('file:.harness/vendor/')) notes.push('The project does not install the harness from .harness/vendor; run setup from the release archive.');
   else {
-    const archive = spec.slice('file:'.length), absolute = join(projectRoot, archive), entry = lock?.packages?.['node_modules/playwright-pom-harness'];
+    const archive = spec.slice('file:'.length), absolute = join(projectRoot, archive), entry = lock?.packages?.['node_modules/itestflow-harness'];
     if (!existsSync(absolute)) errors.push(`${archive} is missing; teammates and CI cannot install the harness.`);
     else if (entry?.integrity && entry.integrity !== integrity(absolute)) errors.push(`${archive} differs from the integrity recorded in package-lock.json.`);
     else if (git(projectRoot, 'rev-parse', '--is-inside-work-tree').status === 0) {
@@ -144,10 +192,17 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
   }
 
   // CI: a pipeline that runs Playwright tests also needs to install a browser.
-  const pipelines = ['azure-pipelines.yml', ...(existsSync(join(projectRoot, '.github/workflows')) ? readdirSync(join(projectRoot, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)).map(name => `.github/workflows/${name}`) : [])]
-    .filter(file => existsSync(join(projectRoot, file)));
-  const unprovisioned = pipelines.filter(file => {const text = readFileSync(join(projectRoot, file), 'utf8'); return /playwright\s+test/.test(text) && !/playwright\s+install/.test(text);});
-  if (!pipelines.length) feature('CI pipeline', OPTIONAL);
+  const pipelines = new Map();
+  const migration = migrationNotes(projectRoot, manifest, pipelines);
+  notes.push(...migration);
+  const reporter = migration.find(note => note.startsWith('src/utils/AllureReport.ts:'));
+  if (reporter) {
+    const delivery = features.find(item => item.name === 'Allure reporting');
+    delivery.status = UNAVAILABLE;
+    delivery.detail = [delivery.detail, 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
+  }
+  const unprovisioned = [...pipelines].filter(([, text]) => /playwright\s+test/.test(text) && !/playwright\s+install/.test(text)).map(([file]) => file);
+  if (!pipelines.size) feature('CI pipeline', OPTIONAL);
   else feature('CI pipeline', unprovisioned.length ? UNAVAILABLE : READY, unprovisioned.length ? `${unprovisioned.join(', ')} runs Playwright tests without installing a browser` : undefined);
 
   // Dependency versions: the harness's cleared runtime graph against what npm installed here.

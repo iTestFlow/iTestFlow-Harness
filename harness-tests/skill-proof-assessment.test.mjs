@@ -5,6 +5,26 @@ import {tmpdir} from 'node:os';
 import {join,dirname,relative,isAbsolute} from 'node:path';
 import {parseEvents,assessHost,semanticParity} from '../scripts/lib/skill-proof-assessment.mjs';
 
+import {codexReads} from '../scripts/prove-skill.mjs';
+
+test('proof read commands name both canonical roots on Windows and POSIX',()=>{
+ for(const platform of ['win32','linux'])for(const installed of [true,false]){
+  const parent=platform==='win32'?'C:/proof space':'/tmp/proof space',projectRoot=parent+'/consumer';
+  const packageRoot=installed?projectRoot+'/node_modules/itestflow-harness':parent+'/package';
+  const lines=codexReads({projectRoot,packageRoot},platform).split('\n');
+  const read=platform==='win32'?'Get-Content -Raw -LiteralPath':'cat';
+  assert.equal(lines[1],read+" '"+packageRoot+"/.agents/skills/element-locators/SKILL.md'");
+  assert.equal(lines[2],read+" '"+projectRoot+"/locator-cases.json'");
+ }
+});
+test('literal cat receipts require complete canonical contents',t=>{
+ const proof=fixture(t);
+ for(const event of proof.events)if(event.item)event.item.command=event.item.command.replace('Get-Content','cat');
+ assert.equal(assessHost(proof).status,'PASS');
+ proof.events[0].item.aggregated_output='excerpt';
+ assert.equal(assessHost(proof).status,'FAIL');
+});
+
 function fixture(t,host='codex') {
   const base=realpathSync(tmpdir()),root=mkdtempSync(join(base,'pom-proof-'));
   t.after(()=>{const path=relative(base,realpathSync(root));assert(!isAbsolute(path) && path.startsWith('pom-proof-'));rmSync(root,{recursive:true});});
@@ -43,7 +63,7 @@ function fixture(t,host='codex') {
     }
   }
   if(host==='codex')events.push({type:'turn.completed'});
-  else events.push({type:'system',subtype:'init',skills:['playwright-pom-harness:element-locators'],plugins:[{name:'playwright-pom-harness',path:roots.packageRoot}]},{type:'result',is_error:false,structured_output:answer});
+  else events.push({type:'system',subtype:'init',skills:['itestflow-harness:element-locators'],plugins:[{name:'itestflow-harness',path:roots.packageRoot}]},{type:'result',is_error:false,structured_output:answer});
   return {host,roots,answer,events,processResult:{exitCode:0,timedOut:false,packageUnchanged:true},packageUnchanged:true,discovery:{found:[{path:join(roots.packageRoot,skill),enabled:true}],errors:[]}};
 }
 
@@ -149,10 +169,10 @@ test('library proof requires every expected native registration on both hosts',t
    const data=fixture(t,host);data.expectedSkills=['element-locators','action-methods'];
    assert.equal(assessHost(data).status,'FAIL');
    if(host==='codex')data.discovery.library=data.expectedSkills.map(name=>({name,valid:true}));
-   else data.events.find(e=>e.subtype==='init').skills.push('playwright-pom-harness:action-methods');
+   else data.events.find(e=>e.subtype==='init').skills.push('itestflow-harness:action-methods');
    assert.equal(assessHost(data).status,'PASS');
    if(host==='codex')data.discovery.library[1].valid=false;
-   else data.events.find(e=>e.subtype==='init').skills.push('playwright-pom-harness:action-methods');
+   else data.events.find(e=>e.subtype==='init').skills.push('itestflow-harness:action-methods');
    assert.equal(assessHost(data).status,'FAIL');
  }
 });

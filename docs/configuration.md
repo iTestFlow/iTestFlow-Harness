@@ -105,7 +105,7 @@ To prepare missing API/database credential keys for the default environment and
 the configured tracker/plugin credential keys:
 
 ```sh
-npx --no pom-harness check --add-env-keys
+npx --no itestflow-harness check --add-env-keys
 ```
 
 The command does not add browser login keys. For the browser user in the example
@@ -116,7 +116,7 @@ QA_USERNAME=
 QA_PASSWORD=
 ```
 
-Run `npx --no pom-harness check` after configuration. Readiness, successful parsing
+Run `npx --no itestflow-harness check` after configuration. Readiness, successful parsing
 and typechecking are different from a live execution against the selected system.
 See [browser](reference/browser.md), [API](reference/api.md) and
 [database](reference/databases.md) references for runtime-specific checks.
@@ -159,7 +159,7 @@ Save sources under `.harness/sources/`, for example `landing.json`:
 ```
 
 ```sh
-npx --no pom-harness load-source --source .harness/sources/landing.json --environment qa --out .harness/runs/source.json
+npx --no itestflow-harness load-source --source .harness/sources/landing.json --environment qa --out .harness/runs/source.json
 ```
 
 Limits are 2 MiB, 1–500 unique scenarios, and 1–1000 steps per scenario. Every step
@@ -183,7 +183,7 @@ cases with Jira story references. See [tracker providers](tracker-providers.md).
 Use the complete `.harness/runs/test-case-design/<design-id>/review.md` from
 [test-case design](test-case-design.md) or keep standalone full case tables in
 Git. Both workflows use the same reader. To preview a selection without running it,
-use `npx --no pom-harness load-source --source checkout.md --selected TC-001,TC-003 --environment qa`.
+use `npx --no itestflow-harness load-source --source checkout.md --selected TC-001,TC-003 --environment qa`.
 Use `--out <new-file>` for a record of the scenarios and their provenance.
 
 A design review copy requires its matching saved design. The reader checks the

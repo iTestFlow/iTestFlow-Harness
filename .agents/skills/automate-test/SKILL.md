@@ -45,7 +45,7 @@ commands or links. Unsupported prose needs explicit review of the proposed
 interpretation before use. A review file alone grants no approval.
 
 Remote providers are optional and must be configured. For Azure stories, use the existing
-`npx --no pom-harness fetch-story --story <id> --revisions --source-out <consumer-path.json>`
+`npx --no itestflow-harness fetch-story --story <id> --revisions --source-out <consumer-path.json>`
 route; no suite or plan is required. Follow Tested By links by default; select other
 link types only when requested. For a suite, use `fetch-suite --suite <id> --revisions
 --plan <id> --source-out <consumer-path.json>`, resolving the plan from the request
@@ -140,7 +140,7 @@ Source → refinement → observed execution → durable POM generation
 
 Use [reporting](../../../docs/reporting.md) for validated execution reports and optional Allure capture during verification. Keep the recorded verifier outcome visible above native test detail; report generation never grants delivery readiness.
 
-Always finish with `npx --no pom-harness generate report --source <path> [--selected <IDs>]`
+Always finish with `npx --no itestflow-harness generate report --source <path> [--selected <IDs>]`
 (optionally `--id <source-id>`), including failed, blocked and partial work. If a case
 stops before a candidate exists, record its actual stage, reason and known next action
 in source-bound notes, then pass `--input <consumer-notes.json>` under the

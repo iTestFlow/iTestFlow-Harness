@@ -17,10 +17,10 @@ TC-003 from checkout.md”. Select a directory explicitly for a suite. Use the
 [Markdown format](configuration.md#markdown-test-cases) or local scenario JSON.
 
 ```sh
-npx --no pom-harness execute prepare local login-tests.md --environment qa
-npx --no pom-harness execute prepare local checkout.md --selected TC-001,TC-003 --environment qa
-npx --no pom-harness execute prepare local tests/smoke/ --environment qa
-npx --no pom-harness execute prepare local checkout.md --from-snapshot <previous-exec>
+npx --no itestflow-harness execute prepare local login-tests.md --environment qa
+npx --no itestflow-harness execute prepare local checkout.md --selected TC-001,TC-003 --environment qa
+npx --no itestflow-harness execute prepare local tests/smoke/ --environment qa
+npx --no itestflow-harness execute prepare local checkout.md --from-snapshot <previous-exec>
 ```
 
 Check the returned selection and exclusions. Refine and freeze the returned
@@ -89,16 +89,16 @@ handoffs use `execute prepare local <source.json>`. See [native scope examples](
 Azure CLI equivalents run from the consumer:
 
 ```sh
-npx --no pom-harness execute prepare suite 4521 --plan 4500 --environment qa
+npx --no itestflow-harness execute prepare suite 4521 --plan 4500 --environment qa
 # Review the returned .harness/runs/<exec>/refinement.json.
-npx --no pom-harness execute freeze <exec>
-npx --no pom-harness execute next <exec>
-npx --no pom-harness execute do <exec> status
-npx --no pom-harness execute do <exec> begin-step s001
-npx --no pom-harness execute do <exec> look
+npx --no itestflow-harness execute freeze <exec>
+npx --no itestflow-harness execute next <exec>
+npx --no itestflow-harness execute do <exec> status
+npx --no itestflow-harness execute do <exec> begin-step s001
+npx --no itestflow-harness execute do <exec> look
 # Observe, act and check through the skill's live protocol.
-npx --no pom-harness execute do <exec> end-step --effect confirmed
-npx --no pom-harness execute report <exec>
+npx --no itestflow-harness execute do <exec> end-step --effect confirmed
+npx --no itestflow-harness execute report <exec>
 ```
 
 Use the execution ID from `prepare`. Story preparation uses Tested By links; suites
@@ -121,8 +121,8 @@ for reference. Review fresh draft entries, freeze, and run the new execution ID.
 To repeat the captured selection, pass `--from-snapshot` with the saved execution ID.
 
 ```sh
-npx --no pom-harness execute prepare story 400 --from-snapshot <previous-exec>
-npx --no pom-harness execute prepare suite 4521 --from-snapshot <previous-exec>
+npx --no itestflow-harness execute prepare story 400 --from-snapshot <previous-exec>
+npx --no itestflow-harness execute prepare suite 4521 --from-snapshot <previous-exec>
 ```
 
 The response is `FROZEN` and includes the new execution ID and `parentExecutionId`.
@@ -237,10 +237,10 @@ private replies are not evidence. Canonical receipts precede sequence links atom
 consumed inbox files are removed.
 
 ```sh
-npx --no pom-harness execute status <exec> --readiness
-npx --no pom-harness execute resume <exec>
-npx --no pom-harness execute next <exec> --rerun <scenario-id>
-npx --no pom-harness execute stop <exec>
+npx --no itestflow-harness execute status <exec> --readiness
+npx --no itestflow-harness execute resume <exec>
+npx --no itestflow-harness execute next <exec> --rerun <scenario-id>
+npx --no itestflow-harness execute stop <exec>
 ```
 
 `resume` selects interrupted/integrity-invalid work when applicable; next/resume accept
@@ -272,7 +272,7 @@ through the mailbox. Save/reuse needs an observed landmark rechecked per scenari
 Reuse stays within the execution; imported SSO/MFA state is supported:
 
 ```sh
-npx --no pom-harness execute login-state <exec> import <target> <user> <file>
+npx --no itestflow-harness execute login-state <exec> import <target> <user> <file>
 ```
 
 Report/stop removes saved state unless `--keep-login`; browser cleanup always removes
@@ -312,8 +312,8 @@ validate-only requests. Use the [bug review](bug-reporting.md) to search for exi
 bugs. Result preview validates suite points:
 
 ```sh
-npx --no pom-harness execute file-bugs <exec>
-npx --no pom-harness execute publish-results <exec>
+npx --no itestflow-harness execute file-bugs <exec>
+npx --no itestflow-harness execute publish-results <exec>
 ```
 
 After concrete preview and authorization, repeat with `--execute` and the original

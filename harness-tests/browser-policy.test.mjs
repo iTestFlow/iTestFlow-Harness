@@ -90,7 +90,7 @@ test('owned process trees never adopt an older process through a reused parent P
 // A fake installed package laid out as npm installs it; versions are the proven pins.
 async function fakeNativeInstallation(packageRoot, {cli = '0.1.22', playwright = '1.64.0-alpha-1790635538000'} = {}) {
   const manifests = {
-    '': {name: 'playwright-pom-harness', version: '0.0.0'},
+    '': {name: 'itestflow-harness', version: '0.0.0'},
     'node_modules/@playwright/cli': {name: '@playwright/cli', version: cli},
     'node_modules/playwright': {name: 'playwright', version: playwright, exports: {'./package.json': './package.json'}},
     // The exported coreBundle target is deliberately absent, as in a damaged installation.

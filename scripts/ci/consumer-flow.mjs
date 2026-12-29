@@ -3,6 +3,7 @@
 // update, roll back and fail on purpose. Browsers are skipped; npm needs registry access.
 // Usage: consumer-flow.mjs <new workspace> [--archive <archive or folder>] [--npm <npm-cli.js>] [--npm-major <n>]
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {mkdirSync, readFileSync, writeFileSync, copyFileSync, existsSync, readdirSync, realpathSync, chmodSync, cpSync, rmSync, lstatSync, statSync} from 'node:fs';
 import {join, resolve, dirname, basename} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -38,11 +39,11 @@ function pack(source, destination) {
 // The archive under test: given (a file, or the folder installed validation packed into), or packed here.
 let archive = option('--archive') && resolve(option('--archive'));
 if (archive && statSync(archive).isDirectory()) {
-  const found = readdirSync(archive).filter(name => /^playwright-pom-harness-.+\.tgz$/.test(name));
+  const found = readdirSync(archive).filter(name => /^itestflow-harness-.+\.tgz$/.test(name));
   assert.equal(found.length, 1, 'Expected exactly one archive in the given folder.'); archive = join(archive, found[0]);
 }
 if (!archive) archive = pack(packageRoot, workspace);
-const manifest = archiveManifest(archive), name = `playwright-pom-harness-${manifest.version}.tgz`;
+const manifest = archiveManifest(archive), name = `itestflow-harness-${manifest.version}.tgz`;
 assert.equal(basename(archive), name, 'The archive needs its versioned release name.');
 // The release assets: exactly the archive these flows validate, and its checksum.
 mkdirSync(join(workspace, 'release'));
@@ -60,15 +61,15 @@ const commit = (root, message) => {git(root, 'add', '-A'); git(root, 'commit', '
 /** What an AI does: download the archive and its checksum into the project folder. */
 const download = (root, file = archive) => {const tgz = join(root, basename(file)); copyFileSync(file, tgz); writeFileSync(`${tgz}.sha256`, `${hash(readFileSync(file))}  ${basename(file)}\n`); return tgz;};
 const parse = result => {try {return JSON.parse(result.stdout);} catch {throw new Error(`Expected JSON output (exit ${result.exitCode}); inspect the step log.`);}};
-const setup = (root, tgz, extra = []) => parse(run([npx, '--yes', '--package', tgz, 'pom-harness', 'setup', '--skip-browsers', '--json', ...extra], root));
-const harness = (root, ...argv) => run([npx, '--no', 'pom-harness', ...argv], root);
+const setup = (root, tgz, extra = []) => parse(run([npx, '--yes', '--package', tgz, 'itestflow-harness', 'setup', '--skip-browsers', '--json', ...extra], root));
+const harness = (root, ...argv) => run([npx, '--no', 'itestflow-harness', ...argv], root);
 const check = root => {const result = harness(root, 'check', '--json'); return {...parse(result), exit: result.exitCode};};
 const feature = (report, prefix) => report.features.find(item => item.name.startsWith(prefix))?.status;
 const noDrift = report => assert(!report.notes.some(note => note.startsWith('Dependency versions differ')), `Installed dependency closure drifted: ${report.notes.join(' ')}`);
 const fingerprint = (root, files) => Object.fromEntries(files.map(file => [file, existsSync(join(root, file)) ? hash(readFileSync(join(root, file))) : null]));
 const tracked = root => git(root, 'status', '--porcelain', '--untracked-files=no').trim();
 const linked = (root, rel) => realpathSync.native(join(root, rel));
-const installedSkill = (root, skill) => realpathSync.native(join(root, 'node_modules/playwright-pom-harness/.agents/skills', skill));
+const installedSkill = (root, skill) => realpathSync.native(join(root, 'node_modules/itestflow-harness/.agents/skills', skill));
 const linkedVersion = (root, skill) => JSON.parse(readFileSync(join(linked(root, `.claude/skills/${skill}`), '../../../package.json'), 'utf8')).version;
 const stops = result => JSON.stringify(result.stops ?? result.errors ?? result.status);
 
@@ -103,6 +104,169 @@ function nextArchive() {
   }
   writeFileSync(join(source, 'VERSION'), `${version}\n`);
   return {version, file: pack(source, folder)};
+}
+
+// Historical release bytes are CI inputs. Verify the same-tag checksum and
+// pinned digest before allowing npx to execute any code from the fixture.
+function migrateReleased(version, expected) {
+  const old = 'playwright-pom-harness', current = 'itestflow-harness';
+  const legacy = resolve(option('--legacy'), old + '-' + version + '.tgz');
+  assert.equal(readFileSync(legacy + '.sha256', 'utf8').trim(), expected + '  ' + basename(legacy));
+  assert.equal(hash(readFileSync(legacy)), expected);
+  assert.equal(archiveManifest(legacy).name, old);
+  assert.equal(archiveManifest(legacy).version, version);
+  const target = join(workspace, 'release', name);
+  assert(!existsSync(join(workspace, 'release', old + '-' + manifest.version + '.tgz')));
+  assert.equal(hash(readFileSync(target)), readFileSync(target + '.sha256', 'utf8').split(' ')[0]);
+  if (version === '5.1.0') {
+    // Resolve the actual published instructions against a numbered future
+    // fixture. The real release version stays untouched.
+    const release = {tag: 'v6.0.0', assets: ['itestflow-harness-6.0.0.tgz', 'itestflow-harness-6.0.0.tgz.sha256']};
+    const instructions = ['package/README.md', 'package/.agents/skills/harness-setup/references/playbook.md'];
+    for (const {path, body} of entries(legacy)) if (instructions.includes(path)) {
+      const text = body.toString('utf8');
+      assert.match(text, /releases\/latest/);
+      const asset = text.match(/playwright-pom-harness-<version>\.tgz/)[0].replace('<version>', release.tag.slice(1));
+      const url = 'https://github.com/iTestFlow/iTestFlow-Harness/releases/download/' + release.tag + '/' + asset;
+      assert(!release.assets.includes(basename(url)));
+      const corrected = basename(url).replace(old, current);
+      assert.deepEqual(release.assets, [corrected, corrected + '.sha256']);
+      instructions.splice(instructions.indexOf(path), 1);
+    }
+    assert.deepEqual(instructions, []);
+  }
+  const root = project('released-' + version), json = file => JSON.parse(readFileSync(join(root, file), 'utf8'));
+  git(root, 'config', 'core.autocrlf', 'false');
+  const released = parse(run([npx, '--yes', '--package', legacy, 'pom-harness', 'setup', '--skip-browsers', '--json'], root));
+  assert.equal(released.status, 'DONE', stops(released));
+  const pkg = json('package.json'), before = pkg.devDependencies['@playwright/test'];
+  pkg.scripts.postinstall = 'node before.cjs && ' + pkg.scripts.postinstall + ' && node after.cjs';
+  const consumer = {
+    'before.cjs': "require('node:fs').appendFileSync('hooks.log','A')",
+    'after.cjs': "const fs=require('node:fs'), path='.agents/skills/element-locators'; " +
+      "const pkg=Object.keys(require('./package.json').devDependencies).find(n=>n.endsWith('-harness')); " +
+      "require('node:assert/strict').equal(fs.realpathSync(path),fs.realpathSync('node_modules/'+pkg+'/'+path)); " +
+      "fs.appendFileSync('hooks.log','B')",
+    'tests/upgrade.spec.ts': "import {test,expect} from '@playwright/test'; test('consumer migration',async()=>{expect(21+21).toBe(42)});",
+    'pages/Cart.ts': 'export class Cart {}', 'services/cart.ts': 'export const currency = "EUR";',
+    'azure-pipelines.yml': 'steps: []', '.github/workflows/team.yml': '# Team workflow',
+    '.harness/state/pending.json': '{"marker":"pom-harness.delivery","state":"uncertain"}',
+    '.harness/knowledge/team.md': 'Team knowledge', '.env': '# private local settings',
+  };
+  write(root, {...consumer, 'package.json': JSON.stringify(pkg, null, 2) + '\n'});
+  const reporter = 'src/utils/AllureReport.ts', owned = [...Object.keys(consumer), 'playwright.config.ts',
+    'src/utils/ApiActions.ts', 'src/utils/UiActions.ts', reporter, 'src/config/reporting.ts',
+    '.harness/vendor/' + basename(legacy)];
+  const watched = [...owned, 'package.json', 'package-lock.json', 'AGENTS.md', 'CLAUDE.md', '.harness/links.json'];
+  const saved = fingerprint(root, watched), protectedFiles = fingerprint(root, owned);
+  commit(root, 'Before identity upgrade');
+  const preview = setup(root, target, ['--dry-run']);
+  assert.equal(preview.status, 'PLANNED', stops(preview));
+  assert.deepEqual(fingerprint(root, watched), saved);
+  assert(!existsSync(join(root, 'hooks.log')));
+  const result = setup(root, target);
+  assert.equal(result.status, 'DONE', stops(result));
+  assert.deepEqual(result.migration, preview.migration);
+  assert.deepEqual(result.links, preview.links);
+  assert.deepEqual(result.changed.slice().sort(), preview.changes.filter(file => !file.endsWith('ROOTS.md') && !file.startsWith('.harness/state/') && file !== '.harness/installation.json').sort());
+  assert.equal(result.previousPackage, old); assert.equal(result.previousVersion, version);
+  assert.equal(result.checksum, true);
+  assert.deepEqual(fingerprint(root, owned), protectedFiles);
+  assert.equal(readFileSync(join(root, 'hooks.log'), 'utf8'), 'AB');
+  const updated = json('package.json');
+  assert.equal(updated.scripts.postinstall, pkg.scripts.postinstall.replace(old, current));
+  assert.equal(updated.devDependencies['@playwright/test'], before);
+  assert(!updated.devDependencies[old] && !json('package-lock.json').packages['node_modules/' + old]);
+  assert(!existsSync(join(root, 'node_modules', old)));
+  assert.equal(feature(check(root), 'skills'), 'ready');
+  const exercise = (delivery, compatible) => {
+    const result = command([join(root, 'node_modules/@playwright/test/cli.js'), 'test', 'tests/upgrade.spec.ts', '--retries=0'],
+      {cwd: root, env: {...env, HARNESS_ALLURE_DELIVERY: delivery}});
+    assert.equal(result.exitCode, 0, 'Native Playwright must stay green.');
+    assert.match(result.output, /1 passed/);
+    assert.equal(existsSync(join(root, delivery, 'index.html')), compatible);
+    if (compatible) {
+      assert(existsSync(join(root, delivery + '-html/index.html')));
+      assert.doesNotMatch(result.output, /Report generation or opening failed/);
+    } else assert.match(result.output, /Report generation or opening failed/);
+  };
+  if (version === '5.1.0') {
+    const stale = 'reports/allure-report/index.html', original = readFileSync(join(root, reporter), 'utf8');
+    write(root, {[stale]: 'previous invocation'});
+    exercise('reports/delivery-' + randomUUID(), false);
+    write(root, {[reporter]: original.replace(old, current)});
+    exercise('reports/delivery-' + randomUUID(), false);
+    assert.equal(readFileSync(join(root, stale), 'utf8'), 'previous invocation');
+    rmSync(join(root, stale)); // Only our deliberately invalid sentinel.
+    write(root, {[reporter]: original});
+  }
+  // Neither entry point may turn a preview into a destructive restore.
+  const journalFile = '.harness/state/setup/' + result.journal + '/journal.json';
+  const guarded = [...watched, journalFile, 'hooks.log', '.harness/links.json'];
+  const snapshot = fingerprint(root, guarded);
+  for (const rejected of [
+    harness(root, 'setup', '--restore', '--dry-run', '--json'),
+    run([npx, '--yes', '--package', target, 'itestflow-harness', 'setup', '--dry-run', '--restore', '--json'], root),
+  ]) {
+    assert.equal(rejected.exitCode, 1);
+    assert.equal(parse(rejected).status, 'STOPPED');
+    assert.deepEqual(fingerprint(root, guarded), snapshot);
+  }
+  // A later edit is never erased. Reconcile it explicitly before retrying.
+  const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8');
+  write(root, {'AGENTS.md': agents + 'Later decision'});
+  const failed = harness(root, 'setup', '--restore', '--json');
+  assert.equal(failed.exitCode, 1); assert.equal(parse(failed).status, 'FAILED');
+  assert(existsSync(join(root, '.harness/state/setup', result.journal, 'journal.json')));
+  assert(readFileSync(join(root, 'AGENTS.md'), 'utf8').endsWith('Later decision'));
+  write(root, {'AGENTS.md': agents});
+  if (version === '5.1.0') {
+    // An empty offline npm cache prevents the required runner reinstall.
+    const broken = command([join(root, 'node_modules', current, 'scripts/cli.mjs'), 'setup', '--restore', '--json'],
+      {cwd: root, env: {...env, npm_config_cache: join(workspace, 'offline-cache'), npm_config_offline: 'true'}});
+    assert.equal(broken.exitCode, 1);
+    assert.match(stops(parse(broken)), /npm ci failed/);
+    assert(existsSync(join(root, '.harness/state/setup', result.journal, 'journal.json')));
+    assert(!existsSync(join(root, 'node_modules', current, 'scripts/cli.mjs')));
+  }
+  const restored = version === '5.1.0' ? setup(root, target, ['--restore']) : parse(harness(root, 'setup', '--restore', '--json'));
+  assert.equal(restored.status, 'RESTORED', stops(restored));
+  assert.equal(readFileSync(join(root, 'hooks.log'), 'utf8'), 'ABAB');
+  assert.deepEqual(fingerprint(root, watched), saved);
+  assert.equal(feature(parse(run([npx, '--no', 'pom-harness', 'check', '--json'], root)), 'skills'), 'ready');
+  if (version === '5.1.0') {
+    const native = run([join(root, 'node_modules/@playwright/test/cli.js'), 'test', 'tests/upgrade.spec.ts', '--retries=0'], root);
+    assert.equal(native.status, 'PASS'); assert.doesNotMatch(native.output, /Report generation or opening failed/);
+    assert(statSync(join(root, 'reports/allure-report/index.html')).size > 1000);
+    assert.equal(setup(root, target).status, 'DONE');
+    commit(root, 'Identity upgrade');
+    const clone = join(workspace, 'upgraded-crlf');
+    git(workspace, 'clone', '-q', '-c', 'core.autocrlf=true', root, clone);
+    assert.equal(run([npm, 'ci'], clone).status, 'PASS');
+    assert.equal(feature(check(clone), 'skills'), 'ready');
+    assert.equal(readFileSync(join(clone, 'hooks.log'), 'utf8'), readFileSync(join(root, 'hooks.log'), 'utf8') + 'AB');
+
+    // Explicit approval in this disposable project only. Leave team code untouched.
+    const examples = join(root, 'node_modules', current, 'examples');
+    for (const file of [reporter, 'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts',
+      'playwright.config.ts', 'global-setup.ts', 'allurerc.json', 'github-actions-playwright.yml', 'azure-pipelines.yml'])
+      copyFileSync(join(examples, file), join(root, file));
+    const pins = JSON.parse(readFileSync(join(examples, 'package-lock.json'), 'utf8')).packages;
+    const deps = ['@playwright/test', 'playwright', 'allure', 'allure-playwright', 'allure-js-commons'];
+    assert.equal(run([npm, 'install', '--save-dev', '--save-exact', ...deps.map(dep => dep + '@' + pins['node_modules/' + dep].version)], root).status, 'PASS');
+    for (let i = 0; i < 2; i++) exercise('reports/delivery-' + randomUUID(), true);
+    commit(root, 'Approved reporting adoption');
+    assert.equal(harness(root, 'unlink').status, 'PASS');
+    git(root, 'revert', '--no-edit', 'HEAD');
+    git(root, 'revert', '--no-edit', 'HEAD~2');
+    assert.equal(run([npm, 'ci'], root).status, 'PASS');
+    assert.equal(feature(parse(run([npx, '--no', 'pom-harness', 'check', '--json'], root)), 'skills'), 'ready');
+    assert.deepEqual(fingerprint(root, owned), protectedFiles);
+    const restoredNative = run([join(root, 'node_modules/@playwright/test/cli.js'), 'test', 'tests/upgrade.spec.ts', '--retries=0'], root);
+    assert.equal(restoredNative.status, 'PASS');
+    assert.doesNotMatch(restoredNative.output, /Report generation or opening failed/);
+  }
+  return {version, before, previousPackage: result.previousPackage, sha256: expected, protectedFiles: owned.length};
 }
 
 const flows = [];
@@ -161,9 +325,9 @@ flow('C2', 'A project without Playwright keeps its files and gets the starter', 
   const result = setup(c2, download(c2)); assert.equal(result.status, 'DONE', stops(result)); assert(result.starter?.length, 'The starter was not added.');
   const updated = JSON.parse(readFileSync(join(c2, 'package.json'), 'utf8'));
   assert.equal(updated.name, 'existing-app'); assert.equal(updated.scripts.start, 'node index.js');
-  assert.equal(updated.devDependencies['playwright-pom-harness'], `file:.harness/vendor/${name}`);
+  assert.equal(updated.devDependencies['itestflow-harness'], `file:.harness/vendor/${name}`);
   for (const dependency of ['@playwright/test', 'playwright']) assert.equal(updated.devDependencies[dependency], '1.66.1');
-  assert(updated.scripts.postinstall.includes('playwright-pom-harness/scripts/postinstall.mjs'), 'The link-restoring postinstall is missing.');
+  assert(updated.scripts.postinstall.includes('itestflow-harness/scripts/postinstall.mjs'), 'The link-restoring postinstall is missing.');
   assert.deepEqual(fingerprint(c2, ['index.js']), before);
   const report = check(c2); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
   commit(c2, 'Adopt the harness'); return {starterFiles: result.starter.length};
@@ -214,16 +378,20 @@ flow('C6', 'An update to the next archive replaces the vendored archive and keep
   const result = setup(c1, download(c1, next.file)); assert.equal(result.status, 'DONE', stops(result));
   assert.equal(result.previousVersion, manifest.version); assert.equal(result.version, next.version);
   assert.deepEqual(readdirSync(join(c1, '.harness/vendor')), [basename(next.file)]);
-  assert.equal(JSON.parse(readFileSync(join(c1, 'package-lock.json'), 'utf8')).packages['node_modules/playwright-pom-harness'].version, next.version);
+  assert.equal(JSON.parse(readFileSync(join(c1, 'package-lock.json'), 'utf8')).packages['node_modules/itestflow-harness'].version, next.version);
   const report = check(c1); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
   commit(c1, 'Update the harness'); assert.equal(git(c1, 'status', '--porcelain').trim(), '');
-  return {from: manifest.version, to: next.version};
+  const migrations = option('--legacy') ? [
+    migrateReleased('5.1.0', 'a60596e64b738e6c829f443578c0f6aa23c41b18fcff41366ea4bb63ebfc0da0'),
+    migrateReleased('3.1.0', 'f527496e45e38e5890647badb2bad0dd2d6ccb4a9faa0fc2689dc878ebf6c569'),
+  ] : [];
+  return {from: manifest.version, to: next.version, migrations};
 });
 flow('C9', 'Two projects on different versions each use their own installation', () => {
   assert(next, 'Needs C6.');
   assert.equal(linkedVersion(c1, 'test-data'), next.version); assert.equal(linkedVersion(c2, 'test-data'), manifest.version);
   for (const [root, version] of [[c1, next.version], [c2, manifest.version]]) {
-    assert.equal(check(root).exit, 0); assert(harness(root, 'help').stdout.includes(`pom-harness ${version}`), `The CLI in ${basename(root)} is not ${version}.`);
+    assert.equal(check(root).exit, 0); assert(harness(root, 'help').stdout.includes(`itestflow-harness ${version}`), `The CLI in ${basename(root)} is not ${version}.`);
   }
 });
 flow('C7', 'A rollback across the old layout keeps project data and writes nothing through links', () => {
@@ -240,7 +408,7 @@ flow('C7', 'A rollback across the old layout keeps project data and writes nothi
   write(root, data); commit(root, 'Old layout');
   const result = setup(root, download(root)); assert.equal(result.status, 'DONE', stops(result));
   commit(root, 'Adopt the harness');
-  const installed = join(root, 'node_modules/playwright-pom-harness'), before = JSON.stringify(snapshotInstalledPackage(installed));
+  const installed = join(root, 'node_modules/itestflow-harness'), before = JSON.stringify(snapshotInstalledPackage(installed));
   assert.equal(harness(root, 'unlink').status, 'PASS', 'unlink failed.');
   git(root, 'revert', '--no-edit', 'HEAD');
   assert.equal(JSON.stringify(snapshotInstalledPackage(installed)), before, 'The rollback wrote into node_modules.');
@@ -279,7 +447,7 @@ flow('F2', 'A failure after install is reported, completes on a rerun, and resto
   const restore = failed('f2-restore'), restored = parse(harness(restore.root, 'setup', '--restore', '--json'));
   assert.equal(restored.status, 'RESTORED', stops(restored));
   assert.deepEqual(fingerprint(restore.root, ['package.json', 'package-lock.json', 'AGENTS.md']), restore.before);
-  assert(!existsSync(join(restore.root, '.harness')), 'The restore left harness state behind.'); assert(!existsSync(join(restore.root, 'node_modules/playwright-pom-harness')), 'The restore left the harness installed.');
+  assert(!existsSync(join(restore.root, '.harness')), 'The restore left harness state behind.'); assert(!existsSync(join(restore.root, 'node_modules/itestflow-harness')), 'The restore left the harness installed.');
 });
 flow('C8', 'An empty folder under a parent package.json needs an explicit project root', () => {
   const parent = join(workspace, 'c8-parent'), root = join(parent, 'tests'), parentManifest = manifestText('c8-parent');
@@ -316,7 +484,7 @@ flow('C10', 'Consumer dependencies retain their own versions through setup and n
   const expected = Object.fromEntries(Object.keys(before).map(name => [name, cleared[`node_modules/${name}`].version]));
   const verify = () => {
     assert.deepEqual(versions(root), before, 'The independent consumer graph changed.');
-    const tedious = dependency(join(root, 'node_modules/playwright-pom-harness'), 'tedious');
+    const tedious = dependency(join(root, 'node_modules/itestflow-harness'), 'tedious');
     assert.deepEqual(versions(tedious.directory), expected, 'The harness dependency graph drifted.');
     assert.equal(run([npm, 'ls', '--all'], root).status, 'PASS', 'npm reports an invalid dependency tree.');
     const report = check(root); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);

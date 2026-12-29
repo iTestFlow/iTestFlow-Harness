@@ -85,7 +85,7 @@ response and use `failOnStatusCode: false` for expected negative responses.
 Restrict access to API reports. Business data and free text remain visible even with credential masking.
 Match `Request details` with `Response details` or `Request error` by operation ID and reconcile uncertain writes.
 Setup skips existing starter files. Follow the installed migration guide at
-`node_modules/playwright-pom-harness/docs/reference/api-replay.md`.
+`node_modules/itestflow-harness/docs/reference/api-replay.md`.
 
 ## Report locations
 
@@ -118,7 +118,7 @@ other Allure attachments remain available.
 
 The optional harness workflows use the same current/archive publication for
 standalone and generation verification captures. Pass the returned recording directory to
-`npx --no pom-harness generate-allure --input <recording-directory>` after the run.
+`npx --no itestflow-harness generate-allure --input <recording-directory>` after the run.
 Two independent verification runs retain two native reports. Harness QA reports
 remain separate under `reports/harness/automation-<timestamp>[-NNN]/` and
 `reports/harness/execution-<timestamp>[-NNN]/`; they include blocked and ungenerated

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// pom-harness: setup (install, update, repair, restore), check, unlink, and pass-throughs to the existing
+// itestflow-harness: setup (install, update, repair, restore), check, unlink, and pass-throughs to the existing
 // scripts. Every command except a setup started from an archive acts only as the project's own installation.
 import {spawnSync} from 'node:child_process';
 import {join, resolve} from 'node:path';
@@ -16,7 +16,7 @@ const SCRIPTS = {
   generate: 'generate-tests.mjs', 'render-results': 'render-results.mjs', 'generate-allure': 'generate-allure.mjs',
   execute: 'execute-test.mjs', context: 'project-context.mjs', requirements: 'requirements-analysis.mjs', 'test-case-design': 'test-case-design.mjs', 'bug-report': 'bug-report.mjs',
 };
-const USAGE = `pom-harness ${VERSION}
+const USAGE = `itestflow-harness ${VERSION}
 
   setup [--archive <path>] [--environment <name> --mode test|protected|custom] [--skip-browsers] [--project-root <dir>] [--dry-run] [--json]
         install from the release archive, or update, repair and configure the installed harness
@@ -44,15 +44,18 @@ const same = (left, right) => {try {return realpathSync(left) === realpathSync(r
 function print(result, json) {
   if (json) {console.log(JSON.stringify(result, null, 2)); return;}
   const lines = [], list = (title, items) => {if (items?.length) lines.push(title, ...items.map(item => `  - ${item}`));};
+  if (result.previousPackage) lines.push('Previous installation: ' + result.previousPackage + ' ' + result.previousVersion);
+  if (result.journal) lines.push('Setup run: ' + result.journal + (result.newVersion ? ' (target ' + result.newVersion + ')' : ''));
+  list('Managed changes:', result.migration);
   if (['DONE', 'INCOMPLETE'].includes(result.status)) {
-    lines.push(`Playwright POM Harness ${result.version} is set up${result.previousVersion ? ` (was ${result.previousVersion})` : ''}.`);
+    lines.push(`iTestFlow Harness ${result.version} is set up${result.previousVersion ? ` (was ${result.previousVersion})` : ''}.`);
     if (result.checksum) lines.push('The archive matched its published checksum.');
     lines.push(`Skill links: ${result.links.created} created, ${result.links.repaired} repaired, ${result.links.removed} removed.`);
     list('Changed files:', result.changed); list('Replaced legacy folders:', result.removedFolders); list('Added starter files:', result.starter); list('Needs a decision:', result.reports);
     lines.push('Readiness:', ...result.readiness.map(item => `  ${item.status.padEnd(24)} ${item.name}${item.detail ? ` (${item.detail})` : ''}`));
     list('Errors:', result.errors); list('Notes:', result.notes); list(`Upgrade actions since ${result.previousVersion}:`, result.upgradeActions); list('Next:', result.next);
   } else if (result.status === 'PLANNED') {
-    lines.push(result.archive ? `Setup would install playwright-pom-harness ${result.version} from ${result.archive}.` : `Setup would update this project's playwright-pom-harness ${result.version} setup.`);
+    lines.push(result.archive ? `Setup would install itestflow-harness ${result.version} from ${result.archive}.` : `Setup would update this project's itestflow-harness ${result.version} setup.`);
     list('Files it would change:', result.changes); lines.push(`Skill links: ${result.links.created} to create, ${result.links.repaired} to repair, ${result.links.removed} to remove.`);
     list('Needs a decision:', result.reports); if (result.starter) lines.push('There is no Playwright framework yet, so the minimal starter would be added.');
   } else if (result.status === 'RESTORED') {
@@ -75,12 +78,15 @@ try {
     const options = parse(args, ['archive', 'environment', 'mode', 'project-root', 'configure', 'download'], ['skip-browsers', 'dry-run', 'json', 'restore', 'starter']);
     const projectRoot = resolve(options['project-root'] ?? process.cwd()), installed = installedProject(packageRoot);
     const common = {environment: options.environment, mode: options.mode, skipBrowsers: Boolean(options['skip-browsers'])};
-    if (options.configure) {
+    if ([options.configure, options.restore, options['dry-run']].filter(Boolean).length > 1) {
+      print({status: 'STOPPED', stops: ['Use setup --dry-run or setup --restore separately. Do not combine either with --configure.']}, options.json);
+      process.exitCode = 1;
+    } else if (options.configure) {
       // Stage 2, started by the bootstrap inside this freshly installed copy.
       const root = verifyInstallation(packageRoot), carried = JSON.parse(process.env.POM_HARNESS_SETUP_NOTES ?? '{}');
       writeResult(root, options.configure, configureInstalled({projectRoot: root, run: options.configure, ...common, starter: Boolean(options.starter), download: options.download, carried}));
     } else if (options.restore) {
-      const result = restoreLastRun(verifyInstallation(packageRoot)); print(result, options.json); if (!succeeded(result)) process.exitCode = 1;
+      const result = restoreLastRun(installed && same(installed, projectRoot) ? verifyInstallation(packageRoot) : projectRoot); print(result, options.json); if (!succeeded(result)) process.exitCode = 1;
     } else if (installed && same(installed, projectRoot)) {
       // The project's own copy: repair, add an environment, refresh. It never installs over itself.
       const root = verifyInstallation(packageRoot); if (options.archive) locateArchive(root, options.archive);
@@ -107,5 +113,5 @@ try {
     const projectRoot = verifyInstallation(packageRoot);
     const [script, ...prefix] = Array.isArray(SCRIPTS[command]) ? SCRIPTS[command] : [SCRIPTS[command]];
     process.exitCode = spawnSync(process.execPath, [join(packageRoot, 'scripts', script), ...prefix, ...args], {cwd: projectRoot, stdio: 'inherit', windowsHide: true}).status ?? 1;
-  } else throw new Error(`Unknown command "${command}". Run "pom-harness help".`);
-} catch (error) {console.error(`pom-harness: ${error.message}`); process.exitCode = 1;}
+  } else throw new Error(`Unknown command "${command}". Run "itestflow-harness help".`);
+} catch (error) {console.error(`itestflow-harness: ${error.message}`); process.exitCode = 1;}

@@ -136,7 +136,7 @@ Library API example (values and expectations are already frozen from the source)
 
 ```js
 import {deriveDbCandidate, reviewDbCandidate, readReviewedDb,
-  promoteDiscoveredQueries} from 'playwright-pom-harness/scripts/lib/database/discovery.mjs';
+  promoteDiscoveredQueries} from 'itestflow-harness/scripts/lib/database/discovery.mjs';
 
 const schema = await runtime.inspectSchema({target: 'orders-db',
   operationId: 'verify-order', invocationId: 'verify-order', tableHint: 'Order'});
@@ -182,7 +182,7 @@ summaries and library paths never change case verdicts or delivery readiness.
 ## Definitions and parameter binding
 
 Import `defineDatabaseOperation`/`createDatabaseRuntime` from
-`playwright-pom-harness/scripts/lib/database/index.mjs`. A SQL Server definition:
+`itestflow-harness/scripts/lib/database/index.mjs`. A SQL Server definition:
 
 ```js
 const create = defineDatabaseOperation({

@@ -55,16 +55,28 @@ function tar(entries) {
   return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
 }
 function tinyArchive(t, change = entries => entries) {
-  const root = temporary(t), source = temporary(t), name = `playwright-pom-harness-${version}.tgz`;
+  const root = temporary(t), source = temporary(t), name = `itestflow-harness-${version}.tgz`;
   const item = {version: '1.0.0', resolved: 'https://registry.npmjs.org/synthetic/-/synthetic-1.0.0.tgz', integrity: 'sha512-synthetic'};
   const lock = {version, packages: {'': {version}, 'node_modules/synthetic': item}};
   const runtime = new Map([['node_modules/synthetic/package.json', Buffer.from('{"name":"synthetic","version":"1.0.0"}')], ['node_modules/synthetic/LICENSE', Buffer.from('Synthetic license fixture\n')]]);
-  save(join(source, 'package.json'), {name: 'playwright-pom-harness', version, private: true, bundleDependencies: true});
+  save(join(source, 'package.json'), {name: 'itestflow-harness', version, private: true, bundleDependencies: true});
   save(join(source, 'npm-shrinkwrap.json'), lock); save(join(source, '.claude-plugin/plugin.json'), {version}); writeFileSync(join(source, 'VERSION'), version);
   const entries = ['package.json', 'npm-shrinkwrap.json', '.claude-plugin/plugin.json', 'VERSION'].map(file => ({name: `package/${file}`, body: readFileSync(join(source, file))}));
   entries.push({name: `package/${RUNTIME_BUNDLE_RECORD}`, body: JSON.stringify(runtimeBundleIntegrity(runtime, lock))}, ...[...runtime].map(([path, body]) => ({name: `package/${path}`, body})));
   const file = join(root, name); writeFileSync(file, tar(change(entries))); return {source, file};
 }
+
+test('bootstrap guidance pairs the selected release archive with its own checksum and executable',()=>{
+ for(const file of ['README.md','docs/getting-started.md','docs/migration-v6.md','.agents/skills/harness-setup/references/playbook.md']){
+  const text=readFileSync(join(packageRoot,file),'utf8');
+  for(const [asset,bin] of [['playwright-pom-harness-5.1.0','pom-harness'],['itestflow-harness-<version>','itestflow-harness']]){
+   const part=text.split('`'+asset+'.tgz`')[1]?.slice(0,180);
+   assert(part?.includes('`'+asset+'.tgz.sha256`')&&part.includes(bin+' setup`'),file);
+  }
+  assert.match(text,/Stop if the pair is missing, mixed/);
+  assert.match(text,/If latest is v5, wait for a published v6 tag/);
+ }
+});
 
 test('release context accepts only a manual main dispatch with an exact commit and run identity', () => {
   const env = {GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: context.commit, GITHUB_REPOSITORY: context.repository, GITHUB_RUN_ID: context.runId};

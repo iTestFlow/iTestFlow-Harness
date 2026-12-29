@@ -82,7 +82,7 @@ No acceptance-criteria mapping is required when the requirements are in Descript
 Missing mappings never authorize invented rules. Configure native bug defaults in
 `jira.bugs`; preview resolves current required fields and valid values.
 
-Run `npx --no pom-harness check --add-env-keys`, then `check`. Readiness describes
+Run `npx --no itestflow-harness check --add-env-keys`, then `check`. Readiness describes
 configuration/access requirements; it is not evidence of a successful live operation.
 
 ## Capture and refresh requirements or context
@@ -103,7 +103,7 @@ Requirements use the same command and inventory in every mode. A Jira request is
 ```
 
 ```sh
-npx --no pom-harness requirements prepare --id checkout --request requirements.json
+npx --no itestflow-harness requirements prepare --id checkout --request requirements.json
 ```
 
 Jira capture includes summary, Description, configured acceptance criteria and
@@ -147,10 +147,10 @@ empty project. Select attachments from returned `availableAttachments` using the
 exact `id` and `attachmentId`; refresh retains that selection.
 
 ```sh
-npx --no pom-harness context retrieve --request context.json
-npx --no pom-harness context update --request context.json
-npx --no pom-harness context update --id checkout-business
-npx --no pom-harness context search --id checkout-business --work-item DEMO-42 --query confirmation
+npx --no itestflow-harness context retrieve --request context.json
+npx --no itestflow-harness context update --request context.json
+npx --no itestflow-harness context update --id checkout-business
+npx --no itestflow-harness context search --id checkout-business --work-item DEMO-42 --query confirmation
 ```
 
 `retrieve` previews; `update` saves locally. Saved criteria take precedence over
@@ -179,9 +179,9 @@ No provider gets a separate case-design workflow or skill library.
 Fetch ordinary native cases into the shared source format:
 
 ```sh
-npx --no pom-harness fetch-story --provider jira --story DEMO-42 --source-out .harness/sources/checkout.json
-npx --no pom-harness fetch-suite --provider jira --suite DEMO-100 --source-out .harness/sources/xray-set.json
-npx --no pom-harness fetch-suite --provider jira --suite DEMO-R1 --source-out .harness/sources/zephyr-cycle.json
+npx --no itestflow-harness fetch-story --provider jira --story DEMO-42 --source-out .harness/sources/checkout.json
+npx --no itestflow-harness fetch-suite --provider jira --suite DEMO-100 --source-out .harness/sources/xray-set.json
+npx --no itestflow-harness fetch-suite --provider jira --suite DEMO-R1 --source-out .harness/sources/zephyr-cycle.json
 ```
 
 `suite` means an Xray test set or Zephyr cycle. Azure retains its suite/plan IDs
@@ -192,9 +192,9 @@ relinking and case-edit compatibility scripts remain Azure-specific.
 Manual execution uses the same prepare/refine/freeze/run/report flow:
 
 ```sh
-npx --no pom-harness execute prepare story DEMO-42 --provider jira --environment qa
-npx --no pom-harness execute prepare case DEMO-T25 --provider jira --environment qa
-npx --no pom-harness execute prepare local .harness/sources/checkout.json --environment qa
+npx --no itestflow-harness execute prepare story DEMO-42 --provider jira --environment qa
+npx --no itestflow-harness execute prepare case DEMO-T25 --provider jira --environment qa
+npx --no itestflow-harness execute prepare local .harness/sources/checkout.json --environment qa
 ```
 
 Jira native selectors also include `suite`, `plan`, `execution` and `folder` where
@@ -225,9 +225,9 @@ for a fetched manifest, its native case key. Use the same source exported by
 `fetch-suite` or `fetch-story` with `--source-out` for generation. Preview with
 
 ```sh
-npx --no pom-harness publish-results --provider jira --manifest execution-tests/<captured-folder>/_suite.json --group DEMO-R1 --statuses statuses.json
-npx --no pom-harness publish-results --provider jira --manifest execution-tests/<captured-folder>/_suite.json --mark-automated
-npx --no pom-harness publish-results --source cases/checkout.md --mark-automated
+npx --no itestflow-harness publish-results --provider jira --manifest execution-tests/<captured-folder>/_suite.json --group DEMO-R1 --statuses statuses.json
+npx --no itestflow-harness publish-results --provider jira --manifest execution-tests/<captured-folder>/_suite.json --mark-automated
+npx --no itestflow-harness publish-results --source cases/checkout.md --mark-automated
 ```
 
 Repeat the chosen command with `--execute --approval <preview-fingerprint>`
@@ -265,8 +265,8 @@ Native result publication requires an existing Xray execution or Zephyr cycle,
 explicit valid native status mappings, and verified case/step outcomes:
 
 ```sh
-npx --no pom-harness execute publish-results <exec> --group DEMO-R1 --statuses statuses.json --step-statuses step-statuses.json
-npx --no pom-harness execute publish-results <exec> --group DEMO-R1 --statuses statuses.json --step-statuses step-statuses.json --approval <preview-fingerprint> --execute
+npx --no itestflow-harness execute publish-results <exec> --group DEMO-R1 --statuses statuses.json --step-statuses step-statuses.json
+npx --no itestflow-harness execute publish-results <exec> --group DEMO-R1 --statuses statuses.json --step-statuses step-statuses.json --approval <preview-fingerprint> --execute
 ```
 
 Mapping files map neutral outcomes such as `PASS`, `FAIL`, `BLOCKED`, `NOT_RUN` and
@@ -276,9 +276,9 @@ Mapping files map neutral outcomes such as `PASS`, `FAIL`, `BLOCKED`, `NOT_RUN` 
 For bugs, select the destination independently of the test source:
 
 ```sh
-npx --no pom-harness bug-report preview <report> --provider jira
-npx --no pom-harness bug-report approve <report> --preview <preview-hash>
-npx --no pom-harness bug-report file <report> --provider jira --approved <preview-hash> --execute
+npx --no itestflow-harness bug-report preview <report> --provider jira
+npx --no itestflow-harness bug-report approve <report> --preview <preview-hash>
+npx --no itestflow-harness bug-report file <report> --provider jira --approved <preview-hash> --execute
 ```
 
 Use the report preview's `hash` for both report commands. For direct execution

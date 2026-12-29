@@ -4,7 +4,7 @@ import {readBounded} from './lib/execute/storage.mjs';
 import {captureRequirements, prepareRequirements, readRequirements, updateInventory, saveChatReview, resumeRequirementsReview, planningHandoff, reviewDifferences, isChatReview} from './lib/requirements/index.mjs';
 import {previewRequirementsComment, publishRequirementsComment, reconcileRequirementsComment, requirementsTeamMembers} from './lib/requirements/comments.mjs';
 
-const usage = `pom-harness requirements <prepare|read|inventory|review|edit|resume|members|plan|preview|post|reconcile>
+const usage = `itestflow-harness requirements <prepare|read|inventory|review|edit|resume|members|plan|preview|post|reconcile>
   prepare --id <analysis> --request <consumer-json>
   inventory --id <analysis> --input <consumer-json>
   review|edit --id <analysis> --input <consumer-chat-draft-json>

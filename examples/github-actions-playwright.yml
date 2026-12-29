@@ -51,7 +51,7 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Check POM conventions
-        run: npx --no pom-harness check-conventions
+        run: npx --no itestflow-harness check-conventions
 
       - name: Run Playwright specs
         id: run_specs

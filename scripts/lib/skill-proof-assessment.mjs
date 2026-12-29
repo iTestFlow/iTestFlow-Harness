@@ -83,9 +83,9 @@ export function assessHost({host,answer,events,processResult,roots,packageUnchan
     requirements.completedTurn=events.some(e=>e.type==='turn.completed') && !events.some(e=>e.type==='turn.failed');
   } else {
     const init=events.find(e=>e.type==='system' && e.subtype==='init');
-    const plugins=init?.plugins?.filter(p=>p.name==='playwright-pom-harness')??[];
-    requirements.nativePlugin=plugins.length===1 && samePath(plugins[0].path,roots.packageRoot) && init.skills?.includes('playwright-pom-harness:element-locators');
-    if(expectedSkills)requirements.libraryDiscovery=expectedSkills.length>0 && expectedSkills.every(name=>init?.skills?.filter(s=>s==='playwright-pom-harness:'+name).length===1);
+    const plugins=init?.plugins?.filter(p=>['itestflow-harness','playwright-pom-harness'].includes(p.name))??[];
+    requirements.nativePlugin=plugins.length===1 && plugins[0].name==='itestflow-harness' && samePath(plugins[0].path,roots.packageRoot) && init.skills?.includes('itestflow-harness:element-locators');
+    if(expectedSkills)requirements.libraryDiscovery=expectedSkills.length>0 && expectedSkills.every(name=>init?.skills?.filter(s=>s==='itestflow-harness:'+name).length===1 && !init.skills.includes('playwright-pom-harness:'+name));
     const result=events.findLast(e=>e.type==='result');
     requirements.completedTurn=result?.is_error===false && result?.structured_output!==undefined;
   }

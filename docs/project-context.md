@@ -37,12 +37,12 @@ request examples, criteria, format readers and extraction receipts.
 ## Commands and saved selection
 
 ```sh
-npx --no pom-harness context update --request .harness/runs/context-request.json
-npx --no pom-harness context update --id checkout-qa
-npx --no pom-harness context retrieve --id checkout-qa
-npx --no pom-harness context read --id checkout-qa
-npx --no pom-harness context search --id checkout-qa --work-item 83
-npx --no pom-harness context search --id checkout-qa --catalog sources
+npx --no itestflow-harness context update --request .harness/runs/context-request.json
+npx --no itestflow-harness context update --id checkout-qa
+npx --no itestflow-harness context retrieve --id checkout-qa
+npx --no itestflow-harness context read --id checkout-qa
+npx --no itestflow-harness context search --id checkout-qa --work-item 83
+npx --no itestflow-harness context search --id checkout-qa --catalog sources
 ```
 
 `retrieve` is an unsaved preview; `update` publishes a recoverable snapshot.
@@ -103,7 +103,7 @@ Search hits include `passageId` and `topic`. When additional conditions, excepti
 or process steps are needed, retrieve a bounded surrounding window:
 
 ```sh
-npx --no pom-harness context search --id checkout-qa --around <passageId> --source <sourceId> --revision <capture-revision> --before 2 --after 2
+npx --no itestflow-harness context search --id checkout-qa --around <passageId> --source <sourceId> --revision <capture-revision> --before 2 --after 2
 ```
 
 Use the response/overview capture revision, not a hit's source revision. Before
@@ -164,7 +164,7 @@ Existing body-only indexes remain readable. An explicit refresh builds an FTS5
 index with a heading column for captured titles and headings. The JSON storage
 format and history are preserved. If you roll back to a release that predates
 heading indexing after refreshing a capture, run
-`npx --no pom-harness context update --id <context-id>` with that release to rebuild
+`npx --no itestflow-harness context update --id <context-id>` with that release to rebuild
 its compatible index.
 
 Explicit refresh also detects the native Markdown/text reader recipe even when

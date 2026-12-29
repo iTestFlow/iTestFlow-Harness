@@ -154,7 +154,7 @@ test('network evidence must belong to the recorded native trace',t=>{
 function installedFixture(t) {
   const fixture=receipts(t),packageRoot=join(fixture.root,'installed'),spikeRoot=join(packageRoot,'scripts/spikes/playwright-cli');
   mkdirSync(spikeRoot,{recursive:true});mkdirSync(join(packageRoot,'docs'));
-  writeFileSync(join(packageRoot,'package.json'),JSON.stringify({name:'playwright-pom-harness'}));
+  writeFileSync(join(packageRoot,'package.json'),JSON.stringify({name:'itestflow-harness'}));
   writeFileSync(join(spikeRoot,'marker.txt'),'immutable spike');
   writeFileSync(join(packageRoot,'.gitignore'),'/.validation/\n');
   return {...fixture,packageRoot,spikeRoot};

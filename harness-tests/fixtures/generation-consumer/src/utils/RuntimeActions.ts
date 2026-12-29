@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { test } from '@playwright/test';
-import { createRun } from 'playwright-pom-harness/scripts/lib/execution-core/index.mjs';
-import { createApiRuntime, defineApiOperation } from 'playwright-pom-harness/scripts/lib/api/index.mjs';
-import { createDatabaseRuntime, defineDatabaseOperation } from 'playwright-pom-harness/scripts/lib/database/index.mjs';
-import { consumerRoots } from 'playwright-pom-harness/scripts/lib/consumer-paths.mjs';
-import { loadEnvironment } from 'playwright-pom-harness/scripts/lib/project-config.mjs';
-import { attachResult } from 'playwright-pom-harness/scripts/lib/reporting/index.mjs';
+import { createRun } from 'itestflow-harness/scripts/lib/execution-core/index.mjs';
+import { createApiRuntime, defineApiOperation } from 'itestflow-harness/scripts/lib/api/index.mjs';
+import { createDatabaseRuntime, defineDatabaseOperation } from 'itestflow-harness/scripts/lib/database/index.mjs';
+import { consumerRoots } from 'itestflow-harness/scripts/lib/consumer-paths.mjs';
+import { loadEnvironment } from 'itestflow-harness/scripts/lib/project-config.mjs';
+import { attachResult } from 'itestflow-harness/scripts/lib/reporting/index.mjs';
 
 /** Thin consumer wiring only. Binding, transport, SQL drivers, effects and evidence stay in the shared runtimes. */
 export class RuntimeActions {

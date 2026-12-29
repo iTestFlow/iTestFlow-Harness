@@ -5,27 +5,43 @@ Review copied UI helpers and offer selective migration with permission. Preserve
 The harness ships as a versioned release archive. `setup` installs it as an exact
 development dependency, committed under `.harness/vendor/`, so teammates and CI get it
 from `npm ci`. Skills reach Claude and Codex through links in `.claude/skills/` and
-`.agents/skills/` that point into `node_modules/playwright-pom-harness`. Project data
+`.agents/skills/` that point into `node_modules/itestflow-harness`. Project data
 lives under `.harness/`, and secret values only in the git-ignored `.env`.
 
 ## 1. Install or update
+
+**From v5**, follow the [one-time transition](../../../../docs/migration-v6.md).
+The old bootstrap constructs the wrong v6 filename. Verify the target archive
+and checksum from the same tag and preview with `setup --dry-run` before applying.
+For historical tags follow their own instructions.
 
 Prerequisites: Node 24, npm and git, run from the project folder (the folder with the
 project's `package.json`, or the folder to adopt). In Codex, approve the network and
 npm-cache prompts.
 
+Select one published tag (explicit or latest) and inspect its assets.
+For v5.1.0 use `playwright-pom-harness-5.1.0.tgz` and
+`playwright-pom-harness-5.1.0.tgz.sha256` with
+`npx --yes --package "<absolute path to the .tgz>" pom-harness setup`.
+For older tags use that tag's README. For v6 use `itestflow-harness-<version>.tgz`
+and `itestflow-harness-<version>.tgz.sha256` with `itestflow-harness setup`.
+Verify SHA-256 before executing anything. Stop if the pair is missing, mixed,
+inconsistent with the tag or fails verification. Recheck the tag and assets.
+If latest is v5, wait for a published v6 tag to migrate.
+For a historical tag follow its instructions after verification. The steps below apply to v6.
+
 1. **Resolve one release tag.** Use the tag the user named. Otherwise read `tag_name`
    from `https://api.github.com/repos/iTestFlow/iTestFlow-Harness/releases/latest`.
    The version is the tag without a leading `v`.
 2. **Download both assets from that same tag** into the project folder:
-   `https://github.com/iTestFlow/iTestFlow-Harness/releases/download/<tag>/playwright-pom-harness-<version>.tgz`
+   `https://github.com/iTestFlow/iTestFlow-Harness/releases/download/<tag>/itestflow-harness-<version>.tgz`
    and the same URL with `.sha256` appended. Never combine files from different tags.
 3. **Verify the checksum.** The SHA-256 of the archive must equal the first field of the
    `.sha256` file. Setup checks it again when the file sits next to the archive.
 4. **Run setup** with the absolute archive path, quoted:
 
    ```sh
-   npx --yes --package "<absolute path to playwright-pom-harness-<version>.tgz>" pom-harness setup
+   npx --yes --package "<absolute path to itestflow-harness-<version>.tgz>" itestflow-harness setup
    ```
 
    Add `--dry-run` first to preview the plan without writing. Never run
@@ -65,8 +81,7 @@ npm-cache prompts.
    Claude Code, or restarts Codex.
 
 **Update** to a newer release with the same steps. The summary lists the CHANGELOG
-"Upgrade actions" of every version since the installed one: carry each out, and ask
-before anything destructive. Re-verify generated suites when an upgrade action says so.
+"Upgrade actions" of every version since the installed one: review each and obtain permission for consumer edits or defer them. Re-verify generated suites when an upgrade action says so.
 
 For projects using API services, review the [API migration and rollback](../../../../docs/reference/api-replay.md#upgrade-or-roll-back).
 Setup updates guidance for future generation and skips existing starter files. Check
@@ -74,12 +89,10 @@ for mixed versions and preserve local edits when merging ApiActions. Review
 relative provider calls, [query sources](../../../../docs/reference/api-replay.md#query-parameters), configured route bases, context overrides, implicit 401 replay and payload report consumers. Revert
 manual changes separately from setup recovery.
 
-**Repair** missing or broken links with `npx --no pom-harness setup`; it is idempotent.
+**Repair** missing or broken links with `npx --no itestflow-harness setup`; it is idempotent.
 
-**Recovery** after a failed run: rerun `npx --no pom-harness setup` first. To return to
-the state before the run instead, use `npx --no pom-harness setup --restore`. It puts back
-the captured files, folders and links, including uncommitted edits made before setup.
-It runs `npm ci` when a lockfile existed before; otherwise it removes what the run created.
+**Recovery** — Inspect the last journal before a repair replaces it as the
+latest operation. Follow [recovery](../../../../docs/migration-v6.md#recovery).
 
 ## 2. Configure the project
 
@@ -100,7 +113,7 @@ For each environment, ask: **"May automated runs create, change or delete data i
 | Only some operations | `custom` | only the capabilities set explicitly |
 
 ```sh
-npx --no pom-harness setup --environment <name> --mode <test|protected|custom>
+npx --no itestflow-harness setup --environment <name> --mode <test|protected|custom>
 ```
 
 This creates `.harness/project.json` and `.harness/targets.json` when they are missing,
@@ -180,7 +193,7 @@ If the project has `.env.example` and no `.env`, copy it to `.env`; it holds onl
 keys. Then run:
 
 ```sh
-npx --no pom-harness check --add-env-keys
+npx --no itestflow-harness check --add-env-keys
 ```
 
 This appends empty `NAME=` lines for missing API/database credential references in
@@ -191,7 +204,7 @@ Tell the user which keys to fill in `.env`; the file stays git-ignored.
 
 ### 2.5 Report readiness
 
-Run `npx --no pom-harness check`. Report each feature with its status:
+Run `npx --no itestflow-harness check`. Report each feature with its status:
 
 - **ready**;
 - **unavailable**, with the reason;
@@ -216,14 +229,14 @@ An existing pipeline that runs the Playwright tests needs these steps, in order:
 3. `npx playwright install --with-deps chromium`;
 4. the test run.
 
-`npx --no pom-harness check-conventions` is optional. Merge any missing steps; keep the
+`npx --no itestflow-harness check-conventions` is optional. Merge any missing steps; keep the
 pipeline's other steps unchanged. `check` reports a pipeline that runs Playwright tests
 without installing a browser.
 
 Without a pipeline, offer a template, adapted to the default branch, runner and secrets:
 
-- `node_modules/playwright-pom-harness/examples/azure-pipelines.yml` → `azure-pipelines.yml`;
-- `node_modules/playwright-pom-harness/examples/github-actions-playwright.yml` → `.github/workflows/playwright.yml`.
+- `node_modules/itestflow-harness/examples/azure-pipelines.yml` → `azure-pipelines.yml`;
+- `node_modules/itestflow-harness/examples/github-actions-playwright.yml` → `.github/workflows/playwright.yml`.
 
 Secrets become pipeline secrets mapped to the same variable names; never commit their
 values. CI needs no harness browser unless the pipeline runs harness exploration.
@@ -237,18 +250,14 @@ production installs.
 
 ## 5. Roll back
 
-1. `npx --no pom-harness unlink`: removes only verified harness links and pointer files.
-2. `git revert <the setup or update commit>`.
-3. `npm ci`.
-
-Unlink first. Git for Windows treats a junction as a folder, so restoring files at a link
-path could write them into `node_modules`, or into an old package checkout.
-To undo a run that is not committed, use `npx --no pom-harness setup --restore` instead.
+Use the [recovery steps](../../../../docs/migration-v6.md#recovery) for either
+the latest uncommitted run or a committed change. Protect later edits, unlink
+verified junctions before Git changes and verify required readiness and reports.
 
 ## 6. Optional Claude hooks
 
 Only when the user asks, merge the `hooks` entries from
-`node_modules/playwright-pom-harness/scripts/hooks/claude-hooks.example.json` into
+`node_modules/itestflow-harness/scripts/hooks/claude-hooks.example.json` into
 `.claude/settings.json`, preserving every existing setting. The hooks are advisory and
 fail open.
 
@@ -256,14 +265,14 @@ fail open.
 
 | Command | Purpose |
 |---|---|
-| `npx --yes --package "<archive>" pom-harness setup` | Install or update from a downloaded release archive |
-| `npx --no pom-harness setup [--dry-run]` | Repair links and re-merge; preview with `--dry-run` |
-| `npx --no pom-harness setup --environment <name> --mode <mode>` | Add an environment profile |
-| `npx --no pom-harness setup --restore` | Undo the last setup run |
-| `npx --no pom-harness check [--add-env-keys] [--json]` | Per-feature readiness; add empty secret keys |
-| `npx --no pom-harness unlink` | Detach the harness links before a rollback |
-| `npx --no pom-harness check-conventions` | POM convention checks for the project |
-| `npx --no pom-harness help` | All commands, including the workflow scripts the other skills use |
+| `npx --yes --package "<archive>" itestflow-harness setup` | Install or update from a downloaded release archive |
+| `npx --no itestflow-harness setup [--dry-run]` | Repair links and re-merge; preview with `--dry-run` |
+| `npx --no itestflow-harness setup --environment <name> --mode <mode>` | Add an environment profile |
+| `npx --no itestflow-harness setup --restore` | Undo the last setup run |
+| `npx --no itestflow-harness check [--add-env-keys] [--json]` | Per-feature readiness; add empty secret keys |
+| `npx --no itestflow-harness unlink` | Detach the harness links before a rollback |
+| `npx --no itestflow-harness check-conventions` | POM convention checks for the project |
+| `npx --no itestflow-harness help` | All commands, including the workflow scripts the other skills use |
 
 `npx --no` refuses to download a package. The harness commands also refuse to run unless
 they are the project's own installation, at the version its lockfile records.

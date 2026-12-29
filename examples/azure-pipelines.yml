@@ -47,7 +47,7 @@ steps:
   - script: npx playwright install --with-deps chromium
     displayName: Install Chromium
 
-  - script: npx --no pom-harness check-conventions
+  - script: npx --no itestflow-harness check-conventions
     displayName: Check POM conventions
 
   - script: |
@@ -125,7 +125,7 @@ steps:
   # Round-trip to ADO test points (opt-in). Run this once in the single publishing job.
   # Supply a configured ADO credential with Build Read and Test Management Write
   # and a case map such as {"101":{"test":"exact CTRF test name","pointId":11}}.
-  # - script: npx --no pom-harness publish-results --plan <planId> --suite <suiteId> --ctrf $(harnessDelivery)-ctrf/ctrf-report.json --point-map .harness/ci-test-points.json --build "$(Build.BuildId)" --execute
+  # - script: npx --no itestflow-harness publish-results --plan <planId> --suite <suiteId> --ctrf $(harnessDelivery)-ctrf/ctrf-report.json --point-map .harness/ci-test-points.json --build "$(Build.BuildId)" --execute
   #   displayName: Publish outcomes to Azure Test Plans
   #   condition: always()
   #   env:

@@ -84,8 +84,8 @@ is required for round four and every later round on each affected budget.
   `CLAUDE.md` and `AGENTS.md`: for example `automation/<source-id>-<slug>` for
   generated suites, delivered through a pull request.
 
-Run harness commands from the consumer folder as `npx --no pom-harness <command>`;
-`npx --no pom-harness help` lists them. The underlying scripts also accept
+Run harness commands from the consumer folder as `npx --no itestflow-harness <command>`;
+`npx --no itestflow-harness help` lists them. The underlying scripts also accept
 `--project-root <consumer>`, and the convention checker `--root <consumer>`. Store generation command inputs and review
 artifacts under `.harness/state/`, so recording them does not change the candidate's
 file snapshot.
@@ -127,9 +127,9 @@ Existing `test/ado-suite-*` and `test/ado-story-*` folders need a one-time manua
 move; see [fetch storage and migration](azure-devops.md).
 
 ```text
-npx --no pom-harness load-source --source .harness/sources/<name>.json --environment <env> --out .harness/runs/source.json
-npx --no pom-harness fetch-suite --plan <planId> --suite <suiteId> --source-out .harness/sources/<name>.json
-npx --no pom-harness fetch-story --story <storyId> --source-out .harness/sources/<name>.json
+npx --no itestflow-harness load-source --source .harness/sources/<name>.json --environment <env> --out .harness/runs/source.json
+npx --no itestflow-harness fetch-suite --plan <planId> --suite <suiteId> --source-out .harness/sources/<name>.json
+npx --no itestflow-harness fetch-story --story <storyId> --source-out .harness/sources/<name>.json
 ```
 
 Details: [local source format](configuration.md), [Jira modes](tracker-providers.md) and
@@ -238,7 +238,7 @@ To render a saved run as JSON, Markdown and HTML reports (optional; output defau
 a fresh `reports/harness/` directory):
 
 ```text
-npx --no pom-harness render-results --snapshot .harness/runs/<run-id>/inputs.json --run-root .harness/runs/<run-id>
+npx --no itestflow-harness render-results --snapshot .harness/runs/<run-id>/inputs.json --run-root .harness/runs/<run-id>
 ```
 
 Details: [reporting execution reports](reporting.md).
@@ -272,7 +272,7 @@ Bind every source expectation to an observed result and open the generation hist
   Report-only observations never bypass those gates or establish automation readiness.
 
 ```text
-npx --no pom-harness generate prepare --input .harness/state/<preparation>.json
+npx --no itestflow-harness generate prepare --input .harness/state/<preparation>.json
 ```
 
 Details: [generation library interfaces](#generation-library-interfaces).
@@ -317,7 +317,7 @@ rule counts must be nonzero. Their results go to the reviewer. A file change aft
 registration invalidates the candidate, so fix check failures before registering.
 
 ```text
-npx --no pom-harness check-conventions
+npx --no itestflow-harness check-conventions
 ```
 
 Details: [POM architecture](architecture.md) and
@@ -340,7 +340,7 @@ Playwright test.
   prints `NEEDS_REVIEW` with the revision.
 
 ```text
-npx --no pom-harness generate candidate --id <source-id> --input .harness/state/<candidate>.json
+npx --no itestflow-harness generate candidate --id <source-id> --input .harness/state/<candidate>.json
 ```
 
 ### Candidate mapping
@@ -424,7 +424,7 @@ their own work, and a self-review cannot release verification.
   accept on the user's behalf. `CHANGES-REQUIRED` leads to a [repair](#repairs).
 
 ```text
-npx --no pom-harness generate review --id <source-id> --input .harness/state/<review>.json
+npx --no itestflow-harness generate review --id <source-id> --input .harness/state/<review>.json
 ```
 
 Details: [framework review procedure](../.agents/skills/framework-review/references/procedure.md).
@@ -457,8 +457,8 @@ pass the same reviewed candidate.
   The gate is `case-assertions`; independent review assesses full scenario coverage.
 
 ```text
-npx --no pom-harness generate verify --id <source-id>
-npx --no pom-harness generate verify --id <source-id>
+npx --no itestflow-harness generate verify --id <source-id>
+npx --no itestflow-harness generate verify --id <source-id>
 ```
 
 For optional Allure 3 capture, add `--allure` to `verify` and render after it returns.
@@ -466,8 +466,8 @@ This needs `allure-playwright` 3.13.0 and the Node-based `allure` 3.19.1 in the
 consumer; Java is not required. Reporting never grants or revokes a green.
 
 ```text
-npx --no pom-harness generate verify --id <source-id> --allure
-npx --no pom-harness generate-allure --input .harness/runs/allure/<timestamp>[-NNN]
+npx --no itestflow-harness generate verify --id <source-id> --allure
+npx --no itestflow-harness generate-allure --input .harness/runs/allure/<timestamp>[-NNN]
 ```
 
 Pass the exact recording directory returned by `verify`; the verification ID stays
@@ -537,8 +537,8 @@ revised source JSON. Approval binds to that revision. Include all changed, added
 and removed case IDs in the planned scope.
 
 ```sh
-npx --no pom-harness generate repair-plan --id <source-id> --input .harness/state/repair-plan.json
-npx --no pom-harness generate status --id <source-id>
+npx --no itestflow-harness generate repair-plan --id <source-id> --input .harness/state/repair-plan.json
+npx --no itestflow-harness generate status --id <source-id>
 ```
 
 `AVAILABLE` permits the planned repair. `APPROVAL_REQUIRED` means wait before starting
@@ -605,7 +605,7 @@ anywhere in that source's history. Preserve the source, handoff, configuration
 path and scenario-to-test identities.
 
 ```text
-npx --no pom-harness generate candidate --id <source-id> --input .harness/state/migration.json
+npx --no itestflow-harness generate candidate --id <source-id> --input .harness/state/migration.json
 ```
 
 This exception is usable once and does not charge a repair round, including at
@@ -619,10 +619,10 @@ available repair budget. Setup does not rewrite customized consumer test code.
 Check whether the candidate is ready:
 
 ```text
-npx --no pom-harness generate status --id <source-id>
-npx --no pom-harness generate report --source .harness/sources/<name>.json --id <source-id>
-npx --no pom-harness generate report --id <subset-source-id> --scope .harness/sources/<original-source>.json [--input .harness/state/blockers.json]
-npx --no pom-harness generate report --id <subset-source-id> --scope .harness/sources/<original-source>.json --observed .harness/state/observed-scope.json
+npx --no itestflow-harness generate status --id <source-id>
+npx --no itestflow-harness generate report --source .harness/sources/<name>.json --id <source-id>
+npx --no itestflow-harness generate report --id <subset-source-id> --scope .harness/sources/<original-source>.json [--input .harness/state/blockers.json]
+npx --no itestflow-harness generate report --id <subset-source-id> --scope .harness/sources/<original-source>.json --observed .harness/state/observed-scope.json
 ```
 
 `READY` means the current approved candidate has two scoped greens from distinct
@@ -664,8 +664,8 @@ contact trackers, create PRs, publish, push or merge.
   never pushes, merges or changes branch policy.
 
 ```text
-npx --no pom-harness pr --source <branch> --title "<title>" --description-file <description>.md
-npx --no pom-harness publish-results --suite <suiteId>
+npx --no itestflow-harness pr --source <branch> --title "<title>" --description-file <description>.md
+npx --no itestflow-harness publish-results --suite <suiteId>
 ```
 
 Details: [tracker providers](tracker-providers.md), [Azure DevOps](azure-devops.md),
@@ -696,8 +696,8 @@ All of this belongs to the consumer; the installed package stays unchanged. See
 
 Agents normally use the CLI commands above. Integration code imports the handoff,
 history, candidate and review functions from
-`playwright-pom-harness/scripts/lib/generation/index.mjs`. Import `verifyGeneration`
-from `playwright-pom-harness/scripts/lib/generation/verify.mjs`.
+`itestflow-harness/scripts/lib/generation/index.mjs`. Import `verifyGeneration`
+from `itestflow-harness/scripts/lib/generation/verify.mjs`.
 
 | Operation | Interface |
 |---|---|

@@ -94,8 +94,8 @@ export function assessWorkflowHost({host, roots, events, processResult, commands
     requirements.sourceRead = observedWorkflowRead(host, events, join(roots.projectRoot, 'source.json'), roots.projectRoot, readFileSync(join(roots.projectRoot, 'source.json'), 'utf8'));
     requirements.authored = workflowAuthoredFiles.every(path => observedWorkflowAuthorship(host, events, roots.projectRoot, path));
     if (host === 'claude') {
-      const init = events.find(e => e.type === 'system' && e.subtype === 'init'), plugins = init?.plugins?.filter(p => p.name === 'playwright-pom-harness') ?? [];
-      requirements.nativeSkills = plugins.length === 1 && realpathSync(plugins[0].path) === roots.packageRoot && init.skills?.includes('playwright-pom-harness:automate-test');
+      const init = events.find(e => e.type === 'system' && e.subtype === 'init'), plugins = init?.plugins?.filter(p => p.name === 'itestflow-harness') ?? [];
+      requirements.nativeSkills = plugins.length === 1 && realpathSync(plugins[0].path) === roots.packageRoot && init.skills?.includes('itestflow-harness:automate-test');
     } else requirements.nativeSkills = realpathSync(join(roots.projectRoot, skill)) === realpathSync(join(roots.packageRoot, skill));
   }
   return {host, status: Object.values(requirements).every(value => value === true) ? 'PASS' : 'FAIL', requirements};

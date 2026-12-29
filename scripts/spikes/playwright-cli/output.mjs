@@ -11,7 +11,7 @@ export async function resolvePackageRoot(spikeRoot) {
   const spike=await realpath(spikeRoot),candidate=resolve(spike,'../../..');
   if(relative(candidate,spike).replaceAll('\\','/')!=='scripts/spikes/playwright-cli')return spike; // Standalone container package.
   const manifest=JSON.parse(await readFile(join(candidate,'package.json'),'utf8'));
-  if(manifest.name!=='playwright-pom-harness')throw new Error('unrecognized enclosing harness package');
+  if(manifest.name!=='itestflow-harness')throw new Error('unrecognized enclosing harness package');
   return candidate;
 }
 
