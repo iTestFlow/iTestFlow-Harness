@@ -14,6 +14,10 @@ test('only incompatible reporter code blocks delivery',t=>{
  for(const [source,blocked] of [
   ['// Upgraded from playwright-pom-harness',false],
   ['/* captureAllureResults(a,b,c) */',false],
+  ['const note = "before: captureAllureResults(a,b,c)";',false],
+  ["const note = `await import('playwright-pom-harness/scripts/lib/reporting/allure.mjs')`",false],
+  ['helper.captureAllureResults(\n roots,\n run.directory,\n this.options.resultsDir ?? allureConfig.resultsDir,\n)',true],
+  ['helper.captureAllureResults(roots, run.directory, results, attempts,)',false],
   ['const history="playwright-pom-harness"',false],
   ["await import(pathToFileURL(require.resolve('playwright-pom-harness/scripts/lib/reporting/allure.mjs')).href)",true],
   ["import 'playwright-pom-harness/scripts/lib/reporting/allure.mjs'",true],

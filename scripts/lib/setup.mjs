@@ -250,14 +250,15 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     const installed = npm(args);
     // The installed postinstall may have journaled links during npm ci.
     if (args[0] === 'ci') journal = openJournal(roots, journal.run);
-    if (args[0] === 'install') journal.checkpoint('package.json', 'package-lock.json');
+    // A failed install cannot establish ownership of any new manifest or lock bytes.
+    if (args[0] === 'install' && installed.status === 0) journal.checkpoint('package.json', 'package-lock.json');
     journal.set({npmPhase: null});
     if (installed.status !== 0) {
       let restore;
       try {restore = restoreJournal(roots, journal, {npm, modules: false});}
       catch (error) {
         return {status: 'FAILED', warnings, journal: journal.run, stops: ['npm ' + args[0] + ' failed.', error.message],
-          recovery: ['Save your edits separately, reconcile the conflicting files with their pre-ci state, then run setup --restore from the verified archive.']};
+          recovery: [`Save your edits separately, reconcile the conflicting files with the pre-${args[0]} state or original journal backups, then run setup --restore from the verified archive.`]};
       }
       return {status: 'FAILED', warnings, stops: [`npm ${args[0]} did not complete; its last output is shown below.`], output: installed.output.trim().split('\n').slice(-12).join('\n'),
         restored: restore.restored, notes: ['package.json, the lockfile and the copied archive were restored. node_modules and anything the project\'s own install scripts did may have changed; run npm ci (or npm install when there was no lockfile).']};
@@ -577,7 +578,7 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
           const rel = dir + '/' + name, link = discoveryEntry(join(projectRoot, rel));
           if (link.kind === 'directory' && !record.links.includes(rel)) continue; // Preserved team folder.
           if (!record.links.includes(rel) || !link.live || link.target !== join(catalog, name))
-            throw new Error('Previous required skills are incomplete at ' + rel);
+            throw new Error('Previous required skills are incomplete at ' + rel + '. Check .harness/links.json and run npm ci before retrying.');
         }
       }
       const bin = item.name === LEGACY ? 'pom-harness' : CURRENT;
@@ -620,20 +621,34 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
     return npm(args);
   };
   try {
-    // A same-install repair must leave previously registered required skills usable.
+    // Restore the prior record, retaining only repairs needed by the same installed catalog.
+    let registration;
     const entries = journal.record.entries, requiredRepairs = new Set();
     if (previousPackage === CURRENT && !entries.some(entry => entry.kind === 'node_modules')) {
       const record = entries.find(entry => entry.kind === 'file' && entry.path === LINKS_FILE);
       const original = record ? (record.existed ? journal.blob(record) : null) : consumerPath(roots, LINKS_FILE);
-      const registered = original ? managedPaths(roots, original).links : [];
-      for (const entry of entries) {
-        if (entry.kind !== 'link' || !registered.includes(entry.path)) continue;
-        const name = basename(entry.path), expected = join(projectRoot, 'node_modules', CURRENT, '.agents/skills', name);
-        if (entry.target === expected && prior[0]?.skills?.includes(name) && existsSync(join(expected, 'SKILL.md')))
-          requiredRepairs.add(entry.path);
+      const data = original ? managedPaths(roots, original) : {version: 1, links: [], files: DISCOVERY_DIRS.map(dir => dir + '/ROOTS.md')};
+      const missing = [];
+      for (const name of prior[0]?.skills ?? []) for (const dir of DISCOVERY_DIRS) {
+        if (!/^[a-z][a-z0-9-]*$/.test(name)) throw new Error('Review invalid skill name in the setup journal.');
+        const path = dir + '/' + name, expected = join(projectRoot, 'node_modules', CURRENT, '.agents/skills', name);
+        const link = entries.find(entry => entry.kind === 'link' && entry.path === path);
+        if (entries.some(entry => entry.kind === 'folder' && entry.path === path)) continue;
+        if (!existsSync(join(expected, 'SKILL.md'))) continue;
+        if (link?.target === expected) requiredRepairs.add(path);
+        if (!record || data.links.includes(path)) continue;
+        // A stopped adoption can have written the registration before journaling
+        // a missing link. Leave its row available for npm ci on a recovery retry.
+        const current = discoveryEntry(join(projectRoot, path));
+        if (requiredRepairs.has(path) || current.target === expected || current.kind === 'missing') missing.push(path);
+        else if (current.kind !== 'directory') throw new Error('Review foreign entry at ' + path + ' before retrying.');
+      }
+      if (missing.length) {
+        const bytes = JSON.stringify({...data, links: [...data.links, ...missing]}, null, 2) + '\n';
+        registration = {entry: record, bytes};
       }
     }
-    return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm: reinstall, verify, requiredRepairs})};}
+    return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm: reinstall, verify, requiredRepairs, registration})};}
   catch (error) {return {status: 'FAILED', ...details, stops: [error.message],
     recovery: [...(journal.record.npmPhase === 'install' ? ['Interrupted npm install. Back up later edits, reconcile package.json and package-lock.json with their pre-run journal blobs, then retry.'] : []),
       'Keep .harness/state/setup/' + journal.run + '. Resolve the conflict and retry setup --restore from the verified target archive.']};}

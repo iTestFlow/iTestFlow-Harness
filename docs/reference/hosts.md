@@ -111,7 +111,10 @@ discovery. For a disposable fresh or upgraded consumer, use
 the existing installation and links. This adds the synthetic locator fixture
 and a private run directory. Keep raw host output local. Both hosts use the same prepared state and the same
 [14 locator cases](../../harness-tests/fixtures/locator-proof.json). Start each
-new attempt with fresh preparation.
+new attempt with fresh preparation. Codex receives literal paths from the
+prepared package and project roots for full reads with `Get-Content -Raw`
+on Windows or `cat` on POSIX. The standalone package is a sibling of the
+consumer. The installed package lives under the consumer's `node_modules`.
 
 The proof checks reuse, authored and generated IDs, exact role/name and label,
 a cross-locale test attribute, HTML `name`, relative CSS and XPath, dialog and

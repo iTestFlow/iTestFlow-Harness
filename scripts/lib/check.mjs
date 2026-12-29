@@ -56,10 +56,14 @@ export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
       text = readFileSync(path, 'utf8');
     } catch {manual(file); continue;}
     if (files.includes(file)) pipelines.set(file, text);
-    const reporter = file.endsWith('AllureReport.ts') ? text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '') : '';
+    // Ignore examples and comments. Keep literal legacy module specifiers for the import checks.
+    const reporter = file.endsWith('AllureReport.ts') ? text.replace(
+      /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`/g,
+      token => /^['"]playwright-pom-harness(?:\/|['"])/.test(token) ? "'playwright-pom-harness'" : ' ') : '';
     if (/(?:\bfrom\s*|(?:^|;)\s*import\s*|\b(?:import|require(?:\.resolve)?)\s*\(\s*)['"]playwright-pom-harness(?:\/|['"])/m.test(reporter)
-        || /\bcaptureAllureResults\s*\(\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\(\s*\))?\s*,\s*[^,()]+\)/.test(reporter))
+        || /\bcaptureAllureResults\s*\(\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\s*\?\?\s*[\w$.]+)?\s*,?\s*\)/.test(reporter))
       notes.push(file + ': import-only migration cannot verify attempts. Review AllureReport, Evidence, Logger, config, dependencies and CI delivery together in docs/migration-v6.md.');
+    else if (/\bcaptureAllureResults\s*\(/.test(reporter) && !/\bcaptureAllureResults\s*\([^,()]+,[^,()]+,[^,()]+,\s*[\w$.]+\s*,?\s*\)/.test(reporter)) manual(file);
     else if (/\bpom-harness\b/.test(text)) notes.push('Review legacy Harness reference in ' + file + ' with docs/migration-v6.md.');
   }
   return notes;

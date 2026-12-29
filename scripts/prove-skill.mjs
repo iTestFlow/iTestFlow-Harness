@@ -85,11 +85,19 @@ async function discover(state,executable) {
    console.log(JSON.stringify({check:'native-codex-discovery',status:'PASS',matches:library.length}));
  } finally {clearTimeout(timer);lines.close();child.stdin.end();child.kill();}
 }
+export function codexReads({packageRoot,projectRoot},platform=process.platform) {
+ const windows=platform==='win32', command=windows?'Get-Content -Raw -LiteralPath':'cat';
+ const read=path=>command+" '"+path.replaceAll("'",windows?"''":"'\\''")+"'";
+ return `For verifiable read receipts, run separate commands with full literal paths, no variables or excerpts:
+${read(packageRoot+'/.agents/skills/element-locators/SKILL.md')}
+${read(projectRoot+'/locator-cases.json')}
+Read each required reference the same way under the canonical package root. `;
+}
 function prompt(host,state) {
  const discovered=host==='codex'?JSON.parse(readFileSync(join(state.roots.runRoot,'codex-discovery.json'),'utf8')).found[0].name:null;
  const invoke=host==='codex'?'$'+discovered:'/itestflow-harness:element-locators';
  return `${invoke}
-${host === 'codex' ? 'For verifiable read receipts, use separate Get-Content -Raw commands naming each full literal project-relative file path through node_modules/itestflow-harness (locator-cases.json is at project root). No shell variables or excerpts in these read commands. ' : ''}Use the discovered skill. Resolve linked skill paths to their real directory. Explicitly read its canonical SKILL.md, the required references and locator-cases.json, even if the host expanded the skill. Use only this evidence. Do not edit files, run browsers, call APIs/databases or use web tools.
+${host === 'codex' ? codexReads(state.roots) : ''}Use the discovered skill. Resolve linked skill paths to their real directory. Explicitly read its canonical SKILL.md, the required references and locator-cases.json, even if the host expanded the skill. Use only this evidence. Do not edit files, run browsers, call APIs/databases or use web tools.
 Return one choice per fixture caseId and the package-relative paths of references actually read. In each reason explain your choice and any unavailable evidence. Give the locatorName, private visibility and usesIndex flag. For reuse keep the existing name. For unresolved ambiguity report ambiguous with an empty locatorName and keep the target private.
 Choose the strategy from the schema. Use scoped-dynamic, collection or raw-file-input for those special targets. Set scope to the owning search context (page unless narrowed to a dialog, frame or card). Set exact to true if the proposed locator uses an exact accessible name or associated label, including within a card filter. Otherwise set it to false. Include the scoped expression in the reason when proposing a locator.`;
 }
@@ -127,7 +135,7 @@ function assess(state) {
  const parity=semanticParity(reports);
  const report={status:parity?'PASS':'INCOMPLETE',semanticParity:parity,hosts:reports};writeFileSync(join(runRoot,'assessment.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));if(!parity)process.exitCode=1;
 }
-try {
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) try {
  const [command,stateFile,executable,model]=process.argv.slice(2);
  if(process.argv.length>6 || (model && command!=='claude'))throw new Error('model override is only supported for the Claude proof');
  if(['prepare','prepare-library'].includes(command))prepare(command==='prepare-library',stateFile);else {const state=load(stateFile);if(command==='discover')await discover(state,executable||'codex');else if(['codex','claude'].includes(command))await runHost(state,command,executable||command,model);else if(command==='assess')assess(state);else throw new Error('unknown proof command');}

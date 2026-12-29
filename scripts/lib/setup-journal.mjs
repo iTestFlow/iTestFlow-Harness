@@ -94,7 +94,7 @@ function sameFolder(original, backup) {
  * otherwise what the run created is removed, and an older node_modules is reported, not guessed.
  * With modules: false (a failed install) node_modules is left alone and only reported.
  */
-export function restoreJournal(roots, journal, {npm, modules: restoreModules = true, verify, requiredRepairs = new Set()}) {
+export function restoreJournal(roots, journal, {npm, modules: restoreModules = true, verify, requiredRepairs = new Set(), registration}) {
   const dir = consumerPath(roots, `${JOURNALS}/${journal.run}`), restored = [], notes = [];
   const {blob} = journal;
   const entries = journal.record.entries;
@@ -124,6 +124,7 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
       }
       const actual = existsSync(absolute) ? sha256(absolute) : null;
       const original = entry.existed || entry.kind === 'moved' ? sha256(blob(entry)) : null;
+      if (entry === registration?.entry && actual === createHash('sha256').update(registration.bytes).digest('hex')) continue;
       if (actual !== original && actual !== entry.expected && actual !== (entry.kind === 'moved' ? null : entry.after)) conflict(entry.path);
     }
   }
@@ -147,7 +148,8 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
         entry.recovered = true; journal.save();
       }
     } else if (entry.kind === 'file') {
-      if (entry.existed) {mkdirSync(dirname(absolute), {recursive: true}); writeFileSync(absolute, readFileSync(blob(entry)));}
+      if (entry === registration?.entry) writeFileSync(absolute, registration.bytes);
+      else if (entry.existed) {mkdirSync(dirname(absolute), {recursive: true}); writeFileSync(absolute, readFileSync(blob(entry)));}
       else if (existsSync(absolute)) {rmSync(absolute); prune(dirname(absolute));}
     } else if (entry.kind === 'moved') {mkdirSync(dirname(absolute), {recursive: true}); copyFileSync(blob(entry), absolute);}
     if (entry.kind !== 'node_modules') restored.push(entry.path);

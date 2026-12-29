@@ -168,6 +168,70 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
 
 });
 
+for(const [mode,dir] of [['absent','.agents'],['partial','.agents'],['missing','.agents'],['missing','.claude']])
+test('registration repair survives restore and retry: '+mode+' '+dir,t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root);unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+ const file=join(root,'.harness/links.json'),record=JSON.parse(readFileSync(file)),rel=dir+'/skills/test-data';
+ if(mode==='absent')rmSync(file);
+ else {
+  record.team='retain';record.links=record.links.filter(link=>link!==rel);writeFileSync(file,JSON.stringify(record));
+  if(mode==='missing')removeSkillLink(join(root,rel));
+ }
+ const result=configureInstalled({projectRoot:root,packageRoot:installed,skipBrowsers:true});
+ assert.equal(result.status,'DONE');
+ const repaired=readFileSync(file),restore=()=>restoreLastRun(root,{packageRoot:installed});
+ assert.equal(JSON.parse(repaired).links.length,50);
+ if(mode!=='absent')assert.equal(JSON.parse(repaired).team,'retain');
+ writeFileSync(file,Buffer.concat([repaired,Buffer.from(' ')]));
+ assert.equal(restore().status,'FAILED');assert.equal(readFileSync(file,'utf8'),repaired.toString()+' ');
+ assert(existsSync(join(root,'.harness/state/setup',result.journal,'journal.json')));
+ writeFileSync(file,repaired);
+ const restored=restore();assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
+ const after=JSON.parse(readFileSync(file));assert.equal(after.links.length,50);
+ if(mode!=='absent')assert.equal(after.team,'retain');
+ for(const path of after.links)assert.equal(realpathSync(join(root,path)),join(installed,'.agents/skills',path.split('/').pop()));
+ assert.equal(restore().status,'STOPPED');
+});
+
+test('interrupted registration repair retains recovery through a failed readiness check',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root),name='itestflow-harness';
+ unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+ const file=join(root,'.harness/links.json'),records=JSON.parse(readFileSync(file)),rel='.claude/skills/test-data';
+ records.links=records.links.filter(path=>path!==rel);writeFileSync(file,JSON.stringify(records));
+ removeSkillLink(join(root,rel));
+ const prior=[{name,version:VERSION,archive:'.harness/vendor/'+archiveName,skills:['test-data']}];
+ const journal=startJournal(consumerRoots(root,installed),{previousPackage:name,previousVersion:VERSION,newVersion:VERSION,prior});
+ assert.throws(()=>adoptProject({projectRoot:root,installedRoot:installed,journal:{...journal,link(...args){
+  journal.link(...args);throw Error('interrupted');
+ }}}),/interrupted/);
+ const shim=join(root,'node_modules/.bin/itestflow-harness'+(process.platform==='win32'?'.cmd':''));
+ rmSync(shim);
+ assert.equal(restoreLastRun(root,{packageRoot:installed}).status,'FAILED');
+ assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+ assert.equal(realpathSync(join(root,rel)),join(installed,'.agents/skills/test-data'));
+ installShim(root,name);
+ assert.equal(restoreLastRun(root,{packageRoot:installed}).status,'RESTORED');
+});
+
+test('a stopped repair before link capture keeps the registration usable for retry',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root),name='itestflow-harness';
+ unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+ const file=join(root,'.harness/links.json'),records=JSON.parse(readFileSync(file)),rel='.agents/skills/test-data';
+ records.links=records.links.filter(path=>path!==rel);writeFileSync(file,JSON.stringify(records));
+ removeSkillLink(join(root,rel));
+ const prior=[{name,version:VERSION,archive:'.harness/vendor/'+archiveName,skills:['test-data']}];
+ const journal=startJournal(consumerRoots(root,installed),{previousPackage:name,previousVersion:VERSION,newVersion:VERSION,prior});
+ assert.throws(()=>adoptProject({projectRoot:root,installedRoot:installed,journal:{...journal,link(){throw Error('before capture');}}}),/before capture/);
+ const failed=restoreLastRun(root,{packageRoot:installed});assert.equal(failed.status,'FAILED');
+ assert.match(failed.stops.join(' '),/npm ci/);
+ assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+ assert(restoreLinks(root,installed).restored.includes(rel));
+ assert.equal(restoreLastRun(root,{packageRoot:installed}).status,'RESTORED');
+});
+
 test('restore retains required repairs for both discovery roots',t=>{
  const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
  const installed=installedFixture(root);
@@ -520,7 +584,6 @@ for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package
   }
   assert(journal.record.entries.some(item=>item.kind==='file'&&item.path===`.harness/vendor/${archiveName}`));
   const installed=stub(args);
-  if(args[0]===phase&&phase==='install'){put(root,'package.json','partially written manifest');put(root,'package-lock.json','partially written lock');}
   return installed;
  },handoff:()=>{handedOff=true;return {status:'DONE'};}});
  assert.equal(result.status,'FAILED');assert.match(result.stops[0],new RegExp(`npm ${phase} did not complete`));assert.match(result.output,/synthetic failure/);
@@ -529,6 +592,36 @@ for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package
  assert(!existsSync(join(root,`.harness/vendor/${archiveName}`)));assert(!existsSync(join(root,'.harness/links.json')));
  const fresh=project(t);archive(join(fresh,archiveName));assert.equal(setup(fresh,{npm:npmStub(fresh,phase==='install'?[1]:[0,1])}).status,'FAILED');
  assert(!existsSync(join(fresh,'package.json')));assert(!existsSync(join(fresh,'package-lock.json')));assert(!existsSync(join(fresh,`.harness/vendor/${archiveName}`)));
+});
+test('unknown partial install output is retained for reconciliation',t=>{
+ const root=project(t);archive(join(root,archiveName));
+ const result=setup(root,{npm:()=>{
+  put(root,'package.json','partially written manifest');put(root,'package-lock.json','partially written lock');
+  return {status:1,output:'partial installation'};
+ }});
+ assert.equal(result.status,'FAILED');assert.match(result.recovery.join(' '),/pre-install/);
+ assert.equal(readFileSync(join(root,'package.json'),'utf8'),'partially written manifest');
+ assert.equal(readFileSync(join(root,'package-lock.json'),'utf8'),'partially written lock');
+ assert(existsSync(join(root,'.harness/state/setup',result.journal,'journal.json')));
+ rmSync(join(root,'package.json'));rmSync(join(root,'package-lock.json'));
+ assert.equal(restoreLastRun(root).status,'RESTORED');
+});
+for(const files of [['package.json'],['package-lock.json'],['package.json','package-lock.json']])
+test('failed install keeps independent edits to '+files.join(' and '),t=>{
+ const root=project(t);archive(join(root,archiveName));
+ const original={'package.json':'{"name":"app"}','package-lock.json':'{"lockfileVersion":3,"packages":{}}'};
+ for(const [name,bytes] of Object.entries(original))put(root,name,bytes);
+ const result=setup(root,{npm:args=>{
+  assert.equal(args[0],'install');
+  const edit=spawnSync(process.execPath,['-e',"for(const file of process.argv.slice(1))require('fs').writeFileSync(file,JSON.stringify({description:'team'}))",...files],{cwd:root});
+  assert.equal(edit.status,0);return {status:1,output:'missing local dependency'};
+ }});
+ assert.equal(result.status,'FAILED');assert(result.journal);assert.match(result.stops.join(' '),/intervening/);
+ assert(existsSync(join(root,'.harness/vendor',archiveName)));
+ assert.equal(restoreLastRun(root).status,'FAILED');
+ for(const file of files){assert.equal(JSON.parse(readFileSync(join(root,file))).description,'team');put(root,file,original[file]);}
+ assert.equal(restoreLastRun(root,{npm:npmStub(root)}).status,'RESTORED');
+ for(const [name,bytes] of Object.entries(original))assert.equal(readFileSync(join(root,name),'utf8'),bytes);
 });
 for(const file of ['package.json','package-lock.json'])test('failed ci preserves independent edits to '+file,t=>{
  const root=project(t);archive(join(root,archiveName));const stub=npmStub(root,[0,1]);

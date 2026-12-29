@@ -88,9 +88,9 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     const listed=new Set(result.stdout.split('\0').filter(Boolean));return paths.filter(path=>listed.has(path));
   };
 
-  const linksPath=consumerPath(roots,LINKS_FILE);let listed=[];
-  if(existsSync(linksPath)) {
-    const record=readJson(linksPath);
+  const linksPath=consumerPath(roots,LINKS_FILE), record=existsSync(linksPath)?readJson(linksPath):undefined;
+  let listed=[];
+  if(record!==undefined) {
     if(record?.version!==1 || !Array.isArray(record.links) || record.links.some(path=>typeof path!=='string' || !/^\.(?:agents|claude)\/skills\/[a-z][a-z0-9-]*$/.test(path)))conflict(`Review ${LINKS_FILE}; it is not a harness link record.`);
     else listed=record.links;
   }
@@ -178,7 +178,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
   }
   const managedLinks=DISCOVERY_DIRS.flatMap(dir=>skills.map(name=>`${dir}/${name}`)).filter(rel=>!kept.has(rel));
   const managedFiles=DISCOVERY_DIRS.map(dir=>`${dir}/ROOTS.md`);
-  planFile(LINKS_FILE,JSON.stringify({version:1,links:managedLinks,files:managedFiles},null,2)+'\n',{merge:true});
+  planFile(LINKS_FILE,JSON.stringify({...record,version:1,links:managedLinks,files:managedFiles},null,2)+'\n',{merge:true});
 
   // Configuration is optional: environments are added deliberately, with their mode.
   const configPath=consumerPath(roots,'.harness/project.json'),targetPath=consumerPath(roots,'.harness/targets.json');

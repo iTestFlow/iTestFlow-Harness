@@ -5,6 +5,26 @@ import {tmpdir} from 'node:os';
 import {join,dirname,relative,isAbsolute} from 'node:path';
 import {parseEvents,assessHost,semanticParity} from '../scripts/lib/skill-proof-assessment.mjs';
 
+import {codexReads} from '../scripts/prove-skill.mjs';
+
+test('proof read commands name both canonical roots on Windows and POSIX',()=>{
+ for(const platform of ['win32','linux'])for(const installed of [true,false]){
+  const parent=platform==='win32'?'C:/proof space':'/tmp/proof space',projectRoot=parent+'/consumer';
+  const packageRoot=installed?projectRoot+'/node_modules/itestflow-harness':parent+'/package';
+  const lines=codexReads({projectRoot,packageRoot},platform).split('\n');
+  const read=platform==='win32'?'Get-Content -Raw -LiteralPath':'cat';
+  assert.equal(lines[1],read+" '"+packageRoot+"/.agents/skills/element-locators/SKILL.md'");
+  assert.equal(lines[2],read+" '"+projectRoot+"/locator-cases.json'");
+ }
+});
+test('literal cat receipts require complete canonical contents',t=>{
+ const proof=fixture(t);
+ for(const event of proof.events)if(event.item)event.item.command=event.item.command.replace('Get-Content','cat');
+ assert.equal(assessHost(proof).status,'PASS');
+ proof.events[0].item.aggregated_output='excerpt';
+ assert.equal(assessHost(proof).status,'FAIL');
+});
+
 function fixture(t,host='codex') {
   const base=realpathSync(tmpdir()),root=mkdtempSync(join(base,'pom-proof-'));
   t.after(()=>{const path=relative(base,realpathSync(root));assert(!isAbsolute(path) && path.startsWith('pom-proof-'));rmSync(root,{recursive:true});});
