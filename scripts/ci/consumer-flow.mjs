@@ -118,6 +118,23 @@ function migrateReleased(version, expected) {
   const target = join(workspace, 'release', name);
   assert(!existsSync(join(workspace, 'release', old + '-' + manifest.version + '.tgz')));
   assert.equal(hash(readFileSync(target)), readFileSync(target + '.sha256', 'utf8').split(' ')[0]);
+  if (version === '5.1.0') {
+    // Resolve the actual published instructions against a numbered future
+    // fixture. The real release version stays untouched.
+    const release = {tag: 'v6.0.0', assets: ['itestflow-harness-6.0.0.tgz', 'itestflow-harness-6.0.0.tgz.sha256']};
+    const instructions = ['package/README.md', 'package/.agents/skills/harness-setup/references/playbook.md'];
+    for (const {path, body} of entries(legacy)) if (instructions.includes(path)) {
+      const text = body.toString('utf8');
+      assert.match(text, /releases\/latest/);
+      const asset = text.match(/playwright-pom-harness-<version>\.tgz/)[0].replace('<version>', release.tag.slice(1));
+      const url = 'https://github.com/iTestFlow/iTestFlow-Harness/releases/download/' + release.tag + '/' + asset;
+      assert(!release.assets.includes(basename(url)));
+      const corrected = basename(url).replace(old, current);
+      assert.deepEqual(release.assets, [corrected, corrected + '.sha256']);
+      instructions.splice(instructions.indexOf(path), 1);
+    }
+    assert.deepEqual(instructions, []);
+  }
   const root = project('released-' + version), json = file => JSON.parse(readFileSync(join(root, file), 'utf8'));
   git(root, 'config', 'core.autocrlf', 'false');
   const released = parse(run([npx, '--yes', '--package', legacy, 'pom-harness', 'setup', '--skip-browsers', '--json'], root));
@@ -126,7 +143,10 @@ function migrateReleased(version, expected) {
   pkg.scripts.postinstall = 'node before.cjs && ' + pkg.scripts.postinstall + ' && node after.cjs';
   const consumer = {
     'before.cjs': "require('node:fs').appendFileSync('hooks.log','A')",
-    'after.cjs': "require('node:fs').appendFileSync('hooks.log','B')",
+    'after.cjs': "const fs=require('node:fs'), path='.agents/skills/element-locators'; " +
+      "const pkg=Object.keys(require('./package.json').devDependencies).find(n=>n.endsWith('-harness')); " +
+      "require('node:assert/strict').equal(fs.realpathSync(path),fs.realpathSync('node_modules/'+pkg+'/'+path)); " +
+      "fs.appendFileSync('hooks.log','B')",
     'tests/upgrade.spec.ts': "import {test,expect} from '@playwright/test'; test('consumer migration',async()=>{expect(21+21).toBe(42)});",
     'pages/Cart.ts': 'export class Cart {}', 'services/cart.ts': 'export const currency = "EUR";',
     'azure-pipelines.yml': 'steps: []', '.github/workflows/team.yml': '# Team workflow',
@@ -199,6 +219,7 @@ function migrateReleased(version, expected) {
   }
   const restored = version === '5.1.0' ? setup(root, target, ['--restore']) : parse(harness(root, 'setup', '--restore', '--json'));
   assert.equal(restored.status, 'RESTORED', stops(restored));
+  assert.equal(readFileSync(join(root, 'hooks.log'), 'utf8'), 'ABAB');
   assert.deepEqual(fingerprint(root, watched), saved);
   assert.equal(feature(parse(run([npx, '--no', 'pom-harness', 'check', '--json'], root)), 'skills'), 'ready');
   if (version === '5.1.0') {

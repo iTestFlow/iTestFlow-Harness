@@ -1,7 +1,7 @@
 import {mkdirSync, writeFileSync, readFileSync, existsSync, cpSync, readdirSync, rmSync, rmdirSync, renameSync, copyFileSync} from 'node:fs';
 import {join, dirname, relative} from 'node:path';
 import {sha256} from './archive.mjs';
-import {randomUUID} from 'node:crypto';
+import {randomUUID, createHash} from 'node:crypto';
 import {consumerPath} from './consumer-paths.mjs';
 import {discoveryEntry, createSkillLink, removeSkillLink} from './skill-roots.mjs';
 
@@ -22,7 +22,8 @@ export function openJournal(roots, run, details = {}) {
       || relative(join(dir, 'blobs'), consumerPath(roots, `${JOURNALS}/${run}/blobs`))) throw new Error('Review linked setup journal.');
   const record = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {version: 1, run, started: new Date().toISOString(), ...details, entries: []};
   if (record.run !== run || record.version !== 1 || !Array.isArray(record.entries)) throw new Error('Invalid setup journal.');
-  mkdirSync(join(dir, 'blobs'), {recursive: true});
+  if (record.restored) return {run, record};
+  if (!existsSync(file)) mkdirSync(join(dir, 'blobs'), {recursive: true});
   const seen = new Set(record.entries.map(entry => `${entry.kind}:${entry.path}`));
   const save = () => {
     const temp = join(dir, randomUUID());
@@ -34,18 +35,28 @@ export function openJournal(roots, run, details = {}) {
     if (blob) {entry.blob = `${record.entries.length}`; blob(join(dir, 'blobs', entry.blob));}
     record.entries.push(entry); save();
   };
-  save();
+  if (!existsSync(file)) save();
   return {
     run, record, save,
     checkpoint(...paths) {
       for (const entry of record.entries) if (entry.kind === 'file' && paths.includes(entry.path)) {
         const absolute = join(roots.projectRoot, entry.path);
-        entry.after = existsSync(absolute) ? sha256(absolute) : null;
+        const actual = existsSync(absolute) ? sha256(absolute) : null;
+        if (entry.expected && entry.expected !== actual) throw new Error('Unexpected file change at ' + entry.path);
+        entry.after = actual;
+        delete entry.expected;
       }
       save();
     },
     set(fields) {Object.assign(record, fields); save();},
-    file(path, previous) {add({kind: 'file', path, existed: previous != null}, previous == null ? undefined : target => writeFileSync(target, previous));},
+    file(path, previous, next) {
+      add({kind: 'file', path, existed: previous != null}, previous == null ? undefined : target => writeFileSync(target, previous));
+      if (next !== undefined) {
+        const entry = record.entries.find(item => item.kind === 'file' && item.path === path);
+        entry.expected = createHash('sha256').update(next).digest('hex');
+        save();
+      }
+    },
     folder(path, absolute) {add({kind: 'folder', path}, target => cpSync(absolute, target, {recursive: true}));},
     link(path, previous, target) {add({kind: 'link', path, target: target ?? null, previous: previous ?? null});},
     // Moved, not deleted: a restore needs the previous archive.
@@ -95,7 +106,7 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
       }
       const actual = existsSync(absolute) ? sha256(absolute) : null;
       const original = entry.existed || entry.kind === 'moved' ? sha256(blob(entry)) : null;
-      if (actual !== original && actual !== (entry.kind === 'moved' ? null : entry.after)) conflict(entry.path);
+      if (actual !== original && actual !== entry.expected && actual !== (entry.kind === 'moved' ? null : entry.after)) conflict(entry.path);
     }
   }
   // Folders the run created and emptied again go too; the project root itself always stays.
@@ -139,7 +150,12 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
   }
   if (!restoreModules) return {restored, notes};
   verify?.();
-  // A completed restore needs no journal; a failed one keeps it for another attempt.
-  rmSync(dir, {recursive: true, force: true}); prune(dirname(dir));
+  // Never let a second restore select an older operation.
+  if (readdirSync(dirname(dir)).some(run => run !== journal.run && existsSync(join(dirname(dir), run, 'journal.json')))) {
+    for (const key of Object.keys(journal.record)) if (!['run', 'version'].includes(key)) delete journal.record[key];
+    journal.set({restored: true, entries: []});
+    rmSync(join(dir, 'blobs'), {recursive: true, force: true});
+    rmSync(join(dir, 'result.json'), {force: true});
+  } else {rmSync(dir, {recursive: true, force: true}); prune(dirname(dir));}
   return {restored, notes};
 }

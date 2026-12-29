@@ -6,6 +6,9 @@ setup runs. Ask your agent to follow this guide from the intended tag, or use
 the same steps yourself. Until that tag is published, keep using the instructions
 and asset names from your installed release.
 
+The oldest published migration fixture exercised here is v3.1.0. This evidence
+does not establish support for every historical version.
+
 ## Verify and preview
 
 Preserve current changes on a branch and save untracked work separately. Record
@@ -105,6 +108,14 @@ or, if that executable is missing, run
 On nonzero status keep the journal and backups, resolve the reported conflict,
 permissions or npm problem and retry that same run. Do not create a new setup
 run first. Never discard later work to force a retry.
+
+After an interrupted identity change, restore that run before starting a new
+setup. A second restore cannot select an older operation. If npm stopped
+mid-install, preserve the working files first. Compare package.json and
+package-lock.json with the numbered blobs referenced by their entries in
+`.harness/state/setup/<run>/journal.json`. Restore the pre-run pair manually
+after saving later edits separately. For a previously absent file move the
+new file aside. Retry the verified archive's restore command.
 
 **Committed upgrade.** Protect work on a recovery branch. Use
 `npx --no itestflow-harness unlink` before changing Git paths, especially on

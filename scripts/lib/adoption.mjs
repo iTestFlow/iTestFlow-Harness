@@ -233,7 +233,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     for(const action of actions) {
       const current=consumerPath(roots,action.file);
       if(current!==action.target || (action.kind==='replace' && digest(readFileSync(current))!==action.before))throw new Error('Consumer changed after adoption planning; rerun the plan.');
-      journal?.file?.(action.file,action.kind==='replace'?readFileSync(current):null);
+      journal?.file?.(action.file,action.kind==='replace'?readFileSync(current):null,action.bytes);
       mkdirSync(dirname(current),{recursive:true});writeFileSync(current,action.bytes,{flag:action.kind==='create'?'wx':'w'});
       journal?.checkpoint?.(action.file);
     }

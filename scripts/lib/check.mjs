@@ -35,7 +35,7 @@ export function migrationNotes(projectRoot, manifest, pipelines = pipelineFiles(
     if (/\bpom-harness\b/.test(value) && !value.includes("import('playwright-pom-harness/scripts/postinstall.mjs')"))
       notes.push('Review legacy command in package.json scripts.' + key + ' with docs/migration-v6.md.');
   }
-  for (const file of ['src/utils/AllureReport.ts', ...pipelines]) {
+  for (const file of ['src/utils/AllureReport.ts', '.claude/settings.json', '.claude/settings.local.json', ...pipelines]) {
     const path = join(projectRoot, file);
     if (!existsSync(path)) continue;
     const info = statSync(path);

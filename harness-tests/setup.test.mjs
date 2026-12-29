@@ -10,7 +10,7 @@ import {packageRoot, consumerRoots} from '../scripts/lib/consumer-paths.mjs';
 import {archiveManifest, integrity} from '../scripts/lib/archive.mjs';
 import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {discoveryEntry, createSkillLink} from '../scripts/lib/skill-roots.mjs';
-import {openJournal} from '../scripts/lib/setup-journal.mjs';
+import {openJournal, startJournal} from '../scripts/lib/setup-journal.mjs';
 import {VERSION, POSTINSTALL, locateArchive, setupFromArchive, planInstalled, configureInstalled, restoreLastRun, verifyInstallation, restoreLinks, unlinkHarness, upgradeActions} from '../scripts/lib/setup.mjs';
 import {legacyAutomationFiles} from './fixtures/legacy-automate-suite.mjs';
 
@@ -75,6 +75,15 @@ test('numbered release includes the coordinated actions once without changing pr
  assert.deepEqual(upgradeActions('6.0.0','6.0.0',file),[]);
 });
 
+function installedFixture(root){
+ const installed=join(root,'node_modules/itestflow-harness');
+ for(const file of ['VERSION','scripts/managed-digests.json','scripts/legacy-skill-hashes.json','scripts/redirect-skill-hashes.json','CHANGELOG.md'])
+  put(installed,file,readFileSync(join(packageRoot,file)));
+ cpSync(join(packageRoot,'.agents/skills'),join(installed,'.agents/skills'),{recursive:true});
+ for(const file of ['resources/Queries/README.md','resources/apisCollections/README.md'])put(installed,file,readFileSync(join(packageRoot,file)));
+ return installed;
+}
+
 test('legacy ownership, mixed install, recognized hook boundaries and protected consumer files', t => {
  const root=project(t), legacy='playwright-pom-harness', active='itestflow-harness';
  const devDependencies={'@playwright/test':'1.63.0'}, packages={'':{devDependencies}};
@@ -92,16 +101,118 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
  lock.integrity=value;const original=scripts.postinstall;
  scripts.postinstall='echo '+hook;save();assert.equal(setup(root).status,'STOPPED');
  scripts.postinstall=original;save();
+ scripts.postinstall='node first.js';save();assert.equal(setup(root,{dryRun:true}).status,'STOPPED');
+ scripts.postinstall=original.replace(legacy,active);save();
+ assert.equal(setup(root,{dryRun:true}).previousPackage,active);
+ scripts.postinstall=original;save();
+ const skill='element-locators',source=join(root,'node_modules',legacy,'.agents/skills',skill);
+ put(root,'node_modules/'+legacy+'/package.json',JSON.stringify({name:legacy,version:'5.1.0'}));
+ put(source,'SKILL.md','legacy');
+ const links=['.agents/skills/'+skill,'.claude/skills/'+skill];
+ put(root,'.harness/links.json',JSON.stringify({version:1,links}));
+ for(const rel of links)createSkillLink(source,join(root,rel));
+ scripts.postinstall=original.replace(legacy,active);save();
+ assert.equal(setup(root,{dryRun:true}).status,'STOPPED','mixed hook and verified link ownership disagree');
+ scripts.postinstall=original;save();
  const plan=setup(root,{dryRun:true});
  assert.equal(plan.status,'PLANNED');assert.equal(plan.previousPackage,legacy);assert.equal(plan.previousVersion,'5.1.0');
  put(root,'.harness/vendor/itestflow-harness-foreign.tgz','team');
- const result=setup(root);assert.equal(result.status,'DONE',JSON.stringify(result.stops));
+ const installer=npmStub(root);
+ const result=setup(root,{npm:args=>{
+  const response=installer(args);
+  if(args[0]==='ci'){
+   assert.equal(installer.scriptRuns[0].scripts.postinstall,original.replace(legacy,active));
+   const installed=installedFixture(root);
+   assert.deepEqual(restoreLinks(root,installed,true).restored,links);
+   for(const rel of links)assert.equal(realpathSync(join(root,rel)),join(installed,'.agents/skills',skill));
+  }
+  return response;
+ },handoff:({run})=>configureInstalled({projectRoot:root,run,packageRoot:join(root,'node_modules',active),skipBrowsers:true})});
+ assert.equal(result.status,'DONE',JSON.stringify(result.stops));
+ assert.deepEqual(result.links,plan.links);
  assert.deepEqual(result.migration,plan.migration);
  const updated=JSON.parse(readFileSync(join(root,'package.json')));
  assert.deepEqual(updated.scripts,{...scripts,postinstall:original.replace(legacy,active)});
  assert(!updated.devDependencies[legacy]);assert.equal(updated.devDependencies['@playwright/test'],'1.63.0');
  assert(existsSync(join(root,devDependencies[legacy].slice(5))));
  assert.equal(readFileSync(join(root,'.harness/vendor/itestflow-harness-foreign.tgz'),'utf8'),'team');
+ const stub=npmStub(root);
+ const restore=()=>restoreLastRun(root,{packageRoot,npm:args=>{
+  const response=stub(args);
+  put(root,'node_modules/'+legacy+'/package.json',JSON.stringify({name:legacy,version:'5.1.0'}));
+  put(root,'node_modules/.bin/pom-harness'+(process.platform==='win32'?'.cmd':''),'fixture');
+  put(root,'node_modules/'+legacy+'/scripts/cli.mjs',`console.log(JSON.stringify({errors:[],features:[{name:'skills',status:'ready'}]}))`);
+  put(root,'node_modules/'+active+'/scripts/cli.mjs','process.exit(1)');
+  return response;
+ }});
+ const restored=restore();assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
+ for(const rel of links)assert.equal(realpathSync(join(root,rel)),realpathSync(source));
+ assert.equal(JSON.parse(readFileSync(join(root,'package.json'))).scripts.postinstall,original);
+ const interrupted=setup(root,{handoff:({run})=>({status:'FAILED',run})});
+ assert.equal(interrupted.status,'FAILED');
+ const repair=configureInstalled({projectRoot:root,packageRoot,skipBrowsers:true});
+ assert.equal(repair.status,'STOPPED');assert.match(repair.stops.join(' '),/setup --restore/);
+ assert.equal(setup(root,{dryRun:true}).status,'STOPPED');
+ const resumed=restore();assert.equal(resumed.journal,interrupted.run);assert.equal(resumed.status,'RESTORED');
+
+});
+
+test('repair rollback requires the active package bin and every applicable skill even with a ready check',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root);
+ unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+ const repair=configureInstalled({projectRoot:root,packageRoot:installed,skipBrowsers:true});
+ assert.equal(repair.status,'DONE',JSON.stringify(repair.stops));
+ const bin=join(root,'node_modules/.bin/itestflow-harness'+(process.platform==='win32'?'.cmd':''));
+ const restore=()=>restoreLastRun(root,{packageRoot:installed});
+ rmSync(bin);assert.equal(restore().status,'FAILED');writeFileSync(bin,'fixture');
+ const path=join(root,'.harness/links.json'),original=readFileSync(path),record=JSON.parse(original);
+ record.links.pop();writeFileSync(path,JSON.stringify(record));
+ assert.equal(restore().status,'FAILED');writeFileSync(path,original);
+ const link=join(root,record.links[0]);rmSync(link,{recursive:true});
+ assert.equal(restore().status,'FAILED');restoreLinks(root,installed);
+ assert.equal(restore().status,'RESTORED');
+});
+
+test('restore never falls through to an older run and preserves the first installation',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const result=configureInstalled({projectRoot:root,packageRoot,skipBrowsers:true});
+ assert.equal(result.status,'DONE');
+ assert.equal(restoreLastRun(root,{packageRoot}).status,'RESTORED');
+ assert.equal(restoreLastRun(root,{packageRoot}).status,'STOPPED');
+ assert(existsSync(join(root,'package.json')));
+});
+
+test('interrupted adoption accepts its expected write but refuses a later edit',t=>{
+ const root=project(t),journal=startJournal(consumerRoots(root,packageRoot));
+ let path,bytes;
+ assert.throws(()=>adoptProject({projectRoot:root,installedRoot:packageRoot,journal:{...journal,checkpoint(file){
+  path=join(root,file);bytes=readFileSync(path);throw Error('interrupted');
+ }}}),/interrupted/);
+ writeFileSync(path,'later edit');
+ assert.equal(restoreLastRun(root,{packageRoot}).status,'FAILED');
+ writeFileSync(path,bytes);
+ assert.equal(restoreLastRun(root,{packageRoot}).status,'RESTORED');
+});
+
+test('interrupted npm with unknown bytes requires explicit reconciliation',t=>{
+ const root=project(t);archive(join(root,archiveName));
+ assert.throws(()=>setup(root,{npm:()=>{put(root,'package.json','unknown');throw Error('interrupt');}}),/interrupt/);
+ const result=restoreLastRun(root,{packageRoot});
+ assert.equal(result.status,'FAILED');assert.match(result.recovery.join(' '),/journal blobs/);
+ assert.equal(readFileSync(join(root,'package.json'),'utf8'),'unknown');
+});
+
+test('Claude hook migration notes expose paths only and keep configured hooks intact',t=>{
+ const root=project(t),paths=['.claude/settings.json','.claude/settings.local.json'];
+ const text=JSON.stringify({hooks:{PreToolUse:[{command:'node node_modules/playwright-pom-harness/scripts/guard.mjs PRIVATE_SENTINEL'}]}});
+ for(const file of paths)put(root,file,text);
+ archive(join(root,archiveName));const preview=setup(root,{dryRun:true}),result=setup(root);
+ for(const file of paths){
+  assert(preview.reports.some(note=>note.includes(file)));assert(result.reports.some(note=>note.includes(file)));
+  assert.equal(readFileSync(join(root,file),'utf8'),text);
+ }
+ assert(!JSON.stringify([preview,result]).includes('PRIVATE_SENTINEL'));
 });
 
 test('restore protects later edits and retains evidence across npm failure and retry', t => {

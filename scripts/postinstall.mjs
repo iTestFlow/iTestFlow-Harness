@@ -3,8 +3,8 @@
 import {restoreLinks} from './lib/setup.mjs';
 
 try {
-  // During setup the journaled adoption phase owns link changes.
-  const result = process.env.POM_HARNESS_SETUP_NOTES === 'configuring' ? {} : restoreLinks(process.cwd());
+  // During setup record link creation before the next consumer hook runs.
+  const result = restoreLinks(process.cwd(), undefined, process.env.POM_HARNESS_SETUP_NOTES === 'configuring');
   if (result.problems?.length) console.warn(`[itestflow-harness] Kept, needs review: ${result.problems.join(', ')}. Run "npx --no itestflow-harness setup".`);
 } catch {
   console.warn('[itestflow-harness] Skill links were not restored; run "npx --no itestflow-harness setup".');
