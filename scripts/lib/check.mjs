@@ -59,7 +59,7 @@ export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
     // Ignore examples and comments. Keep literal legacy module specifiers for the import checks.
     const reporter = file.endsWith('AllureReport.ts') ? text.replace(
       /\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`/g,
-      token => /^['"]playwright-pom-harness(?:\/|['"])/.test(token) ? "'playwright-pom-harness'" : ' ') : '';
+      token => token.startsWith('/') ? ' ' : /^['"]playwright-pom-harness(?:\/|['"])/.test(token) ? "'playwright-pom-harness'" : 'literal') : '';
     if (/(?:\bfrom\s*|(?:^|;)\s*import\s*|\b(?:import|require(?:\.resolve)?)\s*\(\s*)['"]playwright-pom-harness(?:\/|['"])/m.test(reporter)
         || /\bcaptureAllureResults\s*\(\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\s*\?\?\s*[\w$.]+)?\s*,?\s*\)/.test(reporter))
       notes.push(file + ': import-only migration cannot verify attempts. Review AllureReport, Evidence, Logger, config, dependencies and CI delivery together in docs/migration-v6.md.');

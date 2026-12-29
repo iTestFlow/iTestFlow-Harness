@@ -592,6 +592,45 @@ for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package
  assert(!existsSync(join(root,`.harness/vendor/${archiveName}`)));assert(!existsSync(join(root,'.harness/links.json')));
  const fresh=project(t);archive(join(fresh,archiveName));assert.equal(setup(fresh,{npm:npmStub(fresh,phase==='install'?[1]:[0,1])}).status,'FAILED');
  assert(!existsSync(join(fresh,'package.json')));assert(!existsSync(join(fresh,'package-lock.json')));assert(!existsSync(join(fresh,`.harness/vendor/${archiveName}`)));
+ assert.equal(setup(fresh,{dryRun:true}).status,'PLANNED');
+});
+for(const phase of ['install','ci'])for(const current of [false,true])
+test('pending npm '+phase+' conflict protects '+(current?'installed':'fresh')+' recovery until restored',t=>{
+ const root=project(t);archive(join(root,archiveName));put(root,'package.json','{"name":"consumer"}');
+ let installed;
+ if(current){
+  assert.equal(setup(root).status,'DONE');installed=installedFixture(root);
+  unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+  if(!existsSync(join(root,archiveName)))archive(join(root,archiveName));
+ }
+ const file=join(root,'package.json'),original=readFileSync(file),stub=npmStub(root);
+ const failed=setup(root,{npm:args=>{
+  if(args[0]!==phase)return stub(args);
+  writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file)),description:'concurrent edit'}));
+  return {status:1,output:'failed'};
+ }});
+ assert.equal(failed.status,'FAILED',JSON.stringify(failed.stops));
+ const runs=join(root,'.harness/state/setup'),entries=readdirSync(runs),journal=join(runs,failed.journal,'journal.json'),before=readFileSync(journal);
+ const options={projectRoot:root,packageRoot:installed,skipBrowsers:true};
+ const attempts=[()=>setup(root,{dryRun:true}),()=>setup(root)];
+ if(current)attempts.push(()=>planInstalled(options),()=>configureInstalled(options));
+ for(const attempt of attempts){
+  const result=attempt();assert.equal(result.status,'STOPPED');assert.match(result.stops.join(' '),/setup --restore/);
+  assert.deepEqual(readdirSync(runs),entries);assert.deepEqual(readFileSync(journal),before);
+  assert.equal(JSON.parse(readFileSync(file)).description,'concurrent edit');
+ }
+ writeFileSync(file,original);
+ const restored=restoreLastRun(root,{packageRoot:installed??packageRoot,npm:stub});
+ assert.equal(restored.journal,failed.journal);assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
+ assert.equal(setup(root,{dryRun:true}).status,'PLANNED');
+ if(current)assert.equal(configureInstalled(options).status,'DONE');
+});
+test('pending npm interruption stops a new run even with a valid manifest',t=>{
+ const root=project(t);archive(join(root,archiveName));
+ assert.throws(()=>setup(root,{npm:()=>{throw Error('interrupt');}}),/interrupt/);
+ assert.equal(setup(root,{dryRun:true}).status,'STOPPED');
+ assert.equal(restoreLastRun(root).status,'RESTORED');
+ assert.equal(setup(root,{dryRun:true}).status,'PLANNED');
 });
 test('unknown partial install output is retained for reconciliation',t=>{
  const root=project(t);archive(join(root,archiveName));

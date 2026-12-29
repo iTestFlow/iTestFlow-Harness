@@ -166,6 +166,7 @@ function previousInstall(roots, manifest, lock) {
 
 function pendingMigration(roots) {
   const record = latestJournal(roots)?.record;
+  if (record?.npmPhase) throw new Error('Unresolved npm ' + record.npmPhase + ' in setup run ' + record.run + '. Save and reconcile later edits, then run setup --restore from the verified target archive before retrying setup.');
   if (record?.migrating) throw new Error('Interrupted migration ' + record.run + '. Run setup --restore from the verified target archive before retrying setup.');
 }
 
@@ -252,7 +253,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     if (args[0] === 'ci') journal = openJournal(roots, journal.run);
     // A failed install cannot establish ownership of any new manifest or lock bytes.
     if (args[0] === 'install' && installed.status === 0) journal.checkpoint('package.json', 'package-lock.json');
-    journal.set({npmPhase: null});
+    // Keep the phase pending until the command or its automatic recovery completes.
     if (installed.status !== 0) {
       let restore;
       try {restore = restoreJournal(roots, journal, {npm, modules: false});}
@@ -260,9 +261,11 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
         return {status: 'FAILED', warnings, journal: journal.run, stops: ['npm ' + args[0] + ' failed.', error.message],
           recovery: [`Save your edits separately, reconcile the conflicting files with the pre-${args[0]} state or original journal backups, then run setup --restore from the verified archive.`]};
       }
+      journal.set({npmPhase: null});
       return {status: 'FAILED', warnings, stops: [`npm ${args[0]} did not complete; its last output is shown below.`], output: installed.output.trim().split('\n').slice(-12).join('\n'),
         restored: restore.restored, notes: ['package.json, the lockfile and the copied archive were restored. node_modules and anything the project\'s own install scripts did may have changed; run npm ci (or npm install when there was no lockfile).']};
     }
+    journal.set({npmPhase: null});
   }
   const after = readJsonFile(lockPath).packages;
   for (const [path, item] of Object.entries(lock?.packages ?? {})) {
