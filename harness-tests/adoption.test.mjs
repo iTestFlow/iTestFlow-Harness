@@ -345,17 +345,21 @@ test('links are repaired after a project move and from an old sibling clone; for
 });
 test('links of skills no longer shipped are removed; non-links at those paths are kept',t=>{
  const root=project(t);adopt(root);
- const record=JSON.parse(readFileSync(join(root,'.harness/links.json'),'utf8'));record.links.push('.agents/skills/retired-skill','.claude/skills/retired-skill');
+ const record=JSON.parse(readFileSync(join(root,'.harness/links.json'),'utf8'));record.links.push('.agents/skills/retired-skill','.claude/skills/retired-skill','.agents/skills/foreign-retired');
  writeFileSync(join(root,'.harness/links.json'),JSON.stringify(record));
- const retired=join(root,'retired-target');mkdirSync(retired);symlinkSync(retired,join(root,'.agents/skills/retired-skill'),'junction');rmSync(retired,{recursive:true});
+ const retired=join(root,'node_modules/playwright-pom-harness/.agents/skills/retired-skill');mkdirSync(retired,{recursive:true});symlinkSync(retired,join(root,'.agents/skills/retired-skill'),'junction');rmSync(retired,{recursive:true});
+ const foreign=join(root,'retired-target'),link=join(root,'.agents/skills/foreign-retired');
+ mkdirSync(foreign);createSkillLink(foreign,link);rmSync(foreign,{recursive:true});
  put(root,'.claude/skills/retired-skill/SKILL.md','team-owned');
  const result=adopt(root);
  assert.deepEqual(result.links.filter(link=>link.kind==='remove').map(link=>link.path),['.agents/skills/retired-skill']);
+ assert.equal(discoveryEntry(link).target,foreign);assert(result.reports.some(note=>note.includes('foreign-retired')));
+ mkdirSync(foreign);
  assert.equal(readFileSync(join(root,'.claude/skills/retired-skill/SKILL.md'),'utf8'),'team-owned');assert(result.reports.some(report=>report.includes('.claude/skills/retired-skill')));
 });
 
 for(const state of ['live','dangling','unlisted'])test(`automate-test upgrade removes ${state} old-name managed links without an alias`,t=>{
- const root=project(t),previous=project(t),old='.agents/skills/automate-suite';
+ const root=project(t),previous=state==='dangling'?join(root,'node_modules/itestflow-harness'):project(t),old='.agents/skills/automate-suite';
  put(previous,'package.json','{"name":"itestflow-harness","version":"3.1.0"}');put(previous,`${old}/SKILL.md`,'Previous harness skill\n');
  adopt(root);
  const record=JSON.parse(readFileSync(join(root,'.harness/links.json'),'utf8'));

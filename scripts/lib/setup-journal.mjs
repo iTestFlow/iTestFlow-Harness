@@ -74,6 +74,18 @@ export function latestJournal(roots) {
   return runs.length ? openJournal(roots, runs.at(-1)) : undefined;
 }
 
+// Compare names, file bytes and empty folders. Never follow links in either tree.
+function sameFolder(original, backup) {
+  const files = readdirSync(original, {withFileTypes: true});
+  const saved = new Map(readdirSync(backup, {withFileTypes: true}).map(entry => [entry.name, entry]));
+  return files.length === saved.size && files.every(entry => {
+    const other = saved.get(entry.name);
+    const left = join(original, entry.name), right = join(backup, entry.name);
+    if (entry.isDirectory() && other?.isDirectory()) return sameFolder(left, right);
+    return entry.isFile() && other?.isFile() && sha256(left) === sha256(right);
+  });
+}
+
 /** Undo a run in reverse order. npm ci runs only when a valid lockfile existed before the run;
  * otherwise what the run created is removed, and an older node_modules is reported, not guessed.
  * With modules: false (a failed install) node_modules is left alone and only reported.
@@ -96,7 +108,12 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
       const current = discoveryEntry(absolute);
       if (current.kind === 'missing') continue;
       const link = entries.find(item => item.kind === 'link' && item.path === entry.path);
-      if (current.kind === 'directory' && entries.some(item => item.kind === 'folder' && item.path === entry.path && item.recovered)) continue;
+      if (current.kind === 'directory') {
+        const folder = entries.find(item => item.kind === 'folder' && item.path === entry.path);
+        if (!folder || !sameFolder(absolute, blob(folder))) conflict(entry.path);
+        folder.recovered = true;
+        continue;
+      }
       if (current.kind !== 'link' || ![link?.target, link?.previous].includes(current.target)) conflict(entry.path);
     } else {
       if (relative(consumerPath(roots, entry.path), absolute)) conflict(entry.path);
@@ -120,7 +137,7 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
       // inspect it on retry. Reconnect only after the destination exists.
       if (!entry.previous) prune(dirname(absolute));
     } else if (entry.kind === 'folder') {
-      if (!entry.recovered) {
+      if (discoveryEntry(absolute).kind === 'missing') {
         cpSync(blob(entry), absolute, {recursive: true, force: false, errorOnExist: true});
         entry.recovered = true; journal.save();
       }

@@ -7,7 +7,7 @@ import {spawnSync} from 'node:child_process';
 import {packageRoot} from '../scripts/lib/consumer-paths.mjs';
 import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {createSkillLink, discoveryEntry, removeSkillLink} from '../scripts/lib/skill-roots.mjs';
-import {runCheck, READY, UNAVAILABLE, WAITING, OPTIONAL} from '../scripts/lib/check.mjs';
+import {migrationNotes, runCheck, READY, UNAVAILABLE, WAITING, OPTIONAL} from '../scripts/lib/check.mjs';
 
 function project(t) {
  const base=realpathSync(tmpdir()),root=mkdtempSync(join(base,'pom-check-'));
@@ -17,6 +17,24 @@ function put(root,path,text){const file=join(root,path);mkdirSync(dirname(file),
 const check=(root,options={})=>runCheck({projectRoot:root,packageRoot,...options});
 const status=(result,prefix)=>result.features.find(item=>item.name.startsWith(prefix));
 const git=(root,...args)=>spawnSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true});
+test('migration notes keep foreign, broken and unreadable paths manual without reading their contents',t=>{
+ const root=project(t),outside=project(t);
+ put(outside,'settings.json','pom-harness PRIVATE');
+ put(outside,'AllureReport.ts','playwright-pom-harness PRIVATE');
+ put(outside,'foreign.yml','pom-harness PRIVATE');
+ for(const dir of ['.claude','src/utils','.github/workflows'])createSkillLink(outside,join(root,dir));
+ mkdirSync(join(root,'azure-pipelines.yml'));
+ const notes=migrationNotes(root,{});
+ for(const file of ['.claude/settings.json','src/utils/AllureReport.ts','.github/workflows','azure-pipelines.yml'])
+  assert(notes.some(note=>note.includes(file+' manually')),file);
+ assert(!notes.join(' ').match(/PRIVATE|foreign.yml|legacy Harness|import-only/));
+ removeSkillLink(join(root,'.claude'));
+ const broken=join(root,'absent');
+ mkdirSync(broken);createSkillLink(broken,join(root,'.claude'));rmSync(broken,{recursive:true});
+ assert(migrationNotes(root,{}).some(note=>note.includes('.claude/settings.json manually')));
+ mkdirSync(broken);
+});
+
 // Snapshot consumer bytes and link destinations without following package links.
 function snapshot(root) {
  const entries=[];

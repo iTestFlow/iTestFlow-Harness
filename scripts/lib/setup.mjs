@@ -450,7 +450,7 @@ export function restoreLinks(projectRoot = process.cwd(), packageRoot = runningP
       createSkillLink(source, path); restored.push(rel);
     }
     else if (journal) continue; // Stage two handles replacements and pointers.
-    else if (entry.kind === 'link' && (!entry.live || harnessSkillTarget(entry, name))) {removeSkillLink(path); createSkillLink(source, path); restored.push(rel);}
+    else if (entry.kind === 'link' && harnessSkillTarget(entry, name, roots.projectRoot)) {removeSkillLink(path); createSkillLink(source, path); restored.push(rel);}
     else problems.push(rel);
   }
   if (journal) {
@@ -471,7 +471,7 @@ export function unlinkHarness(projectRoot, packageRoot = runningPackage) {
   const {links = [], files = []} = managedPaths(roots, record);
   for (const rel of links) {
     const path = join(roots.projectRoot, rel), entry = discoveryEntry(path);
-    if (entry.kind === 'link' && (!entry.live || harnessSkillTarget(entry, rel.split('/').pop()))) {removeSkillLink(path); removed.push(rel);}
+    if (entry.kind === 'link' && harnessSkillTarget(entry, basename(rel), roots.projectRoot)) {removeSkillLink(path); removed.push(rel);}
     else if (entry.kind !== 'missing') kept.push(rel);
   }
   for (const file of files) {
@@ -522,9 +522,19 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
       }
       const bin = item.name === LEGACY ? 'pom-harness' : CURRENT;
       const cli = join(root, 'scripts/cli.mjs');
-      const result = spawnSync(process.execPath, [cli, 'check', '--json'], {cwd: projectRoot, encoding: 'utf8', windowsHide: true});
-      if (result.status !== 0 || !existsSync(join(projectRoot, 'node_modules/.bin', bin + (process.platform === 'win32' ? '.cmd' : ''))))
-        throw new Error('Previous CLI or check failed. Run npm ci and inspect ' + bin + ' check.');
+      const windows = process.platform === 'win32';
+      const shim = join(projectRoot, 'node_modules/.bin', bin + (windows ? '.cmd' : ''));
+      const failure = 'Previous CLI or check failed. Run npm ci and inspect ' + bin + ' check.';
+      if (!existsSync(shim) || relative(realpathSync(cli), cli)) throw new Error(failure);
+      if (windows) {
+        const target = '%dp0%\\..\\' + item.name + '\\scripts\\cli.mjs';
+        if (relative(realpathSync(shim), shim) || !readFileSync(shim, 'utf8').includes('"' + target + '" %*')) throw new Error(failure);
+      } else if (relative(realpathSync(shim), cli)) throw new Error(failure);
+      // Run only the fixed local command, never npx or a PATH fallback.
+      const args = windows ? ['/d', '/c', 'node_modules\\.bin\\' + bin + '.cmd', 'check', '--json'] : ['check', '--json'];
+      const result = spawnSync(windows ? process.env.ComSpec : shim, args, {cwd: projectRoot, encoding: 'utf8', windowsHide: true,
+        env: {...process.env, npm_config_offline: 'true'}});
+      if (result.status !== 0) throw new Error(failure);
       const report = JSON.parse(result.stdout);
       if (!report.features.some(feature => feature.name.startsWith('skills') && feature.status === 'ready')
           || report.errors.length) throw new Error('Previous required skills or configuration are not ready. Review ' + bin + ' check.');

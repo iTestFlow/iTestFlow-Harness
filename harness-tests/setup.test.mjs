@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, cpSync, symlinkSync} from 'node:fs';
+import {chmodSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, cpSync, symlinkSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -9,7 +9,7 @@ import {spawnSync} from 'node:child_process';
 import {packageRoot, consumerRoots} from '../scripts/lib/consumer-paths.mjs';
 import {archiveManifest, integrity} from '../scripts/lib/archive.mjs';
 import {adoptProject} from '../scripts/lib/adoption.mjs';
-import {discoveryEntry, createSkillLink} from '../scripts/lib/skill-roots.mjs';
+import {discoveryEntry, createSkillLink, removeSkillLink} from '../scripts/lib/skill-roots.mjs';
 import {openJournal, startJournal} from '../scripts/lib/setup-journal.mjs';
 import {VERSION, POSTINSTALL, locateArchive, setupFromArchive, planInstalled, configureInstalled, restoreLastRun, verifyInstallation, restoreLinks, unlinkHarness, upgradeActions} from '../scripts/lib/setup.mjs';
 import {legacyAutomationFiles} from './fixtures/legacy-automate-suite.mjs';
@@ -32,6 +32,14 @@ function archive(file,manifest={name:'itestflow-harness',version:VERSION},files=
 const archiveName=`itestflow-harness-${VERSION}.tgz`;
 // A 3.0.x redirect that legacy projects kept in .claude/skills; its digest is a recognized released file.
 const legacyRedirect='---\nname: test-data\ndescription: Compatibility entrypoint for test-data; use the canonical skill.\n---\n\n# test-data — compatibility reference\n\nRead [the canonical content](../../../.agents/skills/test-data/SKILL.md) and its linked references.\nNo separate rules or mutable project state are maintained here.\n';
+function installShim(root,name,status='ready'){
+ const bin=name==='itestflow-harness'?name:'pom-harness',cli=join(root,'node_modules',name,'scripts/cli.mjs');
+ const shim=join(root,'node_modules/.bin',bin+(process.platform==='win32'?'.cmd':''));
+ put(root,'node_modules/'+name+'/scripts/cli.mjs',"#!/usr/bin/env node\nconsole.log(JSON.stringify({errors:[],features:[{name:'skills',status:'"+status+"'}]}))");
+ chmodSync(cli,0o755);mkdirSync(dirname(shim),{recursive:true});
+ if(process.platform==='win32')writeFileSync(shim,'@echo off\r\n@set "dp0=%~dp0"\r\n@node "%dp0%\\..\\'+name+'\\scripts\\cli.mjs" %*\r\n');
+ else if(!existsSync(shim))symlinkSync(cli,shim);
+}
 const npmStub=(root,status=0)=>{
  const calls=[],scriptRuns=[],npm=args=>{
   calls.push(args);const exit=Array.isArray(status)?status[calls.length-1]??0:status;
@@ -54,8 +62,7 @@ const npmStub=(root,status=0)=>{
     const file=join(root,entry.resolved.slice(5)),packaged=archiveManifest(file);
     assert.equal(packaged.version,entry.version);assert.equal(integrity(file),entry.integrity);
     put(root,'node_modules/itestflow-harness/package.json',JSON.stringify(packaged));
-    put(root,'node_modules/.bin/itestflow-harness'+(process.platform==='win32'?'.cmd':''),'fixture');
-    put(root,'node_modules/itestflow-harness/scripts/cli.mjs',`console.log(JSON.stringify({errors:[],features:[{name:'skills',status:'ready'}]}))`);
+    installShim(root,'itestflow-harness');
    }
   }
   if(!args.includes('--ignore-scripts'))scriptRuns.push({command:args[0],scripts:manifest.scripts});
@@ -140,8 +147,7 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
  const restore=()=>restoreLastRun(root,{packageRoot,npm:args=>{
   const response=stub(args);
   put(root,'node_modules/'+legacy+'/package.json',JSON.stringify({name:legacy,version:'5.1.0'}));
-  put(root,'node_modules/.bin/pom-harness'+(process.platform==='win32'?'.cmd':''),'fixture');
-  put(root,'node_modules/'+legacy+'/scripts/cli.mjs',`console.log(JSON.stringify({errors:[],features:[{name:'skills',status:'ready'}]}))`);
+  installShim(root,legacy);
   put(root,'node_modules/'+active+'/scripts/cli.mjs','process.exit(1)');
   return response;
  }});
@@ -166,12 +172,49 @@ test('repair rollback requires the active package bin and every applicable skill
  const bin=join(root,'node_modules/.bin/itestflow-harness'+(process.platform==='win32'?'.cmd':''));
  const restore=()=>restoreLastRun(root,{packageRoot:installed});
  rmSync(bin);assert.equal(restore().status,'FAILED');writeFileSync(bin,'fixture');
+ assert.equal(restore().status,'FAILED');rmSync(bin);installShim(root,'itestflow-harness');
+ if(process.platform==='win32')writeFileSync(bin,'@exit /b 1\r\n'+readFileSync(bin,'utf8'));
+ else chmodSync(bin,0o644);
+ assert.equal(restore().status,'FAILED');installShim(root,'itestflow-harness');
  const path=join(root,'.harness/links.json'),original=readFileSync(path),record=JSON.parse(original);
  record.links.pop();writeFileSync(path,JSON.stringify(record));
  assert.equal(restore().status,'FAILED');writeFileSync(path,original);
  const link=join(root,record.links[0]);rmSync(link,{recursive:true});
  assert.equal(restore().status,'FAILED');restoreLinks(root,installed);
  assert.equal(restore().status,'RESTORED');
+});
+
+for(const point of ['before removal','after copy'])test('interrupted folder recovery '+point+' requires exact original contents',t=>{
+ const root=project(t),rel='.claude/skills/test-data',dir=join(root,rel),journal=startJournal(consumerRoots(root,packageRoot));
+ put(dir,'references/team.md','saved\r\n');mkdirSync(join(dir,'empty'));
+ journal.folder(rel,dir);
+ if(point==='after copy'){
+  rmSync(dir,{recursive:true});
+  cpSync(join(root,'.harness/state/setup',journal.run,'blobs','0'),dir,{recursive:true});
+ }
+ const restore=()=>restoreLastRun(root,{packageRoot});
+ put(dir,'references/team.md','later edit');assert.equal(restore().status,'FAILED');
+ assert.equal(readFileSync(join(dir,'references/team.md'),'utf8'),'later edit');
+ put(dir,'references/team.md','saved\r\n');rmSync(join(dir,'empty'),{recursive:true});
+ assert.equal(restore().status,'FAILED');mkdirSync(join(dir,'empty'));
+ assert.equal(restore().status,'RESTORED');assert.equal(readFileSync(join(dir,'references/team.md'),'utf8'),'saved\r\n');
+});
+
+test('a recorded path cannot authorize repair or unlink of a foreign dangling link',t=>{
+ const root=project(t),rel='.agents/skills/test-data',path=join(root,rel),installed=installedFixture(root);
+ put(installed,'package.json',JSON.stringify({name:'itestflow-harness',version:VERSION}));
+ adoptProject({projectRoot:root,installedRoot:installed});
+ removeSkillLink(path);
+ const foreign=join(root,'team/.agents/skills/test-data');
+ mkdirSync(foreign,{recursive:true});createSkillLink(foreign,path);rmSync(foreign,{recursive:true});
+ assert.throws(()=>adoptProject({projectRoot:root,installedRoot:installed}),/review or remove/);
+ assert(restoreLinks(root,installed).problems.includes(rel));
+ assert(unlinkHarness(root,installed).kept.includes(rel));
+ assert.equal(discoveryEntry(path).target,foreign);mkdirSync(foreign);removeSkillLink(path);
+ const legacy=join(root,'node_modules/playwright-pom-harness/.agents/skills/test-data');
+ mkdirSync(legacy,{recursive:true});createSkillLink(legacy,path);rmSync(legacy,{recursive:true});
+ assert(restoreLinks(root,installed).restored.includes(rel));
+ assert.equal(realpathSync(path),join(installed,rel));
 });
 
 test('restore never falls through to an older run and preserves the first installation',t=>{
@@ -250,7 +293,7 @@ test('zero check exit with unavailable required skills keeps the journal until r
  put(root,'package-lock.json',JSON.stringify({packages:{['node_modules/'+name]:{version,resolved:'file:'+path,integrity:integrity(old)}}}));
  archive(join(root,archiveName));const installed=setup(root);assert.equal(installed.status,'DONE');
  const npm=npmStub(root),result=restoreLastRun(root,{packageRoot,npm:args=>{
-  const response=npm(args);put(root,'node_modules/'+name+'/scripts/cli.mjs',`console.log(JSON.stringify({errors:[],features:[{name:'skills',status:'unavailable'}]}))`);
+  const response=npm(args);installShim(root,name,'unavailable');
   return response;
  }});
  assert.equal(result.status,'FAILED');assert.match(result.stops[0],/skills/);

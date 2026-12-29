@@ -1,8 +1,8 @@
-import {existsSync, statSync, readFileSync, readdirSync, appendFileSync, realpathSync} from 'node:fs';
+import {existsSync, lstatSync, statSync, readFileSync, readdirSync, appendFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {consumerRoots, consumerPath} from './consumer-paths.mjs';
-import {discoveryEntry} from './skill-roots.mjs';
+import {discoveryEntry, within, realFuture} from './skill-roots.mjs';
 import {LINKS_FILE} from './adoption.mjs';
 import {readJson, validateConfiguration} from './project-config.mjs';
 import {consumerEnvironment} from './consumer-env.mjs';
@@ -21,29 +21,41 @@ const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types'
 const installedVersion = (projectRoot, name) => {try {return JSON.parse(readFileSync(join(projectRoot, 'node_modules', name, 'package.json'), 'utf8')).version;} catch {return undefined;}};
 const git = (cwd, ...args) => spawnSync('git', args, {cwd, encoding: 'utf8', windowsHide: true});
 
-function pipelineFiles(projectRoot) {
-  const workflows = join(projectRoot, '.github/workflows');
-  return ['azure-pipelines.yml', ...(existsSync(workflows) ? readdirSync(workflows)
-    .filter(name => /\.ya?ml$/.test(name)).map(name => '.github/workflows/' + name) : [])]
-    .filter(file => existsSync(join(projectRoot, file)));
+// Resolve the known files one component at a time. Never list an external
+// workflows directory or follow a replacement junction, including across drives.
+function reviewPath(root, file) {
+  let path = root;
+  for (const part of file.split('/')) {
+    path = join(path, part);
+    if (!within(root, path)) throw new Error('Outside project');
+    const info = lstatSync(path, {throwIfNoEntry: false});
+    if (!info) {realFuture(path); return undefined;}
+    if (info.isSymbolicLink() || !within(root, realpathSync(path))) throw new Error('Linked path');
+  }
+  return path;
 }
 
-// Deliberately limited to the copied reporter, scripts and existing CI examples.
-export function migrationNotes(projectRoot, manifest, pipelines = pipelineFiles(projectRoot)) {
-  const notes = [];
+export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
+  const notes = [], workflows = '.github/workflows', files = ['azure-pipelines.yml'];
+  const manual = file => notes.push('Review ' + file + ' manually with docs/migration-v6.md.');
+  try {
+    const directory = reviewPath(projectRoot, workflows);
+    if (directory) for (const name of readdirSync(directory)) if (/\.ya?ml$/.test(name)) files.push(workflows + '/' + name);
+  } catch {manual(workflows);}
   for (const [key, value] of Object.entries(manifest.scripts ?? {})) {
     if (/\bpom-harness\b/.test(value) && !value.includes("import('playwright-pom-harness/scripts/postinstall.mjs')"))
       notes.push('Review legacy command in package.json scripts.' + key + ' with docs/migration-v6.md.');
   }
-  for (const file of ['src/utils/AllureReport.ts', '.claude/settings.json', '.claude/settings.local.json', ...pipelines]) {
-    const path = join(projectRoot, file);
-    if (!existsSync(path)) continue;
-    const info = statSync(path);
-    if (!info.isFile() || info.size > 1024 * 1024 || relative(projectRoot, realpathSync(path)).startsWith('..')) {
-      notes.push('Review ' + file + ' manually with docs/migration-v6.md.');
-      continue;
-    }
-    const text = readFileSync(path, 'utf8');
+  for (const file of ['src/utils/AllureReport.ts', '.claude/settings.json', '.claude/settings.local.json', ...files]) {
+    let text;
+    try {
+      const path = reviewPath(projectRoot, file);
+      if (!path) continue;
+      const info = statSync(path);
+      if (!info.isFile() || info.size > 1024 * 1024) {manual(file); continue;}
+      text = readFileSync(path, 'utf8');
+    } catch {manual(file); continue;}
+    if (files.includes(file)) pipelines.set(file, text);
     if (file.endsWith('AllureReport.ts') && (/playwright-pom-harness/.test(text) || /captureAllureResults\([^,]+,[^,]+,[^,()]+\)/.test(text)))
       notes.push(file + ': import-only migration cannot verify attempts. Review AllureReport, Evidence, Logger, config, dependencies and CI delivery together in docs/migration-v6.md.');
     else if (/\bpom-harness\b/.test(text)) notes.push('Review legacy Harness reference in ' + file + ' with docs/migration-v6.md.');
@@ -174,7 +186,7 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
   }
 
   // CI: a pipeline that runs Playwright tests also needs to install a browser.
-  const pipelines = pipelineFiles(projectRoot);
+  const pipelines = new Map();
   const migration = migrationNotes(projectRoot, manifest, pipelines);
   notes.push(...migration);
   const reporter = migration.find(note => note.startsWith('src/utils/AllureReport.ts:'));
@@ -183,8 +195,8 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
     delivery.status = UNAVAILABLE;
     delivery.detail = 'Copied reporter requires coordinated adoption before verified delivery.';
   }
-  const unprovisioned = pipelines.filter(file => {const text = readFileSync(join(projectRoot, file), 'utf8'); return /playwright\s+test/.test(text) && !/playwright\s+install/.test(text);});
-  if (!pipelines.length) feature('CI pipeline', OPTIONAL);
+  const unprovisioned = [...pipelines].filter(([, text]) => /playwright\s+test/.test(text) && !/playwright\s+install/.test(text)).map(([file]) => file);
+  if (!pipelines.size) feature('CI pipeline', OPTIONAL);
   else feature('CI pipeline', unprovisioned.length ? UNAVAILABLE : READY, unprovisioned.length ? `${unprovisioned.join(', ')} runs Playwright tests without installing a browser` : undefined);
 
   // Dependency versions: the harness's cleared runtime graph against what npm installed here.

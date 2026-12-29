@@ -68,9 +68,12 @@ export function discoveryEntry(path) {
   }
   return {kind:found.isDirectory()?'directory':'file'};
 }
-/** A live link to a skill inside some itestflow-harness copy: a previous version, a moved project or a sibling clone. */
-export function harnessSkillTarget(entry,name) {
-  if(entry.kind!=='link' || !entry.live)return false;
+/** Live package skills identify themselves. Dangling links require a recorded installation root. */
+export function harnessSkillTarget(entry,name,recordedRoot) {
+  if(entry.kind!=='link')return false;
+  // A recorded path alone cannot authorize removing a replacement link.
+  if(!entry.live)return Boolean(recordedRoot) && ['itestflow-harness','playwright-pom-harness'].some(pkg=>
+    !relative(join(recordedRoot,'node_modules',pkg,'.agents/skills',name),entry.target));
   const skill=realpathSync(entry.target);
   if(!sameName(basename(skill),name) || !existsSync(join(skill,'SKILL.md')))return false;
   if(basename(dirname(skill))!=='skills' || basename(dirname(dirname(skill)))!=='.agents')return false;

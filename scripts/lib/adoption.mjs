@@ -94,6 +94,20 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     if(record?.version!==1 || !Array.isArray(record.links) || record.links.some(path=>typeof path!=='string' || !/^\.(?:agents|claude)\/skills\/[a-z][a-z0-9-]*$/.test(path)))conflict(`Review ${LINKS_FILE}; it is not a harness link record.`);
     else listed=record.links;
   }
+  // A moved Windows project leaves absolute junctions behind. Require
+  // both recorded host links to agree on the same former installation.
+  const managedLink=(entry,name,rel)=>{
+    if(harnessSkillTarget(entry,name,listed.includes(rel)?roots.projectRoot:undefined))return true;
+    if(process.platform!=='win32' || entry.live || !listed.includes(rel))return false;
+    const oldRoot=join(entry.target,'../../../../..');
+    if(!harnessSkillTarget(entry,name,oldRoot))return false;
+    return DISCOVERY_DIRS.every(dir=>{
+      const peer=dir+'/'+name;
+      if(!listed.includes(peer) || relative(consumerPath(roots,dir),join(roots.projectRoot,dir)))return false;
+      const other=discoveryEntry(join(roots.projectRoot,peer));
+      return other.kind==='link' && !other.live && other.target===entry.target;
+    });
+  };
   const planLegacyFolder=(rel,path,source)=>{
     const files=[],nested=[];
     const visit=dir=>{for(const entry of readdirSync(dir,{withFileTypes:true})){const child=join(dir,entry.name);if(entry.isSymbolicLink())nested.push(child);else if(entry.isDirectory())visit(child);else files.push(posix(relative(roots.projectRoot,child)));}};
@@ -127,7 +141,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
       if(entry.kind==='link') {
         if(entry.live && (realpathSync(path)===realpathSync(source) || !relative(entry.target,join(destination.packageRoot,'.agents/skills',name))))continue;
         // Only a link is ever repaired; listing a path never authorizes replacing content.
-        if(harnessSkillTarget(entry,name) || (!entry.live && listed.includes(rel)))links.push({kind:'repair',rel,path,source,previous:entry.target});
+        if(managedLink(entry,name,rel))links.push({kind:'repair',rel,path,source,previous:entry.target});
         else conflict(`${rel} links to something other than this harness; review or remove it.`);
         continue;
       }
@@ -146,7 +160,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     if(entry.kind==='directory' && rel.startsWith('.claude/')) {
       legacySkills.add('automate-suite');planLegacyFolder(rel,path);continue;
     }
-    if(entry.kind==='link' && (harnessSkillTarget(entry,'automate-suite') || (!entry.live && listed.includes(rel))))links.push({kind:'remove',rel,path,previous:entry.target});
+    if(entry.kind==='link' && managedLink(entry,'automate-suite',rel))links.push({kind:'remove',rel,path,previous:entry.target});
     else reports.push(`Kept ${rel}: consumer-owned content is preserved. Review its instructions and rename it if needed; the harness now uses /automate-test.`);
   }
   for(const rel of listed) {
@@ -154,7 +168,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     if(renamedPaths.includes(rel))continue;
     const path=join(roots.projectRoot,rel),entry=discoveryEntry(path);
     if(entry.kind==='missing')continue;
-    if(entry.kind==='link' && (!entry.live || harnessSkillTarget(entry,name)))links.push({kind:'remove',rel,path,previous:entry.target});
+    if(entry.kind==='link' && managedLink(entry,name,rel))links.push({kind:'remove',rel,path,previous:entry.target});
     else reports.push(`Kept ${rel}: the harness no longer ships this skill, and the entry is not a harness link.`);
   }
   for(const dir of DISCOVERY_DIRS) {
