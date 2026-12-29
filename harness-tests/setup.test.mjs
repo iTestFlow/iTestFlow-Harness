@@ -181,6 +181,39 @@ test('restore retains required repairs for both discovery roots',t=>{
  for(const path of links)assert.equal(discoveryEntry(path).target,join(installed,'.agents/skills/test-data'));
 });
 
+for(const moved of (process.platform==='win32'?[false,true]:[false]))test('stale registered repair restores usable links, moved='+moved,t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root);
+ unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+ const paths=['.agents','.claude'].map(dir=>join(root,dir,'skills/test-data'));
+ const old=join(root,moved?'former':'','node_modules',moved?'itestflow-harness':'playwright-pom-harness','.agents/skills/test-data');
+ for(const path of paths){removeSkillLink(path);createSkillLink(old,path);}
+ const record=join(root,'.harness/links.json');
+ const original=JSON.stringify(JSON.parse(readFileSync(record)));
+ if(moved)writeFileSync(record,original); // Reformatting journals the previous registration.
+ const config={projectRoot:root,packageRoot:installed,skipBrowsers:true};
+ assert.equal(configureInstalled(config).status,'DONE');
+ const foreign=join(root,'team');put(root,'team/notes','mine');
+ removeSkillLink(paths[0]);createSkillLink(foreign,paths[0]);
+ assert.equal(restoreLastRun(root,{packageRoot:installed}).status,'FAILED');
+ assert.equal(discoveryEntry(paths[0]).target,foreign);
+ removeSkillLink(paths[0]);createSkillLink(join(installed,'.agents/skills/test-data'),paths[0]);
+ const result=restoreLastRun(root,{packageRoot:installed});
+ assert.equal(result.status,'RESTORED',JSON.stringify(result.stops));
+ for(const path of paths)assert.equal(discoveryEntry(path).target,join(installed,'.agents/skills/test-data'));
+ if(moved)assert.equal(readFileSync(record,'utf8'),original);
+ assert.equal(readFileSync(join(foreign,'notes'),'utf8'),'mine');
+});
+
+test('preview lists a tracking exception and adoption in the same file once',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ assert.equal(spawnSync('git',['init','-q'],{cwd:root}).status,0);
+ put(root,'.gitignore','*.tgz\n');
+ const preview=planInstalled({projectRoot:root,packageRoot});
+ assert.equal(preview.changes.filter(path=>path==='.gitignore').length,1);
+ assert.equal(readFileSync(join(root,'.gitignore'),'utf8'),'*.tgz\n');
+});
+
 test('repair rollback requires the active package bin and every applicable skill even with a ready check',t=>{
  const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
  const installed=installedFixture(root);

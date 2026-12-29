@@ -57,8 +57,8 @@ export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
     } catch {manual(file); continue;}
     if (files.includes(file)) pipelines.set(file, text);
     const reporter = file.endsWith('AllureReport.ts') ? text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '') : '';
-    if (/\b(?:from\s*|(?:import|require)\s*\(\s*)['"]playwright-pom-harness(?:\/|['"])/.test(reporter)
-        || /\bcaptureAllureResults\s*\(\s*[\w$.]+\s*,\s*[\w$.]+\s*,\s*[^,()]+\)/.test(reporter))
+    if (/(?:\bfrom\s*|(?:^|;)\s*import\s*|\b(?:import|require(?:\.resolve)?)\s*\(\s*)['"]playwright-pom-harness(?:\/|['"])/m.test(reporter)
+        || /\bcaptureAllureResults\s*\(\s*[\w$.]+(?:\(\s*\))?\s*,\s*[\w$.]+(?:\(\s*\))?\s*,\s*[^,()]+\)/.test(reporter))
       notes.push(file + ': import-only migration cannot verify attempts. Review AllureReport, Evidence, Logger, config, dependencies and CI delivery together in docs/migration-v6.md.');
     else if (/\bpom-harness\b/.test(text)) notes.push('Review legacy Harness reference in ' + file + ' with docs/migration-v6.md.');
   }

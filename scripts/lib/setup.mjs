@@ -325,7 +325,7 @@ export function planInstalled({projectRoot, environment, mode, packageRoot = run
     if (changeHook) changes.push('package.json');
     if (ignoredArchive(projectRoot) && appendLine(roots, '.gitignore', '!/.harness/vendor/*.tgz')) changes.push('.gitignore');
     if (appendLine(roots, '.gitattributes', VENDOR_RULE)) changes.push('.gitattributes');
-    return {status: 'PLANNED', version: VERSION, changes, links: summarizeLinks(plan.links), reports: plan.reports};
+    return {status: 'PLANNED', version: VERSION, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports: plan.reports};
   } catch (error) {return {status: 'STOPPED', stops: error instanceof AdoptionConflict ? error.conflicts : [error.message]};}
 }
 
@@ -622,11 +622,14 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
   try {
     // A same-install repair must leave previously registered required skills usable.
     const entries = journal.record.entries;
-    if (previousPackage === CURRENT && !entries.some(entry => entry.kind === 'node_modules')
-        && !entries.some(entry => entry.path === LINKS_FILE)) {
-      const registered = managedPaths(roots, consumerPath(roots, LINKS_FILE)).links;
+    if (previousPackage === CURRENT && !entries.some(entry => entry.kind === 'node_modules')) {
+      const record = entries.find(entry => entry.kind === 'file' && entry.path === LINKS_FILE);
+      const original = record ? (record.existed ? journal.blob(record) : null) : consumerPath(roots, LINKS_FILE);
+      const registered = original ? managedPaths(roots, original).links : [];
       for (const entry of entries) {
-        if (entry.kind !== 'link' || entry.previous || !registered.includes(entry.path)) continue;
+        if (entry.kind !== 'link' || !registered.includes(entry.path)) continue;
+        // Adoption already verified ownership of stale links, including paired relocated junctions.
+        if (entry.previous && existsSync(entry.previous)) continue;
         const name = basename(entry.path), expected = join(projectRoot, 'node_modules', CURRENT, '.agents/skills', name);
         if (entry.target === expected && prior[0]?.skills?.includes(name) && existsSync(join(expected, 'SKILL.md')))
           entry.previous = expected;

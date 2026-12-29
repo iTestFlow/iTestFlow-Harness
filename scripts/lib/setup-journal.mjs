@@ -36,8 +36,12 @@ export function openJournal(roots, run, details = {}) {
     record.entries.push(entry); save();
   };
   if (!existsSync(file)) save();
+  const blob = entry => {
+    if (!/^\d+$/.test(entry.blob)) throw new Error('Invalid setup backup.');
+    return consumerPath(roots, JOURNALS + '/' + run + '/blobs/' + entry.blob);
+  };
   return {
-    run, record, save,
+    run, record, save, blob,
     checkpoint(...paths) {
       for (const entry of record.entries) if (entry.kind === 'file' && paths.includes(entry.path)) {
         const absolute = join(roots.projectRoot, entry.path);
@@ -92,10 +96,7 @@ function sameFolder(original, backup) {
  */
 export function restoreJournal(roots, journal, {npm, modules: restoreModules = true, verify}) {
   const dir = consumerPath(roots, `${JOURNALS}/${journal.run}`), restored = [], notes = [];
-  const blob = entry => {
-    if (!/^\d+$/.test(entry.blob)) throw new Error('Invalid setup backup.');
-    return consumerPath(roots, JOURNALS + '/' + journal.run + '/blobs/' + entry.blob);
-  };
+  const {blob} = journal;
   const entries = journal.record.entries;
   const conflict = path => {throw new Error('Review intervening edits or missing recovery evidence at ' + path + ' before retrying.');};
   // Validate the complete write set first. A retry can encounter either the
