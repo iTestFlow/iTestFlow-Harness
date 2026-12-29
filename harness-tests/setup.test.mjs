@@ -168,8 +168,9 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
 
 });
 
+for(const repeat of [false,true])
 for(const [mode,dir] of [['absent','.agents'],['partial','.agents'],['missing','.agents'],['missing','.claude']])
-test('registration repair survives restore and retry: '+mode+' '+dir,t=>{
+test('registration repair survives restore and retry: '+(repeat?'archive ':'installed ')+mode+' '+dir,t=>{
  const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
  const installed=installedFixture(root);unlinkHarness(root,packageRoot);restoreLinks(root,installed);
  const file=join(root,'.harness/links.json'),record=JSON.parse(readFileSync(file)),rel=dir+'/skills/test-data';
@@ -178,16 +179,26 @@ test('registration repair survives restore and retry: '+mode+' '+dir,t=>{
   record.team='retain';record.links=record.links.filter(link=>link!==rel);writeFileSync(file,JSON.stringify(record));
   if(mode==='missing')removeSkillLink(join(root,rel));
  }
- const result=configureInstalled({projectRoot:root,packageRoot:installed,skipBrowsers:true});
- assert.equal(result.status,'DONE');
- const repaired=readFileSync(file),restore=()=>restoreLastRun(root,{packageRoot:installed});
+ const repair=({run}={})=>configureInstalled({projectRoot:root,packageRoot:installed,run,skipBrowsers:true});
+ const result=repeat?setup(root,{archive:join(root,'.harness/vendor',archiveName),handoff:repair}):repair();
+ assert.equal(result.status,'DONE',JSON.stringify(result.stops));
+ const repaired=readFileSync(file),restore=()=>restoreLastRun(root,{packageRoot:installed,npm:npmStub(root)});
  assert.equal(JSON.parse(repaired).links.length,50);
  if(mode!=='absent')assert.equal(JSON.parse(repaired).team,'retain');
  writeFileSync(file,Buffer.concat([repaired,Buffer.from(' ')]));
  assert.equal(restore().status,'FAILED');assert.equal(readFileSync(file,'utf8'),repaired.toString()+' ');
  assert(existsSync(join(root,'.harness/state/setup',result.journal,'journal.json')));
  writeFileSync(file,repaired);
- const restored=restore();assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
+ let restored;
+ if(repeat&&mode==='missing'){
+  // A failed npm ci can leave node_modules incomplete until the next retry.
+  const skill=join(installed,'.agents/skills/test-data/SKILL.md'),bytes=readFileSync(skill);
+  const failed=restoreLastRun(root,{packageRoot:installed,npm:()=>{rmSync(skill);return {status:1};}});
+  assert.equal(failed.status,'FAILED');assert.match(failed.stops[0],/npm ci/);
+  assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+  restored=restoreLastRun(root,{packageRoot:installed,npm:args=>{writeFileSync(skill,bytes);return npmStub(root)(args);}});
+ }else restored=restore();
+ assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
  const after=JSON.parse(readFileSync(file));assert.equal(after.links.length,50);
  if(mode!=='absent')assert.equal(after.team,'retain');
  for(const path of after.links)assert.equal(realpathSync(join(root,path)),join(installed,'.agents/skills',path.split('/').pop()));

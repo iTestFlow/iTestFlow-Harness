@@ -627,7 +627,11 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
     // Restore the prior record, retaining only repairs needed by the same installed catalog.
     let registration;
     const entries = journal.record.entries, requiredRepairs = new Set();
-    if (previousPackage === CURRENT && !entries.some(entry => entry.kind === 'node_modules')) {
+    // Archive preflight verified the prior lock integrity and rejected different bytes at the target path.
+    const reinstalling = entries.some(entry => entry.kind === 'node_modules');
+    const sameArchive = reinstalling && prior.length === 1 && previousVersion === newVersion
+      && prior[0].archive === `.harness/vendor/${CURRENT}-${newVersion}.tgz`;
+    if (previousPackage === CURRENT && (!reinstalling || sameArchive)) {
       const record = entries.find(entry => entry.kind === 'file' && entry.path === LINKS_FILE);
       const original = record ? (record.existed ? journal.blob(record) : null) : consumerPath(roots, LINKS_FILE);
       const data = original ? managedPaths(roots, original) : {version: 1, links: [], files: DISCOVERY_DIRS.map(dir => dir + '/ROOTS.md')};
@@ -637,7 +641,8 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
         const path = dir + '/' + name, expected = join(projectRoot, 'node_modules', CURRENT, '.agents/skills', name);
         const link = entries.find(entry => entry.kind === 'link' && entry.path === path);
         if (entries.some(entry => entry.kind === 'folder' && entry.path === path)) continue;
-        if (!existsSync(join(expected, 'SKILL.md'))) continue;
+        // A failed npm ci may have removed the live catalog. Retry from the verified prior list.
+        if (!sameArchive && !existsSync(join(expected, 'SKILL.md'))) continue;
         if (link?.target === expected) requiredRepairs.add(path);
         if (!record || data.links.includes(path)) continue;
         // A stopped adoption can have written the registration before journaling
