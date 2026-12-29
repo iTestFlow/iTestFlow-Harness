@@ -139,9 +139,18 @@ You need **Node 24**, git, and Claude Code or Codex. Open your project and ask:
    readiness with `npx --no itestflow-harness check`. See the
    [upgrade and rollback guide](docs/getting-started.md#update-recover-and-roll-back).
 
-Without AI, download the archive and checksum from the
-[latest release](https://github.com/iTestFlow/iTestFlow-Harness/releases/latest),
-verify them, then run from your project:
+Without AI, open the [latest release](https://github.com/iTestFlow/iTestFlow-Harness/releases/latest).
+Select one published tag (explicit or latest) and inspect its assets.
+For v5.1.0 use `playwright-pom-harness-5.1.0.tgz` and
+`playwright-pom-harness-5.1.0.tgz.sha256` with
+`npx --yes --package "<absolute path to the .tgz>" pom-harness setup`.
+For older tags use that tag's README. For v6 use `itestflow-harness-<version>.tgz`
+and `itestflow-harness-<version>.tgz.sha256` with `itestflow-harness setup`.
+Verify SHA-256 before executing anything. Stop if the pair is missing, mixed,
+inconsistent with the tag or fails verification. Recheck the tag and assets.
+If latest is v5, wait for a published v6 tag to migrate.
+
+For v6, preview with `--dry-run` before applying these commands from the project.
 
 ```sh
 npx --yes --package "<full path to the .tgz>" itestflow-harness setup
@@ -319,7 +328,8 @@ Once installed, follow the `harness-setup` skill. To install or update:
 1. Resolve "latest" to one release tag: `tag_name` from
    `https://api.github.com/repos/iTestFlow/iTestFlow-Harness/releases/latest`,
    or the tag the user named.
-2. From that same tag, download `itestflow-harness-<version>.tgz` and
+2. Follow the release selection above. For v5 use its README and stop here.
+   For v6, from that same tag, download `itestflow-harness-<version>.tgz` and
    `itestflow-harness-<version>.tgz.sha256` into the project folder:
    `https://github.com/iTestFlow/iTestFlow-Harness/releases/download/<tag>/<file>`.
 3. Verify the archive's SHA-256 against the `.sha256` file.

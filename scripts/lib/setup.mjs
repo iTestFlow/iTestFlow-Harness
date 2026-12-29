@@ -250,10 +250,15 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     const installed = npm(args);
     // The installed postinstall may have journaled links during npm ci.
     if (args[0] === 'ci') journal = openJournal(roots, journal.run);
-    if (args[0] === 'install' || installed.status !== 0) journal.checkpoint('package.json', 'package-lock.json');
+    if (args[0] === 'install') journal.checkpoint('package.json', 'package-lock.json');
     journal.set({npmPhase: null});
     if (installed.status !== 0) {
-      const restore = restoreJournal(roots, journal, {npm, modules: false});
+      let restore;
+      try {restore = restoreJournal(roots, journal, {npm, modules: false});}
+      catch (error) {
+        return {status: 'FAILED', warnings, journal: journal.run, stops: ['npm ' + args[0] + ' failed.', error.message],
+          recovery: ['Save your edits separately, reconcile the conflicting files with their pre-ci state, then run setup --restore from the verified archive.']};
+      }
       return {status: 'FAILED', warnings, stops: [`npm ${args[0]} did not complete; its last output is shown below.`], output: installed.output.trim().split('\n').slice(-12).join('\n'),
         restored: restore.restored, notes: ['package.json, the lockfile and the copied archive were restored. node_modules and anything the project\'s own install scripts did may have changed; run npm ci (or npm install when there was no lockfile).']};
     }
@@ -292,12 +297,35 @@ export function writeResult(projectRoot, run, result) {
   return result;
 }
 
+function repairPlan(roots, repair) {
+  pendingMigration(roots);
+  const manifest = readJsonFile(join(roots.projectRoot, 'package.json'));
+  let prior;
+  if (repair) {
+    const lock = readJsonFile(join(roots.projectRoot, 'package-lock.json'));
+    if (['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].some(key => manifest[key]?.[LEGACY])
+        || lock?.packages?.['node_modules/' + LEGACY] || existsSync(join(roots.projectRoot, 'node_modules', LEGACY))
+        || ['', '.cmd', '.ps1'].some(ext => existsSync(join(roots.projectRoot, 'node_modules/.bin/pom-harness' + ext))))
+      throw new Error('Review the mixed Harness installation. Run setup --dry-run from the verified target archive to migrate before repair.');
+    prior = previousInstall(roots, manifest, lock);
+    if (prior[0]?.name !== CURRENT) throw new Error('Review the active managed installation before repair.');
+  }
+  const current = manifest.scripts?.postinstall;
+  return {prior, changeHook: managedHook(current) !== current};
+}
+
 /** The installed copy's preview of a repair or new environment: the adoption plan, nothing written. */
 export function planInstalled({projectRoot, environment, mode, packageRoot = runningPackage}) {
   try {
-    checkSetupPaths(consumerRoots(projectRoot, packageRoot), false);
+    const roots = consumerRoots(projectRoot, packageRoot);
+    checkSetupPaths(roots, false);
+    const {changeHook} = repairPlan(roots, installedProject(packageRoot) === roots.projectRoot);
     const plan = adoptProject({projectRoot: resolve(projectRoot), installedRoot: packageRoot, environment, mode, dryRun: true});
-    return {status: 'PLANNED', version: VERSION, changes: plan.changes.map(change => change.file), links: summarizeLinks(plan.links), reports: plan.reports};
+    const changes = plan.changes.map(change => change.file);
+    if (changeHook) changes.push('package.json');
+    if (ignoredArchive(projectRoot) && appendLine(roots, '.gitignore', '!/.harness/vendor/*.tgz')) changes.push('.gitignore');
+    if (appendLine(roots, '.gitattributes', VENDOR_RULE)) changes.push('.gitattributes');
+    return {status: 'PLANNED', version: VERSION, changes, links: summarizeLinks(plan.links), reports: plan.reports};
   } catch (error) {return {status: 'STOPPED', stops: error instanceof AdoptionConflict ? error.conflicts : [error.message]};}
 }
 
@@ -314,11 +342,7 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
   let prior;
   if (!run) {
     try {
-      pendingMigration(roots);
-      if (repair) {
-        prior = previousInstall(roots, readJsonFile(join(projectRoot, 'package.json')), readJsonFile(join(projectRoot, 'package-lock.json')));
-        if (prior[0]?.name !== CURRENT) throw new Error('Review the active managed installation before repair.');
-      }
+      ({prior} = repairPlan(roots, repair));
     } catch (error) {return {status: 'STOPPED', stops: [error.message]};}
   }
   const journal = run ? openJournal(roots, run) : startJournal(roots, {previousVersion: repair ? VERSION : null,
@@ -352,7 +376,7 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     }
     // The committed archive must stay tracked even under a broad *.tgz rule.
     const vendored = `.harness/vendor/itestflow-harness-${VERSION}.tgz`, notes = [];
-    if (git(projectRoot, 'rev-parse', '--is-inside-work-tree').status === 0 && git(projectRoot, 'check-ignore', '--no-index', '-q', vendored).status === 0) {
+    if (ignoredArchive(projectRoot)) {
       if (appendLine(roots, '.gitignore', '!/.harness/vendor/*.tgz', journal)) changed.push('.gitignore');
       if (git(projectRoot, 'check-ignore', '--no-index', '-q', vendored).status === 0) notes.push(`${vendored} is still git-ignored, probably because a rule ignores its folder; adjust .gitignore so it is committed.`);
     }
@@ -389,13 +413,17 @@ function checkSetupPaths(roots, starter) {
   if (starter) for (const file of [...STARTER_FILES, '.env.example', 'README.md'])
     if (!existsSync(join(roots.projectRoot, file))) setupPath(roots, file);
 }
+function ignoredArchive(root) {
+  return git(root, 'rev-parse', '--is-inside-work-tree').status === 0 &&
+    git(root, 'check-ignore', '--no-index', '-q', `.harness/vendor/itestflow-harness-${VERSION}.tgz`).status === 0;
+}
 function appendLine(roots, file, line, journal) {
   let path;
   try {path = consumerPath(roots, file);} catch {throw new Error('Review linked setup path ' + file + ' before retrying.');}
   const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
   if (text.split(/\r?\n/).includes(line)) return false;
   setupPath(roots, file);
-  if (!journal) return false;
+  if (!journal) return true;
   const next = `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`;
   journal.file(file, existsSync(path) ? Buffer.from(text) : null, next);
   writeFileSync(path, next); journal.checkpoint(file); return true;
@@ -591,7 +619,20 @@ export function restoreLastRun(projectRoot, {npm = defaultNpm(projectRoot), pack
     }
     return npm(args);
   };
-  try {return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm: reinstall, verify})};}
+  try {
+    // A same-install repair must leave previously registered required skills usable.
+    const entries = journal.record.entries;
+    if (previousPackage === CURRENT && !entries.some(entry => entry.kind === 'node_modules')
+        && !entries.some(entry => entry.path === LINKS_FILE)) {
+      const registered = managedPaths(roots, consumerPath(roots, LINKS_FILE)).links;
+      for (const entry of entries) {
+        if (entry.kind !== 'link' || entry.previous || !registered.includes(entry.path)) continue;
+        const name = basename(entry.path), expected = join(projectRoot, 'node_modules', CURRENT, '.agents/skills', name);
+        if (entry.target === expected && prior[0]?.skills?.includes(name) && existsSync(join(expected, 'SKILL.md')))
+          entry.previous = expected;
+      }
+    }
+    return {status: 'RESTORED', ...details, ...restoreJournal(roots, journal, {npm: reinstall, verify})};}
   catch (error) {return {status: 'FAILED', ...details, stops: [error.message],
     recovery: [...(journal.record.npmPhase === 'install' ? ['Interrupted npm install. Back up later edits, reconcile package.json and package-lock.json with their pre-run journal blobs, then retry.'] : []),
       'Keep .harness/state/setup/' + journal.run + '. Resolve the conflict and retry setup --restore from the verified target archive.']};}

@@ -110,6 +110,10 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
  scripts.postinstall=original;save();
  scripts.postinstall='node first.js';save();assert.equal(setup(root,{dryRun:true}).status,'STOPPED');
  scripts.postinstall=original.replace(legacy,active);save();
+ const mixed={projectRoot:root,packageRoot:installedFixture(root),skipBrowsers:true};
+ for(const result of [planInstalled(mixed),configureInstalled(mixed)]) {
+  assert.equal(result.status,'STOPPED');assert.match(result.stops[0],/verified target archive/);
+ }
  assert.equal(setup(root,{dryRun:true}).previousPackage,active);
  scripts.postinstall=original;save();
  const skill='element-locators',source=join(root,'node_modules',legacy,'.agents/skills',skill);
@@ -156,11 +160,25 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
  assert.equal(JSON.parse(readFileSync(join(root,'package.json'))).scripts.postinstall,original);
  const interrupted=setup(root,{handoff:({run})=>({status:'FAILED',run})});
  assert.equal(interrupted.status,'FAILED');
+ assert.equal(planInstalled({projectRoot:root,packageRoot}).status,'STOPPED');
  const repair=configureInstalled({projectRoot:root,packageRoot,skipBrowsers:true});
  assert.equal(repair.status,'STOPPED');assert.match(repair.stops.join(' '),/setup --restore/);
  assert.equal(setup(root,{dryRun:true}).status,'STOPPED');
  const resumed=restore();assert.equal(resumed.journal,interrupted.run);assert.equal(resumed.status,'RESTORED');
 
+});
+
+test('restore retains required repairs for both discovery roots',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const installed=installedFixture(root);
+ unlinkHarness(root,packageRoot);restoreLinks(root,installed);
+ const links=['.agents','.claude'].map(dir=>join(root,dir,'skills/test-data'));
+ for(const path of links)removeSkillLink(path);
+ const config={projectRoot:root,packageRoot:installed,skipBrowsers:true};
+ assert.equal(configureInstalled(config).status,'DONE');
+ const result=restoreLastRun(root,{packageRoot:installed});
+ assert.equal(result.status,'RESTORED',JSON.stringify(result.stops));
+ for(const path of links)assert.equal(discoveryEntry(path).target,join(installed,'.agents/skills/test-data'));
 });
 
 test('repair rollback requires the active package bin and every applicable skill even with a ready check',t=>{
@@ -442,7 +460,7 @@ for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package
   }
   assert(journal.record.entries.some(item=>item.kind==='file'&&item.path===`.harness/vendor/${archiveName}`));
   const installed=stub(args);
-  if(args[0]===phase){put(root,'package.json','partially written manifest');put(root,'package-lock.json','partially written lock');}
+  if(args[0]===phase&&phase==='install'){put(root,'package.json','partially written manifest');put(root,'package-lock.json','partially written lock');}
   return installed;
  },handoff:()=>{handedOff=true;return {status:'DONE'};}});
  assert.equal(result.status,'FAILED');assert.match(result.stops[0],new RegExp(`npm ${phase} did not complete`));assert.match(result.output,/synthetic failure/);
@@ -452,6 +470,48 @@ for(const phase of ['install','ci'])test(`a failed npm ${phase} restores package
  const fresh=project(t);archive(join(fresh,archiveName));assert.equal(setup(fresh,{npm:npmStub(fresh,phase==='install'?[1]:[0,1])}).status,'FAILED');
  assert(!existsSync(join(fresh,'package.json')));assert(!existsSync(join(fresh,'package-lock.json')));assert(!existsSync(join(fresh,`.harness/vendor/${archiveName}`)));
 });
+for(const file of ['package.json','package-lock.json'])test('failed ci preserves independent edits to '+file,t=>{
+ const root=project(t);archive(join(root,archiveName));const stub=npmStub(root,[0,1]);
+ let before,edited;
+ const result=setup(root,{npm:args=>{
+  if(args[0]==='ci'){
+   before=readFileSync(join(root,file));
+   const edit=spawnSync(process.execPath,['-e',"const fs=require('fs'),f=process.argv[1];fs.writeFileSync(f,JSON.stringify({...JSON.parse(fs.readFileSync(f)),description:'team edit'}))",file],{cwd:root});
+   assert.equal(edit.status,0);edited=readFileSync(join(root,file));
+  }
+  return stub(args);
+ }});
+ assert.equal(result.status,'FAILED');assert.match(result.stops.join(' '),/intervening/);
+ assert(result.journal);assert.deepEqual(readFileSync(join(root,file)),edited);
+ for(const path of ['package.json','package-lock.json','.harness/vendor/'+archiveName])assert(existsSync(join(root,path)));
+ assert.equal(restoreLastRun(root).status,'FAILED');put(root,file,before);
+ assert.equal(restoreLastRun(root).status,'RESTORED');
+});
+
+test('restore and dry-run cannot be combined in either order',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const bytes=readFileSync(join(root,'package.json'));
+ for(const flags of [['--restore','--dry-run'],['--dry-run','--restore'],['--configure','fake','--dry-run']]){
+  const child=spawnSync(process.execPath,[join(packageRoot,'scripts/cli.mjs'),'setup',...flags,'--json'],{cwd:root,encoding:'utf8'});
+  assert.equal(child.status,1);assert.equal(JSON.parse(child.stdout).status,'STOPPED');
+  assert.deepEqual(readFileSync(join(root,'package.json')),bytes);
+ }
+ assert.equal(restoreLastRun(root).status,'RESTORED');
+});
+
+test('installed preview shares managed hook and tracking changes without writing',t=>{
+ const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
+ const path=join(root,'package.json'),manifest=JSON.parse(readFileSync(path));
+ rmSync(join(root,'.gitattributes'));
+ for(const current of [undefined,'node custom.js',POSTINSTALL,'node a && '+POSTINSTALL+' && node b',POSTINSTALL+' && '+POSTINSTALL]){
+  manifest.scripts.postinstall=current;const bytes=JSON.stringify(manifest);put(root,'package.json',bytes);
+  const result=planInstalled({projectRoot:root,packageRoot});
+  if(current===POSTINSTALL+' && '+POSTINSTALL)assert.equal(result.status,'STOPPED');
+  else assert.deepEqual(result.changes,[...(!current?.includes(POSTINSTALL)?['package.json']:[]),'.gitattributes']);
+  assert.equal(readFileSync(path,'utf8'),bytes);assert(!existsSync(join(root,'.gitattributes')));
+ }
+});
+
 test('setup adopts, vendors the archive, chains an existing postinstall and reruns without changes',t=>{
  const root=project(t);put(root,'package.json','{\n  "name": "app",\n  "scripts": {"postinstall": "node prepare.js"},\n  "devDependencies": {"@playwright/test": "1.66.1"}\n}\n');archive(join(root,archiveName));
  const npm=npmStub(root),result=setup(root,{npm});

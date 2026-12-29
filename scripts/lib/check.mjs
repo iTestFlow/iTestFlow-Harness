@@ -56,7 +56,9 @@ export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
       text = readFileSync(path, 'utf8');
     } catch {manual(file); continue;}
     if (files.includes(file)) pipelines.set(file, text);
-    if (file.endsWith('AllureReport.ts') && (/playwright-pom-harness/.test(text) || /captureAllureResults\([^,]+,[^,]+,[^,()]+\)/.test(text)))
+    const reporter = file.endsWith('AllureReport.ts') ? text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, '') : '';
+    if (/\b(?:from\s*|(?:import|require)\s*\(\s*)['"]playwright-pom-harness(?:\/|['"])/.test(reporter)
+        || /\bcaptureAllureResults\s*\(\s*[\w$.]+\s*,\s*[\w$.]+\s*,\s*[^,()]+\)/.test(reporter))
       notes.push(file + ': import-only migration cannot verify attempts. Review AllureReport, Evidence, Logger, config, dependencies and CI delivery together in docs/migration-v6.md.');
     else if (/\bpom-harness\b/.test(text)) notes.push('Review legacy Harness reference in ' + file + ' with docs/migration-v6.md.');
   }
@@ -193,7 +195,7 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
   if (reporter) {
     const delivery = features.find(item => item.name === 'Allure reporting');
     delivery.status = UNAVAILABLE;
-    delivery.detail = 'Copied reporter requires coordinated adoption before verified delivery.';
+    delivery.detail = [delivery.detail, 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
   }
   const unprovisioned = [...pipelines].filter(([, text]) => /playwright\s+test/.test(text) && !/playwright\s+install/.test(text)).map(([file]) => file);
   if (!pipelines.size) feature('CI pipeline', OPTIONAL);

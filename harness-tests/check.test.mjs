@@ -9,6 +9,20 @@ import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {createSkillLink, discoveryEntry, removeSkillLink} from '../scripts/lib/skill-roots.mjs';
 import {migrationNotes, runCheck, READY, UNAVAILABLE, WAITING, OPTIONAL} from '../scripts/lib/check.mjs';
 
+test('only incompatible reporter code blocks delivery',t=>{
+ const root=project(t),file='src/utils/AllureReport.ts';
+ for(const [source,blocked] of [
+  ['// Upgraded from playwright-pom-harness',false],
+  ['/* captureAllureResults(a,b,c) */',false],
+  ['const history="playwright-pom-harness"',false],
+  ['await import("playwright-pom-harness/scripts/lib/reporting/allure.mjs")',true],
+  ['helper.captureAllureResults(roots, run.directory, this.options.resultsDir ?? allureConfig.resultsDir)',true],
+  ['helper.captureAllureResults(roots, run.directory, results, attempts)',false]
+ ]){
+  put(root,file,source);
+  assert.equal(migrationNotes(root,{}).some(note=>note.includes('import-only')),blocked,source);
+ }
+});
 function project(t) {
  const base=realpathSync(tmpdir()),root=mkdtempSync(join(base,'pom-check-'));
  t.after(()=>{const rel=relative(base,realpathSync(root));assert(!isAbsolute(rel)&&rel.startsWith('pom-check-'));rmSync(root,{recursive:true,force:true});});return root;

@@ -200,6 +200,18 @@ function migrateReleased(version, expected) {
     rmSync(join(root, stale)); // Only our deliberately invalid sentinel.
     write(root, {[reporter]: original});
   }
+  // Neither entry point may turn a preview into a destructive restore.
+  const journalFile = '.harness/state/setup/' + result.journal + '/journal.json';
+  const guarded = [...watched, journalFile, 'hooks.log', '.harness/links.json'];
+  const snapshot = fingerprint(root, guarded);
+  for (const rejected of [
+    harness(root, 'setup', '--restore', '--dry-run', '--json'),
+    run([npx, '--yes', '--package', target, 'itestflow-harness', 'setup', '--dry-run', '--restore', '--json'], root),
+  ]) {
+    assert.equal(rejected.exitCode, 1);
+    assert.equal(parse(rejected).status, 'STOPPED');
+    assert.deepEqual(fingerprint(root, guarded), snapshot);
+  }
   // A later edit is never erased. Reconcile it explicitly before retrying.
   const agents = readFileSync(join(root, 'AGENTS.md'), 'utf8');
   write(root, {'AGENTS.md': agents + 'Later decision'});

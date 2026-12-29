@@ -6,6 +6,16 @@ setup runs. Ask your agent to follow this guide from the intended tag, or use
 the same steps yourself. Until that tag is published, keep using the instructions
 and asset names from your installed release.
 
+Select one published tag (explicit or latest) and inspect its assets.
+For v5.1.0 use `playwright-pom-harness-5.1.0.tgz` and
+`playwright-pom-harness-5.1.0.tgz.sha256` with
+`npx --yes --package "<absolute path to the .tgz>" pom-harness setup`.
+For older tags use that tag's README. For v6 use `itestflow-harness-<version>.tgz`
+and `itestflow-harness-<version>.tgz.sha256` with `itestflow-harness setup`.
+Verify SHA-256 before executing anything. Stop if the pair is missing, mixed,
+inconsistent with the tag or fails verification. Recheck the tag and assets.
+If latest is v5, wait for a published v6 tag to migrate.
+
 The oldest published migration fixture exercised here is v3.1.0. This evidence
 does not establish support for every historical version.
 

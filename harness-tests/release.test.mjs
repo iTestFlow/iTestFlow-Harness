@@ -66,6 +66,18 @@ function tinyArchive(t, change = entries => entries) {
   const file = join(root, name); writeFileSync(file, tar(change(entries))); return {source, file};
 }
 
+test('bootstrap guidance pairs the selected release archive with its own checksum and executable',()=>{
+ for(const file of ['README.md','docs/getting-started.md','docs/migration-v6.md','.agents/skills/harness-setup/references/playbook.md']){
+  const text=readFileSync(join(packageRoot,file),'utf8');
+  for(const [asset,bin] of [['playwright-pom-harness-5.1.0','pom-harness'],['itestflow-harness-<version>','itestflow-harness']]){
+   const part=text.split('`'+asset+'.tgz`')[1]?.slice(0,180);
+   assert(part?.includes('`'+asset+'.tgz.sha256`')&&part.includes(bin+' setup`'),file);
+  }
+  assert.match(text,/Stop if the pair is missing, mixed/);
+  assert.match(text,/If latest is v5, wait for a published v6 tag/);
+ }
+});
+
 test('release context accepts only a manual main dispatch with an exact commit and run identity', () => {
   const env = {GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_SHA: context.commit, GITHUB_REPOSITORY: context.repository, GITHUB_RUN_ID: context.runId};
   assert.deepEqual(releaseContext(env), context);

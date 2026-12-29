@@ -78,7 +78,10 @@ try {
     const options = parse(args, ['archive', 'environment', 'mode', 'project-root', 'configure', 'download'], ['skip-browsers', 'dry-run', 'json', 'restore', 'starter']);
     const projectRoot = resolve(options['project-root'] ?? process.cwd()), installed = installedProject(packageRoot);
     const common = {environment: options.environment, mode: options.mode, skipBrowsers: Boolean(options['skip-browsers'])};
-    if (options.configure) {
+    if ([options.configure, options.restore, options['dry-run']].filter(Boolean).length > 1) {
+      print({status: 'STOPPED', stops: ['Use setup --dry-run or setup --restore separately. Do not combine either with --configure.']}, options.json);
+      process.exitCode = 1;
+    } else if (options.configure) {
       // Stage 2, started by the bootstrap inside this freshly installed copy.
       const root = verifyInstallation(packageRoot), carried = JSON.parse(process.env.POM_HARNESS_SETUP_NOTES ?? '{}');
       writeResult(root, options.configure, configureInstalled({projectRoot: root, run: options.configure, ...common, starter: Boolean(options.starter), download: options.download, carried}));
