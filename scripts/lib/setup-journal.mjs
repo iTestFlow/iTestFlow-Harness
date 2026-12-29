@@ -1,5 +1,6 @@
 import {mkdirSync, writeFileSync, readFileSync, existsSync, cpSync, readdirSync, rmSync, rmdirSync, renameSync, copyFileSync} from 'node:fs';
-import {join, dirname} from 'node:path';
+import {join, dirname, relative} from 'node:path';
+import {sha256} from './archive.mjs';
 import {randomUUID} from 'node:crypto';
 import {consumerPath} from './consumer-paths.mjs';
 import {discoveryEntry, createSkillLink, removeSkillLink} from './skill-roots.mjs';
@@ -17,10 +18,17 @@ export function startJournal(roots, details = {}) {
 export function openJournal(roots, run, details = {}) {
   if (!/^[0-9TZ-]+-[a-f0-9]{8}$/.test(run)) throw new Error('Invalid setup run.');
   const dir = consumerPath(roots, `${JOURNALS}/${run}`), file = join(dir, 'journal.json');
+  if (relative(join(roots.projectRoot, JOURNALS, run), dir) || relative(file, consumerPath(roots, `${JOURNALS}/${run}/journal.json`))
+      || relative(join(dir, 'blobs'), consumerPath(roots, `${JOURNALS}/${run}/blobs`))) throw new Error('Review linked setup journal.');
   const record = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {version: 1, run, started: new Date().toISOString(), ...details, entries: []};
+  if (record.run !== run || record.version !== 1 || !Array.isArray(record.entries)) throw new Error('Invalid setup journal.');
   mkdirSync(join(dir, 'blobs'), {recursive: true});
   const seen = new Set(record.entries.map(entry => `${entry.kind}:${entry.path}`));
-  const save = () => writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
+  const save = () => {
+    const temp = join(dir, randomUUID());
+    writeFileSync(temp, JSON.stringify(record, null, 2) + '\n', {flag: 'wx'});
+    renameSync(temp, file);
+  };
   const add = (entry, blob) => {
     const key = `${entry.kind}:${entry.path}`; if (seen.has(key)) return; seen.add(key);
     if (blob) {entry.blob = `${record.entries.length}`; blob(join(dir, 'blobs', entry.blob));}
@@ -29,12 +37,23 @@ export function openJournal(roots, run, details = {}) {
   save();
   return {
     run, record, save,
+    checkpoint(...paths) {
+      for (const entry of record.entries) if (entry.kind === 'file' && paths.includes(entry.path)) {
+        const absolute = join(roots.projectRoot, entry.path);
+        entry.after = existsSync(absolute) ? sha256(absolute) : null;
+      }
+      save();
+    },
     set(fields) {Object.assign(record, fields); save();},
     file(path, previous) {add({kind: 'file', path, existed: previous != null}, previous == null ? undefined : target => writeFileSync(target, previous));},
     folder(path, absolute) {add({kind: 'folder', path}, target => cpSync(absolute, target, {recursive: true}));},
-    link(path, previous) {add({kind: 'link', path, previous: previous ?? null});},
+    link(path, previous, target) {add({kind: 'link', path, target: target ?? null, previous: previous ?? null});},
     // Moved, not deleted: a restore needs the previous archive.
-    moved(path, absolute) {add({kind: 'moved', path}, target => {try {renameSync(absolute, target);} catch {copyFileSync(absolute, target); rmSync(absolute);}});},
+    moved(path, absolute) {
+      if (relative(consumerPath(roots, path), absolute)) throw new Error('Review linked archive ' + path);
+      add({kind: 'moved', path}, target => copyFileSync(absolute, target));
+      rmSync(absolute);
+    },
     modules(existed) {add({kind: 'node_modules', path: 'node_modules', existed});},
   };
 }
@@ -48,21 +67,51 @@ export function latestJournal(roots) {
  * otherwise what the run created is removed, and an older node_modules is reported, not guessed.
  * With modules: false (a failed install) node_modules is left alone and only reported.
  */
-export function restoreJournal(roots, journal, {npm, modules: restoreModules = true}) {
+export function restoreJournal(roots, journal, {npm, modules: restoreModules = true, verify}) {
   const dir = consumerPath(roots, `${JOURNALS}/${journal.run}`), restored = [], notes = [];
-  const blob = entry => join(dir, 'blobs', entry.blob);
+  const blob = entry => {
+    if (!/^\d+$/.test(entry.blob)) throw new Error('Invalid setup backup.');
+    return consumerPath(roots, JOURNALS + '/' + journal.run + '/blobs/' + entry.blob);
+  };
+  const entries = journal.record.entries;
+  const conflict = path => {throw new Error('Review intervening edits or missing recovery evidence at ' + path + ' before retrying.');};
+  // Validate the complete write set first. A retry can encounter either the
+  // recorded output or the original bytes if an earlier attempt got that far.
+  for (const entry of entries) {
+    const absolute = join(roots.projectRoot, entry.path);
+    if (['link', 'folder'].includes(entry.kind)) {
+      if (!/^\.(agents|claude)\/skills\/[a-z][a-z0-9-]*$/.test(entry.path)
+          || relative(consumerPath(roots, dirname(entry.path)), dirname(absolute))) conflict(entry.path);
+      const current = discoveryEntry(absolute);
+      if (current.kind === 'missing') continue;
+      const link = entries.find(item => item.kind === 'link' && item.path === entry.path);
+      if (current.kind === 'directory' && entries.some(item => item.kind === 'folder' && item.path === entry.path && item.recovered)) continue;
+      if (current.kind !== 'link' || ![link?.target, link?.previous].includes(current.target)) conflict(entry.path);
+    } else {
+      if (relative(consumerPath(roots, entry.path), absolute)) conflict(entry.path);
+      if (entry.kind === 'node_modules') {
+        if (entry.path !== 'node_modules') conflict(entry.path);
+        continue;
+      }
+      const actual = existsSync(absolute) ? sha256(absolute) : null;
+      const original = entry.existed || entry.kind === 'moved' ? sha256(blob(entry)) : null;
+      if (actual !== original && actual !== (entry.kind === 'moved' ? null : entry.after)) conflict(entry.path);
+    }
+  }
   // Folders the run created and emptied again go too; the project root itself always stays.
   const prune = from => {for (let folder = from; folder.startsWith(roots.projectRoot) && folder !== roots.projectRoot && existsSync(folder) && !readdirSync(folder).length; folder = dirname(folder)) rmdirSync(folder);};
   for (const entry of [...journal.record.entries].reverse()) {
     const absolute = join(roots.projectRoot, entry.path);
     if (entry.kind === 'link') {
+      if (discoveryEntry(absolute).kind === 'directory') continue;
       if (discoveryEntry(absolute).kind === 'link') removeSkillLink(absolute);
-      if (entry.previous && existsSync(entry.previous)) createSkillLink(entry.previous, absolute);
-      else if (entry.previous) notes.push(`${entry.path} pointed at ${entry.previous}, which no longer exists; it was not recreated.`);
+      if (entry.previous) createSkillLink(entry.previous, absolute);
       else prune(dirname(absolute));
     } else if (entry.kind === 'folder') {
-      if (discoveryEntry(absolute).kind === 'link') removeSkillLink(absolute);
-      cpSync(blob(entry), absolute, {recursive: true});
+      if (!entry.recovered) {
+        cpSync(blob(entry), absolute, {recursive: true, force: false, errorOnExist: true});
+        entry.recovered = true; journal.save();
+      }
     } else if (entry.kind === 'file') {
       if (entry.existed) {mkdirSync(dirname(absolute), {recursive: true}); writeFileSync(absolute, readFileSync(blob(entry)));}
       else if (existsSync(absolute)) {rmSync(absolute); prune(dirname(absolute));}
@@ -74,10 +123,15 @@ export function restoreJournal(roots, journal, {npm, modules: restoreModules = t
   if (!restoreModules) notes.push('node_modules was not restored.');
   else if (lock?.existed) {
     const result = npm(['ci', '--no-audit', '--no-fund']);
-    if (result.status !== 0) notes.push('npm ci failed after the restore; run it again once the cause is fixed.');
+    if (result.status !== 0) throw new Error('npm ci failed after restoring files. Resolve the installation failure.');
   } else if (modules && !modules.existed) rmSync(join(roots.projectRoot, 'node_modules'), {recursive: true, force: true});
-  else notes.push('node_modules existed before setup without a lockfile, so it cannot be reproduced exactly; run npm install.');
-  if (!restoreModules) {journal.set({restored: new Date().toISOString()}); return {restored, notes};}
+  else if (modules) throw new Error('Previous node_modules had no lockfile. Review dependencies and recover manually.');
+  if (!restoreModules) return {restored, notes};
+  for (const entry of entries) if (entry.kind === 'link' && entry.previous) {
+    const current = discoveryEntry(join(roots.projectRoot, entry.path));
+    if (!current.live || current.target !== entry.previous) conflict(entry.path);
+  }
+  verify?.();
   // A completed restore needs no journal; a failed one keeps it for another attempt.
   rmSync(dir, {recursive: true, force: true}); prune(dirname(dir));
   return {restored, notes};

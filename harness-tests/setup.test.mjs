@@ -54,6 +54,8 @@ const npmStub=(root,status=0)=>{
     const file=join(root,entry.resolved.slice(5)),packaged=archiveManifest(file);
     assert.equal(packaged.version,entry.version);assert.equal(integrity(file),entry.integrity);
     put(root,'node_modules/itestflow-harness/package.json',JSON.stringify(packaged));
+    put(root,'node_modules/.bin/itestflow-harness'+(process.platform==='win32'?'.cmd':''),'fixture');
+    put(root,'node_modules/itestflow-harness/scripts/cli.mjs',`console.log(JSON.stringify({errors:[],features:[{name:'skills',status:'ready'}]}))`);
    }
   }
   if(!args.includes('--ignore-scripts'))scriptRuns.push({command:args[0],scripts:manifest.scripts});
@@ -62,6 +64,74 @@ const npmStub=(root,status=0)=>{
 };
 const handoff=({projectRoot,run,starter,download,checksum,warnings,kept})=>configureInstalled({projectRoot,run,skipBrowsers:true,starter,download,carried:{checksum,warnings,kept},packageRoot});
 const setup=(root,options={})=>setupFromArchive({projectRoot:root,npm:npmStub(root),handoff,packageRoot,...options});
+
+test('numbered release includes the coordinated actions once without changing production version', t => {
+ const root = project(t), changelog = readFileSync(join(packageRoot,'CHANGELOG.md'),'utf8');
+ const file = join(root,'CHANGELOG.md');
+ writeFileSync(file,changelog.replace('## Unreleased','## 6.0.0'));
+ const actions = upgradeActions('5.1.0','6.0.0',file);
+ for (const issue of [212,223,213,214,221]) assert.equal(actions.filter(line=>line.includes('#'+issue)).length,1);
+ assert.match(actions.join(' '),/clickUntilRevealed.*ensureExpanded/);
+ assert.deepEqual(upgradeActions('6.0.0','6.0.0',file),[]);
+});
+
+test('legacy ownership, mixed install, recognized hook boundaries and protected consumer files', t => {
+ const root=project(t), legacy='playwright-pom-harness', active='itestflow-harness';
+ const devDependencies={'@playwright/test':'1.63.0'}, packages={'':{devDependencies}};
+ const hook=POSTINSTALL.replace(active,legacy), scripts={postinstall:'node first.js && '+hook+' && node last.js',team:'node team.js'};
+ for(const name of [legacy,active]){
+  const version=name===legacy?'5.1.0':'4.8.0', path='.harness/vendor/'+name+'-'+version+'.tgz';
+  const file=archive(join(root,path),{name,version});
+  devDependencies[name]='file:'+path;
+  packages['node_modules/'+name]={version,integrity:integrity(file),resolved:devDependencies[name]};
+ }
+ const save=()=>{put(root,'package.json',JSON.stringify({name:'custom',scripts,devDependencies}));put(root,'package-lock.json',JSON.stringify({lockfileVersion:3,packages}));};
+ save(); archive(join(root,archiveName));
+ const lock=packages['node_modules/'+legacy], value=lock.integrity;
+ lock.integrity='wrong';save();assert.equal(setup(root,{dryRun:true}).status,'STOPPED');
+ lock.integrity=value;const original=scripts.postinstall;
+ scripts.postinstall='echo '+hook;save();assert.equal(setup(root).status,'STOPPED');
+ scripts.postinstall=original;save();
+ const plan=setup(root,{dryRun:true});
+ assert.equal(plan.status,'PLANNED');assert.equal(plan.previousPackage,legacy);assert.equal(plan.previousVersion,'5.1.0');
+ put(root,'.harness/vendor/itestflow-harness-foreign.tgz','team');
+ const result=setup(root);assert.equal(result.status,'DONE',JSON.stringify(result.stops));
+ assert.deepEqual(result.migration,plan.migration);
+ const updated=JSON.parse(readFileSync(join(root,'package.json')));
+ assert.deepEqual(updated.scripts,{...scripts,postinstall:original.replace(legacy,active)});
+ assert(!updated.devDependencies[legacy]);assert.equal(updated.devDependencies['@playwright/test'],'1.63.0');
+ assert(existsSync(join(root,devDependencies[legacy].slice(5))));
+ assert.equal(readFileSync(join(root,'.harness/vendor/itestflow-harness-foreign.tgz'),'utf8'),'team');
+});
+
+test('restore protects later edits and retains evidence across npm failure and retry', t => {
+ const root=project(t), manifest='{"name":"app","devDependencies":{"@playwright/test":"1.63.0"}}';
+ put(root,'package.json',manifest);put(root,'package-lock.json','{"lockfileVersion":3,"packages":{}}');
+ archive(join(root,archiveName));const result=setup(root);
+ const file=join(root,'AGENTS.md'),before=readFileSync(file,'utf8'),evidence=join(root,'.harness/state/setup',result.journal,'journal.json');
+ const restore=npm=>restoreLastRun(root,{npm,packageRoot});
+ writeFileSync(file,before+'later');const failed=npmStub(root,1);
+ assert.equal(restore(failed).status,'FAILED');assert.deepEqual(failed.calls,[]);assert(existsSync(evidence));
+ assert.equal(readFileSync(file,'utf8'),before+'later');writeFileSync(file,before);
+ const incomplete=restore(failed);assert.equal(incomplete.status,'FAILED');assert.match(incomplete.stops[0],/npm ci/);assert(existsSync(evidence));
+ assert.equal(readFileSync(join(root,'package.json'),'utf8'),manifest);
+ assert.equal(restore(npmStub(root)).status,'RESTORED');assert(!existsSync(evidence));
+});
+
+test('zero check exit with unavailable required skills keeps the journal until recovery', t => {
+ const root=project(t),name='itestflow-harness',version='4.8.0',path='.harness/vendor/'+name+'-'+version+'.tgz';
+ const old=archive(join(root,path),{name,version});
+ put(root,'package.json',JSON.stringify({devDependencies:{[name]:'file:'+path,'@playwright/test':'1.63.0'}}));
+ put(root,'package-lock.json',JSON.stringify({packages:{['node_modules/'+name]:{version,resolved:'file:'+path,integrity:integrity(old)}}}));
+ archive(join(root,archiveName));const installed=setup(root);assert.equal(installed.status,'DONE');
+ const npm=npmStub(root),result=restoreLastRun(root,{packageRoot,npm:args=>{
+  const response=npm(args);put(root,'node_modules/'+name+'/scripts/cli.mjs',`console.log(JSON.stringify({errors:[],features:[{name:'skills',status:'unavailable'}]}))`);
+  return response;
+ }});
+ assert.equal(result.status,'FAILED');assert.match(result.stops[0],/skills/);
+ assert(existsSync(join(root,'.harness/state/setup',installed.journal,'journal.json')));
+ assert.equal(restoreLastRun(root,{npm,packageRoot}).status,'RESTORED');
+});
 
 test('setup freezes the archive before handoff and runs consumer install hooks once',t=>{
  const root=project(t),manifest={name:'app',dependencies:{tslib:'2.9.1','@azure/identity':'4.13.3'},devDependencies:{'@playwright/test':'1.66.1'},
@@ -183,7 +253,7 @@ test('setup adopts, vendors the archive, chains an existing postinstall and reru
 for(const ignoredParent of [false,true])test(`setup preserves team rules and ${ignoredParent?'diagnoses a blanket harness ignore':'repairs a broad archive ignore'} on rerun`,t=>{
  const root=project(t),git=(...args)=>spawnSync('git',args,{cwd:root,encoding:'utf8',windowsHide:true});
  const ignore=`# Team rule\n/team-cache/\n${ignoredParent?'/.harness/':'*.tgz'}\n`,vendored=`.harness/vendor/${archiveName}`;
- put(root,'package.json',JSON.stringify({name:'app',devDependencies:{'@playwright/test':'1.66.1','itestflow-harness':`file:${vendored}`}}));put(root,'.gitignore',ignore);archive(join(root,archiveName));
+ put(root,'package.json',JSON.stringify({name:'app',devDependencies:{'@playwright/test':'1.66.1'}}));put(root,'.gitignore',ignore);archive(join(root,archiveName));
  assert.equal(git('init','-q').status,0);const result=setup(root);assert.equal(result.status,ignoredParent?'INCOMPLETE':'DONE',JSON.stringify(result));
  assert(readFileSync(join(root,'.gitignore'),'utf8').startsWith(ignore));assert.equal(git('check-ignore','--quiet',vendored).status,ignoredParent?0:1);
  if(ignoredParent)assert.match(result.notes.join(' '),/still git-ignored.*folder/);

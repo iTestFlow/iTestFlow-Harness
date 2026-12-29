@@ -1,5 +1,10 @@
 # iTestFlow Harness
 
+**Upgrading from v5?** The old README and installed setup skill construct the
+wrong archive name for v6. Follow the [one-time migration](docs/migration-v6.md)
+to verify both assets from one tag and preview with `setup --dry-run` first.
+For a historical release, use that tag's README, archive and command.
+
 iTestFlow helps Claude Code and Codex design, run and maintain tests in your
 project. Automate a case with Playwright and TypeScript using the Page Object
 Model, independent review and two passing runs. You can also execute the case

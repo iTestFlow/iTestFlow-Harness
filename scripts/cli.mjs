@@ -44,6 +44,9 @@ const same = (left, right) => {try {return realpathSync(left) === realpathSync(r
 function print(result, json) {
   if (json) {console.log(JSON.stringify(result, null, 2)); return;}
   const lines = [], list = (title, items) => {if (items?.length) lines.push(title, ...items.map(item => `  - ${item}`));};
+  if (result.previousPackage) lines.push('Previous installation: ' + result.previousPackage + ' ' + result.previousVersion);
+  if (result.journal) lines.push('Setup run: ' + result.journal + (result.newVersion ? ' (target ' + result.newVersion + ')' : ''));
+  list('Managed changes:', result.migration);
   if (['DONE', 'INCOMPLETE'].includes(result.status)) {
     lines.push(`iTestFlow Harness ${result.version} is set up${result.previousVersion ? ` (was ${result.previousVersion})` : ''}.`);
     if (result.checksum) lines.push('The archive matched its published checksum.');
@@ -80,7 +83,7 @@ try {
       const root = verifyInstallation(packageRoot), carried = JSON.parse(process.env.POM_HARNESS_SETUP_NOTES ?? '{}');
       writeResult(root, options.configure, configureInstalled({projectRoot: root, run: options.configure, ...common, starter: Boolean(options.starter), download: options.download, carried}));
     } else if (options.restore) {
-      const result = restoreLastRun(verifyInstallation(packageRoot)); print(result, options.json); if (!succeeded(result)) process.exitCode = 1;
+      const result = restoreLastRun(installed && same(installed, projectRoot) ? verifyInstallation(packageRoot) : projectRoot); print(result, options.json); if (!succeeded(result)) process.exitCode = 1;
     } else if (installed && same(installed, projectRoot)) {
       // The project's own copy: repair, add an environment, refresh. It never installs over itself.
       const root = verifyInstallation(packageRoot); if (options.archive) locateArchive(root, options.archive);

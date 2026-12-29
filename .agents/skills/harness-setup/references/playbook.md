@@ -10,6 +10,11 @@ lives under `.harness/`, and secret values only in the git-ignored `.env`.
 
 ## 1. Install or update
 
+**From v5**, follow the [one-time transition](../../../../docs/migration-v6.md).
+The old bootstrap constructs the wrong v6 filename. Verify the target archive
+and checksum from the same tag and preview with `setup --dry-run` before applying.
+For historical tags follow their own instructions.
+
 Prerequisites: Node 24, npm and git, run from the project folder (the folder with the
 project's `package.json`, or the folder to adopt). In Codex, approve the network and
 npm-cache prompts.
@@ -65,8 +70,7 @@ npm-cache prompts.
    Claude Code, or restarts Codex.
 
 **Update** to a newer release with the same steps. The summary lists the CHANGELOG
-"Upgrade actions" of every version since the installed one: carry each out, and ask
-before anything destructive. Re-verify generated suites when an upgrade action says so.
+"Upgrade actions" of every version since the installed one: review each and obtain permission for consumer edits or defer them. Re-verify generated suites when an upgrade action says so.
 
 For projects using API services, review the [API migration and rollback](../../../../docs/reference/api-replay.md#upgrade-or-roll-back).
 Setup updates guidance for future generation and skips existing starter files. Check
@@ -76,10 +80,8 @@ manual changes separately from setup recovery.
 
 **Repair** missing or broken links with `npx --no itestflow-harness setup`; it is idempotent.
 
-**Recovery** after a failed run: rerun `npx --no itestflow-harness setup` first. To return to
-the state before the run instead, use `npx --no itestflow-harness setup --restore`. It puts back
-the captured files, folders and links, including uncommitted edits made before setup.
-It runs `npm ci` when a lockfile existed before; otherwise it removes what the run created.
+**Recovery** — Inspect the last journal before a repair replaces it as the
+latest operation. Follow [recovery](../../../../docs/migration-v6.md#recovery).
 
 ## 2. Configure the project
 
@@ -237,13 +239,9 @@ production installs.
 
 ## 5. Roll back
 
-1. `npx --no itestflow-harness unlink`: removes only verified harness links and pointer files.
-2. `git revert <the setup or update commit>`.
-3. `npm ci`.
-
-Unlink first. Git for Windows treats a junction as a folder, so restoring files at a link
-path could write them into `node_modules`, or into an old package checkout.
-To undo a run that is not committed, use `npx --no itestflow-harness setup --restore` instead.
+Use the [recovery steps](../../../../docs/migration-v6.md#recovery) for either
+the latest uncommitted run or a committed change. Protect later edits, unlink
+verified junctions before Git changes and verify required readiness and reports.
 
 ## 6. Optional Claude hooks
 

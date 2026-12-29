@@ -117,7 +117,8 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
     folders.push({rel,path,files});if(source)links.push({kind:'create',rel,path,source});
   };
   for(const dir of DISCOVERY_DIRS) {
-    const parent=consumerPath(roots,dir); // A discovery folder resolving outside the project or into the package is refused.
+    const parent=consumerPath(roots,dir);
+    if(relative(join(roots.projectRoot,dir),parent))throw new Error('Review linked discovery directory '+dir);
     for(const name of skills) {
       const rel=`${dir}/${name}`,path=join(parent,name),source=join(roots.packageRoot,'.agents/skills',name),entry=discoveryEntry(path);
       if(dir==='.claude/skills' && entry.kind==='directory')legacySkills.add(name);
@@ -233,13 +234,14 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
       if(current!==action.target || (action.kind==='replace' && digest(readFileSync(current))!==action.before))throw new Error('Consumer changed after adoption planning; rerun the plan.');
       journal?.file?.(action.file,action.kind==='replace'?readFileSync(current):null);
       mkdirSync(dirname(current),{recursive:true});writeFileSync(current,action.bytes,{flag:action.kind==='create'?'wx':'w'});
+      journal?.checkpoint?.(action.file);
     }
     for(const folder of folders) {
       if(discoveryEntry(folder.path).kind!=='directory')throw new Error('Consumer changed after adoption planning; rerun the plan.');
       journal?.folder?.(folder.rel,folder.path);rmSync(folder.path,{recursive:true});
     }
     for(const link of links) {
-      journal?.link?.(link.rel,link.previous??null);
+      journal?.link?.(link.rel,link.previous??null,link.source);
       if(link.kind!=='create')removeSkillLink(link.path);
       if(link.kind!=='remove')createSkillLink(link.source,link.path);
     }
