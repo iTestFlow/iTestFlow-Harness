@@ -1,4 +1,4 @@
-import {existsSync, readFileSync, readdirSync, appendFileSync, realpathSync} from 'node:fs';
+import {existsSync, statSync, readFileSync, readdirSync, appendFileSync, realpathSync} from 'node:fs';
 import {join, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {consumerRoots, consumerPath} from './consumer-paths.mjs';
@@ -21,8 +21,15 @@ const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types'
 const installedVersion = (projectRoot, name) => {try {return JSON.parse(readFileSync(join(projectRoot, 'node_modules', name, 'package.json'), 'utf8')).version;} catch {return undefined;}};
 const git = (cwd, ...args) => spawnSync('git', args, {cwd, encoding: 'utf8', windowsHide: true});
 
+function pipelineFiles(projectRoot) {
+  const workflows = join(projectRoot, '.github/workflows');
+  return ['azure-pipelines.yml', ...(existsSync(workflows) ? readdirSync(workflows)
+    .filter(name => /\.ya?ml$/.test(name)).map(name => '.github/workflows/' + name) : [])]
+    .filter(file => existsSync(join(projectRoot, file)));
+}
+
 // Deliberately limited to the copied reporter, scripts and existing CI examples.
-export function migrationNotes(projectRoot, manifest, pipelines = []) {
+export function migrationNotes(projectRoot, manifest, pipelines = pipelineFiles(projectRoot)) {
   const notes = [];
   for (const [key, value] of Object.entries(manifest.scripts ?? {})) {
     if (/\bpom-harness\b/.test(value) && !value.includes("import('playwright-pom-harness/scripts/postinstall.mjs')"))
@@ -31,6 +38,11 @@ export function migrationNotes(projectRoot, manifest, pipelines = []) {
   for (const file of ['src/utils/AllureReport.ts', ...pipelines]) {
     const path = join(projectRoot, file);
     if (!existsSync(path)) continue;
+    const info = statSync(path);
+    if (!info.isFile() || info.size > 1024 * 1024 || relative(projectRoot, realpathSync(path)).startsWith('..')) {
+      notes.push('Review ' + file + ' manually with docs/migration-v6.md.');
+      continue;
+    }
     const text = readFileSync(path, 'utf8');
     if (file.endsWith('AllureReport.ts') && (/playwright-pom-harness/.test(text) || /captureAllureResults\([^,]+,[^,]+,[^,()]+\)/.test(text)))
       notes.push(file + ': import-only migration cannot verify attempts. Review AllureReport, Evidence, Logger, config, dependencies and CI delivery together in docs/migration-v6.md.');
@@ -162,9 +174,15 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
   }
 
   // CI: a pipeline that runs Playwright tests also needs to install a browser.
-  const pipelines = ['azure-pipelines.yml', ...(existsSync(join(projectRoot, '.github/workflows')) ? readdirSync(join(projectRoot, '.github/workflows')).filter(name => /\.ya?ml$/.test(name)).map(name => `.github/workflows/${name}`) : [])]
-    .filter(file => existsSync(join(projectRoot, file)));
-  notes.push(...migrationNotes(projectRoot, manifest, pipelines));
+  const pipelines = pipelineFiles(projectRoot);
+  const migration = migrationNotes(projectRoot, manifest, pipelines);
+  notes.push(...migration);
+  const reporter = migration.find(note => note.startsWith('src/utils/AllureReport.ts:'));
+  if (reporter) {
+    const delivery = features.find(item => item.name === 'Allure reporting');
+    delivery.status = UNAVAILABLE;
+    delivery.detail = 'Copied reporter requires coordinated adoption before verified delivery.';
+  }
   const unprovisioned = pipelines.filter(file => {const text = readFileSync(join(projectRoot, file), 'utf8'); return /playwright\s+test/.test(text) && !/playwright\s+install/.test(text);});
   if (!pipelines.length) feature('CI pipeline', OPTIONAL);
   else feature('CI pipeline', unprovisioned.length ? UNAVAILABLE : READY, unprovisioned.length ? `${unprovisioned.join(', ')} runs Playwright tests without installing a browser` : undefined);

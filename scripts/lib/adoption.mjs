@@ -45,7 +45,7 @@ export class AdoptionConflict extends Error {
  * All conflicts are collected and reported together. A journal, when given, sees each
  * file, folder and link before it changes, so the caller can restore the run.
  */
-export function adoptProject({projectRoot,installedRoot=packageRoot,environment,mode,dryRun=false,journal}) {
+export function adoptProject({projectRoot,installedRoot=packageRoot,environment,mode,dryRun=false,journal,plannedRoot}) {
   const roots=consumerRoots(projectRoot,installedRoot),actions=[],links=[],folders=[],conflicts=[],reports=[],kept=new Set();
   // Legacy state is read only from real .claude/skills folders; a harness link there resolves into the package.
   const legacySkills=new Set();
@@ -53,6 +53,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
   const receiptPath=consumerPath(roots,'.harness/installation.json');
   const previous=existsSync(receiptPath)?readJson(receiptPath):{migrated:{}};
   const migrated={...previous.migrated};
+  const destination=dryRun && plannedRoot?{...roots,packageRoot:plannedRoot}:roots;
   const skills=readdirSync(join(roots.packageRoot,'.agents/skills')).filter(n=>existsSync(join(roots.packageRoot,'.agents/skills',n,'SKILL.md'))).sort();
   if(!skills.length)throw new Error('No canonical skills available.');
   const packageVersion=readFileSync(join(roots.packageRoot,'VERSION'),'utf8').trim();
@@ -124,7 +125,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
       if(dir==='.claude/skills' && entry.kind==='directory')legacySkills.add(name);
       if(entry.kind==='missing') {links.push({kind:'create',rel,path,source});continue;}
       if(entry.kind==='link') {
-        if(entry.live && realpathSync(path)===realpathSync(source))continue;
+        if(entry.live && (realpathSync(path)===realpathSync(source) || !relative(entry.target,join(destination.packageRoot,'.agents/skills',name))))continue;
         // Only a link is ever repaired; listing a path never authorizes replacing content.
         if(harnessSkillTarget(entry,name) || (!entry.live && listed.includes(rel)))links.push({kind:'repair',rel,path,source,previous:entry.target});
         else conflict(`${rel} links to something other than this harness; review or remove it.`);
@@ -159,7 +160,7 @@ export function adoptProject({projectRoot,installedRoot=packageRoot,environment,
   for(const dir of DISCOVERY_DIRS) {
     const file=`${dir}/ROOTS.md`,target=consumerPath(roots,file);
     if(existsSync(target) && !isPointer(readFileSync(target,'utf8'))) {conflict(`Review ${file}; the harness writes a pointer file there.`);continue;}
-    planFile(file,rootsPointer(roots,dir),{merge:true});
+    planFile(file,rootsPointer(destination,dir),{merge:true});
   }
   const managedLinks=DISCOVERY_DIRS.flatMap(dir=>skills.map(name=>`${dir}/${name}`)).filter(rel=>!kept.has(rel));
   const managedFiles=DISCOVERY_DIRS.map(dir=>`${dir}/ROOTS.md`);

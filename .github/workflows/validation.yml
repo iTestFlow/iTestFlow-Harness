@@ -115,9 +115,17 @@ jobs:
       - name: Prove cleanup after cooperative and forced timeouts
         run: node "${{ runner.temp }}/harness-installed/installation/node_modules/itestflow-harness/scripts/ci/timeout-proof.mjs" "${{ runner.temp }}/harness-timeout" ${{ runner.os == 'Linux' && 'mixed' || 'browser' }}
       # Run after the timing-sensitive native proofs on Linux. Windows uses a separate runner.
+      - name: Fetch released migration inputs from the original tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for version in 3.1.0 5.1.0; do
+            gh release download "v$version" --repo iTestFlow/iTestFlow-Harness --dir "$RUNNER_TEMP/legacy" --pattern "playwright-pom-harness-$version.tgz*"
+          done
       - name: Install, update, clone, roll back and fail in fresh consumer projects
         if: runner.os == 'Linux'
-        run: node scripts/ci/consumer-flow.mjs "${{ runner.temp }}/harness-consumers" --archive "${{ runner.temp }}/harness-installed" --npm-major 11
+        run: node scripts/ci/consumer-flow.mjs "${{ runner.temp }}/harness-consumers" --archive "${{ runner.temp }}/harness-installed" --legacy "${{ runner.temp }}/legacy" --npm-major 11
       - name: Retain sanitized check summary
         id: upload-summary
         if: always()
@@ -205,6 +213,13 @@ jobs:
       - name: Verify the candidate identity and checksum
         if: inputs.archive_artifact != ''
         run: node scripts/ci/release.mjs verify "$RUNNER_TEMP/harness-archive"
+      - name: Fetch released migration inputs from the original tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for version in 3.1.0 5.1.0; do
+            gh release download "v$version" --repo iTestFlow/iTestFlow-Harness --dir "$RUNNER_TEMP/legacy" --pattern "playwright-pom-harness-$version.tgz*"
+          done
       - name: Install npm 12 beside the bundled npm
         if: matrix.npm == '12'
         run: npm install --prefix "$RUNNER_TEMP/npm12" --no-audit --no-fund npm@12
@@ -216,7 +231,7 @@ jobs:
           if [[ "$NPM_MAJOR" == 12 ]]; then
             npm_args+=(--npm "$RUNNER_TEMP/npm12/node_modules/npm/bin/npm-cli.js")
           fi
-          node scripts/ci/consumer-flow.mjs "$RUNNER_TEMP/harness-consumers" --archive "$RUNNER_TEMP/harness-archive" --npm-major "$NPM_MAJOR" "${npm_args[@]}"
+          node scripts/ci/consumer-flow.mjs "$RUNNER_TEMP/harness-consumers" --archive "$RUNNER_TEMP/harness-archive" --legacy "$RUNNER_TEMP/legacy" --npm-major "$NPM_MAJOR" "${npm_args[@]}"
       - name: Retain the consumer flow summary
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -169,13 +169,14 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     }
     prior = previousInstall(roots, manifest, lock);
     hook = managedHook(manifest.scripts?.postinstall, prior[0]?.name === LEGACY);
-    plan = adoptProject({projectRoot, installedRoot: packageRoot, environment, mode, dryRun: true});
+    plan = adoptProject({projectRoot, installedRoot: packageRoot, environment, mode, dryRun: true, plannedRoot: join(roots.projectRoot, 'node_modules', CURRENT)});
   }
   catch (error) {return {status: 'STOPPED', warnings, stops: error instanceof AdoptionConflict ? error.conflicts : [error.message]};}
   const previousPackage = prior[0]?.name, previousVersion = prior[0]?.version;
   const legacy = previousPackage === LEGACY;
   const reports = [...plan.reports, ...migrationNotes(projectRoot, manifest)];
   const files = ['package.json', 'package-lock.json', ...(!existsSync(vendorPath) ? [vendored] : [])];
+  const detached = [];
   const migration = [
     ...(legacy ? ['Remove verified devDependencies.playwright-pom-harness and its lock entry. Keep its archive for rollback.'] : []),
     'Pin devDependencies.itestflow-harness and package-lock.json to file:' + vendored,
@@ -198,7 +199,9 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
       if (relative(join(projectRoot, 'node_modules', LEGACY, '.agents/skills', basename(path)), entry.target)) continue;
       journal.link(link.path, entry.target, link.kind === 'remove' ? null : join(projectRoot, 'node_modules', CURRENT, '.agents/skills', basename(path)));
       removeSkillLink(path);
+      detached.push(link);
     }
+    journal.set({detached});
     delete manifest.devDependencies[LEGACY];
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   }
@@ -301,14 +304,21 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     if (appendLine(projectRoot, '.gitattributes', '/.harness/vendor/*.tgz binary', journal)) changed.push('.gitattributes');
     // Only retire a previously verified same-name archive. Keep older identities and unrelated files.
     const old = journal.record.prior?.find(item => item.name === CURRENT);
-    if (old && old.archive !== vendored) journal.moved(old.archive, join(projectRoot, old.archive));
+    if (old && old.archive === `.harness/vendor/itestflow-harness-${old.version}.tgz` && old.archive !== vendored) journal.moved(old.archive, join(projectRoot, old.archive));
     for (const file of download ? [download, `${download}.sha256`] : []) if (existsSync(join(projectRoot, file))) journal.moved(file, join(projectRoot, file));
     const browsers = installBrowsers(projectRoot, roots, {skip: skipBrowsers || Boolean(process.env.CI), packageRoot, journal});
     const readiness = runCheck({projectRoot, packageRoot});
     const previousVersion = journal.record.previousVersion ?? undefined;
+    // A pre-install detach and a stage-two create are one repair.
+    const links = [...adoption.links];
+    for (const detached of journal.record.detached ?? []) {
+      const index = links.findIndex(link => link.path === detached.path && link.kind === 'create');
+      if (index >= 0) links[index] = detached;
+      else if (detached.kind === 'remove') links.push(detached);
+    }
     return {status: readiness.errors.length ? 'INCOMPLETE' : 'DONE', version: VERSION, previousVersion, previousPackage: journal.record.previousPackage, migration: journal.record.migration, journal: journal.run, changed: [...new Set([...(journal.record.files ?? []), ...changed])],
-      links: summarizeLinks(adoption.links), removedFolders: adoption.removedFolders, reports: [...adoption.reports, ...migrationNotes(projectRoot, manifest)], starter: starter ? seeded : undefined,
-      browsers, readiness: readiness.features, errors: readiness.errors, notes: [...(carried.warnings ?? []), ...notes, ...readiness.notes, ...(carried.kept?.length ? [`Kept your versions: ${carried.kept.join(', ')}.`] : [])],
+      links: summarizeLinks(links), removedFolders: adoption.removedFolders, reports: [...adoption.reports, ...readiness.notes.filter(note => note.includes('docs/migration-v6.md'))], starter: starter ? seeded : undefined,
+      browsers, readiness: readiness.features, errors: readiness.errors, notes: [...(carried.warnings ?? []), ...notes, ...readiness.notes.filter(note => !note.includes('docs/migration-v6.md')), ...(carried.kept?.length ? [`Kept your versions: ${carried.kept.join(', ')}.`] : [])],
       checksum: carried.checksum ?? false, upgradeActions: upgradeActions(previousVersion, VERSION, join(packageRoot, 'CHANGELOG.md')), next: nextSteps(starter)};
   } catch (error) {return {status: 'FAILED', stops: [error.message], recovery, journal: journal.run};}
 }

@@ -118,6 +118,20 @@ test('restore protects later edits and retains evidence across npm failure and r
  assert.equal(restore(npmStub(root)).status,'RESTORED');assert(!existsSync(evidence));
 });
 
+test('failed npm ci leaves no dangling prior junction and restore retries only after the source returns',t=>{
+ const root=project(t),old=project(t),source=join(old,'.agents/skills/test-data'),link=join(root,'.agents/skills/test-data');
+ put(old,'package.json','{"name":"playwright-pom-harness","version":"5.1.0"}');put(source,'SKILL.md','old');
+ createSkillLink(source,link);
+ put(root,'package.json','{"devDependencies":{"@playwright/test":"1.63.0"}}');
+ put(root,'package-lock.json','{"packages":{}}');archive(join(root,archiveName));
+ assert.equal(setup(root).status,'DONE');
+ rmSync(join(source,'SKILL.md'));
+ const failed=restoreLastRun(root,{packageRoot,npm:()=>({status:1})});
+ assert.equal(failed.status,'FAILED');assert.equal(discoveryEntry(link).kind,'missing');
+ const retry=restoreLastRun(root,{packageRoot,npm:()=>{put(source,'SKILL.md','old');return {status:0}}});
+ assert.equal(retry.status,'RESTORED');assert.equal(realpathSync(link),realpathSync(source));
+});
+
 test('zero check exit with unavailable required skills keeps the journal until recovery', t => {
  const root=project(t),name='itestflow-harness',version='4.8.0',path='.harness/vendor/'+name+'-'+version+'.tgz';
  const old=archive(join(root,path),{name,version});

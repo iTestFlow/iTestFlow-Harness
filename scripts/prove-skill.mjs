@@ -28,9 +28,19 @@ function snapshot(root) {
  const records=[];function walk(dir){for(const e of readdirSync(dir,{withFileTypes:true})){const p=join(dir,e.name);if(e.isSymbolicLink())throw new Error('package contains link');if(e.isDirectory())walk(p);else records.push([relative(root,p).replaceAll('\\','/'),createHash('sha256').update(readFileSync(p)).digest('hex')]);}}walk(root);return records.sort((a,b)=>a[0].localeCompare(b[0]));
 }
 function load(stateFile){const state=JSON.parse(readFileSync(stateFile,'utf8'));state.roots=resolveSkillRoots(state.roots);return state;}
-function prepare(library=false) {
+function prepare(library=false, installed) {
  const workspace=join(sourceRoot,library?'.validation/m3':'.validation/m2',randomUUID());
- const packageRoot=join(workspace,'package'),projectRoot=join(workspace,'consumer'),runRoot=join(projectRoot,'.harness/runs/locator-proof');
+ const projectRoot=installed?realpathSync(installed):join(workspace,'consumer');
+ const packageRoot=installed?join(projectRoot,'node_modules/itestflow-harness'):join(workspace,'package');
+ const runRoot=join(projectRoot,'.harness/runs',installed?'locator-proof-'+randomUUID():'locator-proof');
+ if(installed) {
+   if(!library || !existsSync(join(projectRoot,'.git')) || !existsSync(join(projectRoot,'.harness/links.json')))throw new Error('Expected installed proof fixture');
+   resolveSkillRoots({packageRoot,projectRoot,runRoot});
+   mkdirSync(runRoot,{recursive:true});
+   const fixture=join(projectRoot,'locator-cases.json'),source=join(sourceRoot,'harness-tests/fixtures/locator-proof.json');
+   if(!existsSync(fixture))writeFileSync(fixture,readFileSync(source),{flag:'wx'});
+   if(!readFileSync(fixture).equals(readFileSync(source)))throw new Error('Existing locator fixture differs');
+ } else {
  mkdirSync(packageRoot,{recursive:true});mkdirSync(projectRoot);mkdirSync(runRoot,{recursive:true});
  const scope=inventory(sourceRoot);if(scope.unexpected.length)throw new Error('unclassified publication source');
  for(const file of scope.files){const dest=join(packageRoot,file);mkdirSync(dirname(dest),{recursive:true});cpSync(join(sourceRoot,file),dest);}
@@ -40,6 +50,8 @@ function prepare(library=false) {
  writeFileSync(join(projectRoot,'CLAUDE.md'),'This is an isolated read-only locator proof. Load the supplied plugin skill. Do not edit files or contact test systems.\n');
  cpSync(join(sourceRoot,'harness-tests/fixtures/locator-proof.json'),join(projectRoot,'locator-cases.json'));
  const git=spawnSync('git',['init','--initial-branch=proof'],{cwd:projectRoot,encoding:'utf8'});if(git.status!==0)throw new Error('consumer Git boundary creation failed');
+ }
+ const roots=resolveSkillRoots({packageRoot,projectRoot,runRoot});
  writeFileSync(join(runRoot,'output-schema.json'),JSON.stringify(schema));
  const expectedSkills=library?readdirSync(join(packageRoot,'.agents/skills')).filter(n=>existsSync(join(packageRoot,'.agents/skills',n,'SKILL.md'))).sort():['element-locators'];
  const state={roots,expectedSkills,before:snapshot(packageRoot),sourceSkillHash:createHash('sha256').update(readFileSync(join(sourceRoot,'.agents/skills/element-locators/SKILL.md'))).digest('hex')};
@@ -63,8 +75,8 @@ async function discover(state,executable) {
    const errors=entries.flatMap(e=>e.errors??[]);
    const expected=state.expectedSkills??['element-locators'];
    const library=expected.map(name=>{
-     const matches=entries.flatMap(e=>e.skills??[]).filter(s=>[name,'itestflow-harness:'+name].includes(s.name) && s.enabled!==false);
-     return {name,valid:matches.length===1 && realpathSync(matches[0].path)===realpathSync(join(state.roots.packageRoot,'.agents/skills',name,'SKILL.md'))};
+     const matches=entries.flatMap(e=>e.skills??[]).filter(s=>[name,'itestflow-harness:'+name,'playwright-pom-harness:'+name].includes(s.name) && s.enabled!==false);
+     return {name,valid:matches.length===1 && !matches[0].name.startsWith('playwright-pom-harness:') && realpathSync(matches[0].path)===realpathSync(join(state.roots.packageRoot,'.agents/skills',name,'SKILL.md'))};
    });
    writeFileSync(join(state.roots.runRoot,'codex-discovery.json'),JSON.stringify({found,errors,library},null,2));
    if(!library.length || library.some(s=>!s.valid))throw new Error('library discovery incomplete');
@@ -118,5 +130,5 @@ function assess(state) {
 try {
  const [command,stateFile,executable,model]=process.argv.slice(2);
  if(process.argv.length>6 || (model && command!=='claude'))throw new Error('model override is only supported for the Claude proof');
- if(['prepare','prepare-library'].includes(command))prepare(command==='prepare-library');else {const state=load(stateFile);if(command==='discover')await discover(state,executable||'codex');else if(['codex','claude'].includes(command))await runHost(state,command,executable||command,model);else if(command==='assess')assess(state);else throw new Error('unknown proof command');}
+ if(['prepare','prepare-library'].includes(command))prepare(command==='prepare-library',stateFile);else {const state=load(stateFile);if(command==='discover')await discover(state,executable||'codex');else if(['codex','claude'].includes(command))await runHost(state,command,executable||command,model);else if(command==='assess')assess(state);else throw new Error('unknown proof command');}
 } catch {console.error('Skill proof did not complete; inspect only the consumer run evidence. No source excerpts emitted.');process.exitCode=2;}

@@ -106,7 +106,10 @@ node scripts/prove-skill.mjs assess $state
 ```
 
 `prepare` checks the locator skill alone. `prepare-library` also requires full
-discovery. Both hosts use the same prepared state and the same
+discovery. For a disposable fresh or upgraded consumer, use
+`node scripts/prove-skill.mjs prepare-library "<project root>"` instead to test
+the existing installation and links. This adds the synthetic locator fixture
+and a private run directory. Keep raw host output local. Both hosts use the same prepared state and the same
 [14 locator cases](../../harness-tests/fixtures/locator-proof.json). Start each
 new attempt with fresh preparation.
 
