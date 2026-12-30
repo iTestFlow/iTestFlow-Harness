@@ -2,7 +2,8 @@ import {existsSync, lstatSync, statSync, readFileSync, readdirSync, appendFileSy
 import {join, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {consumerRoots, consumerPath} from './consumer-paths.mjs';
-import {discoveryEntry, within, realFuture} from './skill-roots.mjs';
+import {installation, instructions, missingRegistrations, reviewPath, upgradeActions} from './assessment.mjs';
+import {discoveryEntry} from './skill-roots.mjs';
 import {LINKS_FILE} from './adoption.mjs';
 import {readJson, validateConfiguration} from './project-config.mjs';
 import {consumerEnvironment} from './consumer-env.mjs';
@@ -20,20 +21,6 @@ const ALLURE = {allure: '3.19.1', 'allure-playwright': '3.13.0', 'allure-js-comm
 const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types';
 const installedVersion = (projectRoot, name) => {try {return JSON.parse(readFileSync(join(projectRoot, 'node_modules', name, 'package.json'), 'utf8')).version;} catch {return undefined;}};
 const git = (cwd, ...args) => spawnSync('git', args, {cwd, encoding: 'utf8', windowsHide: true});
-
-// Resolve the known files one component at a time. Never list an external
-// workflows directory or follow a replacement junction, including across drives.
-function reviewPath(root, file) {
-  let path = root;
-  for (const part of file.split('/')) {
-    path = join(path, part);
-    if (!within(root, path)) throw new Error('Outside project');
-    const info = lstatSync(path, {throwIfNoEntry: false});
-    if (!info) {realFuture(path); return undefined;}
-    if (info.isSymbolicLink() || !within(root, realpathSync(path))) throw new Error('Linked path');
-  }
-  return path;
-}
 
 export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
   const notes = [], workflows = '.github/workflows', files = ['azure-pipelines.yml'];
@@ -73,15 +60,45 @@ export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
  * Errors (exit 1) are reserved for a broken installation or invalid configuration, so a CI run
  * without secrets still passes; missing data and optional features are reported, not failed.
  */
-export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
+export function runCheck(options) {
+  try {return assess(options);}
+  catch (error) {
+    return {health: {status: 'broken'}, features: [], errors: [error instanceof SyntaxError ? 'Invalid JSON. Review package.json, package-lock.json and project configuration.' : error.message], notes: [], envKeysAdded: []};
+  }
+}
+
+function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false, pending, copies, installed = !relative(join(projectRoot, 'node_modules/itestflow-harness'), packageRoot)}) {
   const roots = consumerRoots(projectRoot, packageRoot), features = [], errors = [], notes = [];
   const feature = (name, status, detail) => features.push({name, status, ...(detail ? {detail} : {})});
-  const manifest = existsSync(join(projectRoot, 'package.json')) ? readJson(join(projectRoot, 'package.json')) : {};
-  const lock = existsSync(join(projectRoot, 'package-lock.json')) ? readJson(join(projectRoot, 'package-lock.json')) : undefined;
+  const read = file => {
+    const path = reviewPath(projectRoot, file);
+    if (!path) return;
+    try {
+      const data = readJson(path);
+      if (data && typeof data === 'object' && !Array.isArray(data)) return data;
+    } catch { /* Report the path, never JSON contents. */ }
+    throw new Error('Invalid ' + file + '. Restore valid JSON and run check again.');
+  };
+  const manifest = read('package.json') ?? {}, lock = read('package-lock.json');
+  const spec = manifest.devDependencies?.['itestflow-harness'] ?? manifest.dependencies?.['itestflow-harness'];
+  const archive = typeof spec === 'string' && /^file:\.harness\/vendor\/[\w.-]+\.tgz$/.test(spec) ? spec.slice(5) : undefined;
+  const evidence = installed ? installation(roots, manifest, lock, archive, errors, pending, copies) : undefined;
+  let registration;
+  if (installed) {
+    const issues = instructions(roots);
+    feature('managed instructions', issues.length ? UNAVAILABLE : READY, issues.length ? 'Review missing or edited ' + issues.join(', ') + ' before setup' : undefined);
+    const missing = evidence.utilities.items.filter(item => item.outcome === 'previously required but missing');
+    if (missing.length) feature('starter files', UNAVAILABLE, 'Review missing starter files before restoring from version control');
+    if (!manifest.scripts?.postinstall?.includes?.("import('itestflow-harness/scripts/postinstall.mjs')"))
+      notes.push('Review the missing managed postinstall segment. Run setup --dry-run before repair.');
+  }
 
   // Skills: validate declared managed links; setup can intentionally retain legacy folders.
-  const linksFile = consumerPath(roots, LINKS_FILE);
-  if (!existsSync(linksFile)) feature('skills (Claude and Codex)', UNAVAILABLE, 'setup has not run in this project');
+  const linksFile = reviewPath(projectRoot, LINKS_FILE);
+  if (!linksFile) {
+    feature('skills (Claude and Codex)', UNAVAILABLE, 'setup has not run in this project');
+    if (installed) registration = missingRegistrations(roots, evidence.skills, []);
+  }
   else {
     let links;
     try {
@@ -96,22 +113,30 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
     if (links) {
       const broken = links.filter(rel => {
         try {
+          reviewPath(projectRoot, rel.slice(0, rel.lastIndexOf('/')));
           const entry = discoveryEntry(join(projectRoot, rel)), skill = join(packageRoot, '.agents/skills', rel.split('/').pop());
           // relative compares resolved paths with the platform's casing rules.
           return entry.kind !== 'link' || !entry.live || !existsSync(join(skill, 'SKILL.md')) || relative(realpathSync(skill), realpathSync(entry.target)) !== '';
         } catch {return true;}
       });
+      if (installed) {
+        registration = missingRegistrations(roots, evidence.skills, links);
+        registration.broken = broken.slice();
+        for (const path of registration.missing) if (!broken.includes(path)) broken.push(path);
+        if (!evidence.skills.size || new Set(links).size !== links.length || links.some(path => !evidence.skills.has(path.split('/').pop())))
+          broken.push(LINKS_FILE);
+        if (registration.exceptions.length) notes.push('Retained legacy redirects: ' + registration.exceptions.join(', '));
+      }
       feature('skills (Claude and Codex)', broken.length ? UNAVAILABLE : READY, broken.length ? `${broken.length} links missing or broken; run setup` : undefined);
     }
   }
 
   // The committed archive: present, matching the lockfile, tracked so teammates and CI can install it.
-  const spec = manifest.devDependencies?.['itestflow-harness'] ?? manifest.dependencies?.['itestflow-harness'];
-  if (!spec?.startsWith('file:.harness/vendor/')) notes.push('The project does not install the harness from .harness/vendor; run setup from the release archive.');
+  if (!archive) notes.push('The project does not install the harness from .harness/vendor; run setup from the release archive.');
   else {
-    const archive = spec.slice('file:'.length), absolute = join(projectRoot, archive), entry = lock?.packages?.['node_modules/itestflow-harness'];
+    const absolute = reviewPath(projectRoot, archive), entry = lock?.packages?.['node_modules/itestflow-harness'];
     if (!existsSync(absolute)) errors.push(`${archive} is missing; teammates and CI cannot install the harness.`);
-    else if (entry?.integrity && entry.integrity !== integrity(absolute)) errors.push(`${archive} differs from the integrity recorded in package-lock.json.`);
+    else if (!installed && entry?.integrity && entry.integrity !== integrity(absolute)) errors.push(`${archive} differs from the integrity recorded in package-lock.json.`);
     else if (git(projectRoot, 'rev-parse', '--is-inside-work-tree').status === 0) {
       if (git(projectRoot, 'check-ignore', '--no-index', '-q', archive).status === 0) errors.push(`${archive} is git-ignored; teammates and CI cannot install the harness. In .gitignore, replace ignored parent directories (such as .harness/) with selective local-state rules; a file exception cannot reopen an ignored parent. If only *.tgz matches, add "!/${archive}".`);
       else if (git(projectRoot, 'ls-files', '--error-unmatch', archive).status !== 0) notes.push(`${archive} is not committed yet; commit it with the other setup changes.`);
@@ -176,7 +201,7 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
         feature('Jira test management', plugin.provider === 'none' ? OPTIONAL : absentPlugin.length ? WAITING : READY,
           plugin.provider === 'none' ? 'Local cases, execution history and reports.' : absentPlugin.length ? `missing secrets: ${absentPlugin.join(', ')}` : plugin.provider);
       }
-      const config = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(extension => join(projectRoot, `playwright.config.${extension}`)).find(existsSync);
+      const config = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(extension => reviewPath(projectRoot, `playwright.config.${extension}`)).find(Boolean);
       const templates = config ? allureLinkTemplates(readFileSync(config, 'utf8')) : {state: 'NONE'};
       const configuration = configured[selected], expected = selected === 'jira' ? `${configuration.siteUrl}/browse/%s` : workItemUrlTemplate(configuration.organizationUrl, configuration.project);
       const jiraMode = selected === 'jira' ? configuration.testManagement.provider : null;
@@ -226,5 +251,14 @@ export function runCheck({projectRoot, packageRoot, addEnvKeys = false}) {
       appendFileSync(file, `${existing && !existing.endsWith('\n') ? '\n' : ''}${envKeysAdded.map(name => `${name}=`).join('\n')}\n`);
     }
   }
-  return {features, errors, notes, envKeysAdded};
+  const health = {status: errors.length ? 'broken' : evidence?.target.integrity ? 'healthy' : 'unverified', ...evidence?.target};
+  const result = {health, features, errors, notes, envKeysAdded, utilities: evidence?.utilities, registration};
+  if (reassess) {
+    const previous = evidence?.prior.previous;
+    if (previous && !errors.length) {
+      result.previous = previous;
+      result.upgradeActions = upgradeActions(previous.version, health.version, join(packageRoot, 'CHANGELOG.md'));
+    } else notes.push('No verified upgrade history matches this installation. Showing current findings only.');
+  }
+  return result;
 }

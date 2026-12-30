@@ -8,18 +8,19 @@ import {archiveManifest, sha256, integrity} from './archive.mjs';
 import {npmPath} from './npm.mjs';
 import {startJournal, openJournal, latestJournal, restoreJournal} from './setup-journal.mjs';
 import {nativeCliInstallation} from './browser/native-cli.mjs';
+import {STARTER_FILES, STARTER_DEPENDENCIES, upgradeActions, compareStarter, starterEvidence, consumerCopies} from './assessment.mjs';
 import {runCheck, migrationNotes} from './check.mjs';
 
-export const VERSION = JSON.parse(readFileSync(join(runningPackage, 'package.json'), 'utf8')).version;
+// Let check report malformed installed metadata through its normal JSON path.
+export const VERSION = (() => {
+  try {return JSON.parse(readFileSync(join(runningPackage, 'package.json'), 'utf8')).version ?? 'unknown';}
+  catch {return 'unknown';}
+})();
 const posix = path => path.replaceAll('\\', '/');
-const readJsonFile = file => JSON.parse(readFileSync(file, 'utf8'));
-// The minimal starter: run configuration and the technical utils, no demo pages or tests.
-const STARTER_FILES = ['playwright.config.ts', 'global-setup.ts', 'allurerc.json', 'tsconfig.json',
-  'src/config/applications.ts', 'src/config/databases.ts', 'src/config/logging.ts', 'src/config/reporting.ts', 'src/config/targets.ts', 'src/config/timeouts.ts',
-  'src/utils/AllureReport.ts', 'src/utils/ApiActions.ts', 'src/utils/DbActions.ts', 'src/utils/Expects.ts',
-  'src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/utils/UiActions.ts', 'src/utils/UiScreenshot.ts', 'src/utils/ScreenshotImage.ts', 'src/utils/ScreenshotReporter.ts'];
-const STARTER_DEPENDENCIES = ['@playwright/test', 'playwright', '@types/node', 'typescript', 'dotenv', 'allure', 'allure-playwright',
-  '@napi-rs/canvas', 'pngjs', '@types/pngjs', 'allure-js-commons', 'playwright-ctrf-json-reporter', 'mssql', '@types/mssql'];
+const readJsonFile = file => {
+  try {return JSON.parse(readFileSync(file, 'utf8'));}
+  catch (error) {if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + basename(file)); throw error;}
+};
 // Git-ignored files each machine writes for itself; the summary lists only what the user reviews and commits.
 const machineLocal = file => ['.harness/state/', '.harness/runs/', '.harness/knowledge-candidates/'].some(prefix => file.startsWith(prefix))
   || file === '.harness/installation.json' || DISCOVERY_DIRS.some(dir => file === `${dir}/ROOTS.md`);
@@ -124,7 +125,7 @@ function identicalArchive(prior, version) {
     && prior[0].archive === `.harness/vendor/${CURRENT}-${version}.tgz`;
 }
 
-function previousInstall(roots, manifest, lock, targetArchive) {
+function previousInstall(roots, manifest, lock, targetArchive, comparison) {
   const prior = [];
   for (const name of [LEGACY, CURRENT]) {
     const spec = manifest.devDependencies?.[name], entry = lock?.packages?.['node_modules/' + name];
@@ -142,7 +143,7 @@ function previousInstall(roots, manifest, lock, targetArchive) {
     // Preflight already compared the target bytes. A clean checkout or interrupted
     // install may have no usable local catalog, so capture it from that exact archive.
     const packaged = !prior.length && name === CURRENT && spec.slice(5) === targetArchive ? new Set() : undefined;
-    const pkg = archiveManifest(archive, packaged);
+    const pkg = archiveManifest(archive, packaged, comparison?.get(name)?.collect);
     if (packaged && pkg.version !== VERSION) conflict();
     if (packaged && !packaged.size) throw new Error('Missing skill catalog. Restore the complete verified archive and matching lockfile before setup.');
     if (pkg.name !== name || pkg.version !== entry.version || !/^\d+\.\d+\.\d+$/.test(pkg.version)) conflict();
@@ -191,6 +192,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   const vendored = `.harness/vendor/itestflow-harness-${VERSION}.tgz`, vendorPath = join(projectRoot, vendored);
   if (existsSync(vendorPath) && sha256(vendorPath) !== sha256(file)) return {status: 'STOPPED', warnings, stops: [`${vendored} already exists with different bytes; remove it only if you are sure, then rerun.`]};
   // Preflight with no writes: the new version plans its whole adoption first.
+  const comparison = dryRun ? new Map([[CURRENT, starterEvidence()], [LEGACY, starterEvidence()]]) : undefined;
   let plan, manifest, prior, hook, lock, starter, registration;
   const manifestPath = join(projectRoot, 'package.json'), lockPath = join(projectRoot, 'package-lock.json');
   try {
@@ -199,7 +201,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     const roots = consumerRoots(projectRoot, packageRoot);
     for (const path of ['package-lock.json', vendored, 'node_modules']) setupPath(roots, path);
     pendingMigration(roots);
-    prior = previousInstall(roots, manifest, lock, vendored);
+    prior = previousInstall(roots, manifest, lock, vendored, comparison);
     starter = !prior.length && !hasPlaywrightFramework(projectRoot);
     checkSetupPaths(roots, starter);
     hook = managedHook(manifest.scripts?.postinstall, prior[0]?.name === LEGACY);
@@ -218,12 +220,27 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   const detached = [];
   const migration = [
     ...(legacy ? ['Remove verified devDependencies.playwright-pom-harness and its lock entry. Keep its archive for rollback.'] : []),
-    'Pin devDependencies.itestflow-harness and package-lock.json to file:' + vendored,
+    ...(!identicalArchive(prior, VERSION) ? ['Pin devDependencies.itestflow-harness and package-lock.json to file:' + vendored] : []),
     ...(hook !== manifest.scripts?.postinstall ? ['Set the managed scripts.postinstall segment to ' + POSTINSTALL] : []),
     ...plan.links.map(link => link.kind + ' ' + link.path),
   ];
-  if (dryRun) return {status: 'PLANNED', version: VERSION, previousPackage, previousVersion, migration, archive: file, checksum, warnings,
-    changes: [...files, ...plan.changes.map(change => change.file)], links: summarizeLinks(plan.links), reports, starter};
+  const copies = consumerCopies(projectRoot);
+  if (dryRun) {
+    const target = starterEvidence();
+    if (identicalArchive(prior, VERSION)) target.values = comparison.get(CURRENT).values;
+    else if (!starter) archiveManifest(file, undefined, target.collect);
+    const managed = identicalArchive(prior, VERSION) ? [] : files;
+    if (!managed.length && hook !== manifest.scripts?.postinstall) managed.push('package.json');
+    const changes = [...managed, ...plan.changes.map(change => change.file)];
+    if (starter) changes.push(...[...STARTER_FILES, '.env.example', 'README.md'].filter(path => !existsSync(join(projectRoot, path))));
+    if (ignoredArchive(projectRoot) && appendLine(consumerRoots(projectRoot, packageRoot), '.gitignore', '!/.harness/vendor/*.tgz')) changes.push('.gitignore');
+    if (appendLine(consumerRoots(projectRoot, packageRoot), '.gitattributes', VENDOR_RULE)) changes.push('.gitattributes');
+    return {status: 'PLANNED', version: VERSION, previousPackage, previousVersion, migration, archive: file, checksum, warnings,
+      considered: files, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports, starter,
+      preserved: Object.keys(copies).filter(path => copies[path]),
+      utilities: starter ? undefined : compareStarter(projectRoot, manifest, lock, target.values, comparison.get(previousPackage)?.values, [], copies),
+      upgradeActions: upgradeActions(previousVersion, VERSION, join(packageRoot, 'CHANGELOG.md'))};
+  }
   const roots = consumerRoots(projectRoot, packageRoot);
   const dependencies = starter ? starterDependencies(packageRoot, projectRoot) : {install: [], kept: []};
   let journal = startJournal(roots, {migrating: legacy, previousPackage, previousVersion: previousVersion ?? null, newVersion: VERSION, starter, files, migration, prior});
@@ -309,16 +326,17 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
   }
   const download = relative(projectRoot, file);
   return handoff({projectRoot, run: journal.run, environment, mode, skipBrowsers, starter, checksum, warnings, kept: dependencies.kept,
+    originals: Object.fromEntries(Object.entries(copies).filter(([, value]) => value).map(([path, value]) => [path, value.raw])),
     download: download === basename(vendored) ? posix(download) : undefined});
 }
 /** Runs stage 2 in the freshly installed copy, so the new version performs its own migration.
  * Its console stays visible (browser downloads); the result comes back through the run's journal.
  */
-function defaultHandoff({projectRoot, run, environment, mode, skipBrowsers, starter, checksum, warnings, kept, download}) {
+function defaultHandoff({projectRoot, run, environment, mode, skipBrowsers, starter, checksum, warnings, kept, originals, download}) {
   const cli = join(projectRoot, 'node_modules/itestflow-harness/scripts/cli.mjs');
   const args = [cli, 'setup', '--configure', run, ...(environment ? ['--environment', environment] : []), ...(mode ? ['--mode', mode] : []),
     ...(skipBrowsers ? ['--skip-browsers'] : []), ...(starter ? ['--starter'] : []), ...(download ? ['--download', download] : [])];
-  spawnSync(process.execPath, args, {cwd: projectRoot, stdio: 'inherit', windowsHide: true, env: {...process.env, POM_HARNESS_SETUP_NOTES: JSON.stringify({checksum, warnings, kept})}});
+  spawnSync(process.execPath, args, {cwd: projectRoot, stdio: ['inherit', 2, 2], windowsHide: true, env: {...process.env, POM_HARNESS_SETUP_NOTES: JSON.stringify({checksum, warnings, kept, originals})}});
   const result = join(projectRoot, '.harness/state/setup', run, 'result.json');
   return existsSync(result) ? readJsonFile(result) : {status: 'FAILED', stops: ['The installed harness did not complete setup.'], journal: run,
     recovery: ['Run setup --restore from the verified target archive before retrying setup.']};
@@ -357,7 +375,9 @@ export function planInstalled({projectRoot, environment, mode, packageRoot = run
     if (changeHook) changes.push('package.json');
     if (ignoredArchive(projectRoot) && appendLine(roots, '.gitignore', '!/.harness/vendor/*.tgz')) changes.push('.gitignore');
     if (appendLine(roots, '.gitattributes', VENDOR_RULE)) changes.push('.gitattributes');
-    return {status: 'PLANNED', version: VERSION, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports: plan.reports};
+    const assessment = runCheck({projectRoot, packageRoot, installed: packageRoot === runningPackage && installedProject(packageRoot) === roots.projectRoot});
+    return {status: 'PLANNED', version: VERSION, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports: [...plan.reports, ...assessment.errors],
+      health: assessment.health, utilities: assessment.utilities, readiness: assessment.features};
   } catch (error) {return {status: 'STOPPED', stops: error instanceof AdoptionConflict ? error.conflicts : [error.message]};}
 }
 
@@ -418,7 +438,13 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     if (old && old.archive === `.harness/vendor/itestflow-harness-${old.version}.tgz` && old.archive !== vendored) journal.moved(old.archive, join(projectRoot, old.archive));
     for (const file of download ? [download, `${download}.sha256`] : []) if (existsSync(join(projectRoot, file))) journal.moved(file, join(projectRoot, file));
     const browsers = installBrowsers(projectRoot, roots, {skip: skipBrowsers || Boolean(process.env.CI), packageRoot, journal});
-    const readiness = runCheck({projectRoot, packageRoot});
+    const after = consumerCopies(projectRoot);
+    const readiness = runCheck({projectRoot, packageRoot, copies: after, pending: journal.run, installed: packageRoot === runningPackage && installedProject(packageRoot) === roots.projectRoot});
+    const preserved = Object.keys(carried.originals ?? {}).filter(path => after[path]?.raw === carried.originals[path]);
+    const observed = (journal.record.files ?? []).filter(path => {
+      const entry = journal.record.entries.find(item => item.kind === 'file' && item.path === path);
+      return entry && (!entry.existed || sha256(journal.blob(entry)) !== sha256(join(projectRoot, path)));
+    });
     const previousVersion = journal.record.previousVersion ?? undefined;
     // A pre-install detach and a stage-two create are one repair.
     const links = [...adoption.links, ...(journal.record.hookLinks ?? [])];
@@ -428,7 +454,10 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
       else if (detached.kind === 'remove') links.push(detached);
     }
     if (journal.record.migrating && !readiness.errors.length) journal.set({migrating: false});
-    return {status: readiness.errors.length ? 'INCOMPLETE' : 'DONE', version: VERSION, previousVersion, previousPackage: journal.record.previousPackage, migration: journal.record.migration, journal: journal.run, changed: [...new Set([...(journal.record.files ?? []), ...changed])],
+    return {status: readiness.errors.length ? 'INCOMPLETE' : 'DONE', version: VERSION, previousVersion, previousPackage: journal.record.previousPackage, migration: journal.record.migration, journal: journal.run, changed: [...new Set([...observed, ...changed])],
+      automatic: readiness.health?.status === 'healthy' && observed.length && (!previousVersion || previousVersion !== VERSION || journal.record.previousPackage !== CURRENT)
+        ? ['Verified ' + CURRENT + ' ' + VERSION + ' and matching vendor archive'] : [],
+      health: readiness.health, registration: readiness.registration, utilities: readiness.utilities, preserved,
       links: summarizeLinks(links), removedFolders: adoption.removedFolders, reports: [...adoption.reports, ...readiness.notes.filter(note => note.includes('docs/migration-v6.md'))], starter: starter ? seeded : undefined,
       browsers, readiness: readiness.features, errors: readiness.errors, notes: [...(carried.warnings ?? []), ...notes, ...readiness.notes.filter(note => !note.includes('docs/migration-v6.md')), ...(carried.kept?.length ? [`Kept your versions: ${carried.kept.join(', ')}.`] : [])],
       checksum: carried.checksum ?? false, upgradeActions: upgradeActions(previousVersion, VERSION, join(packageRoot, 'CHANGELOG.md')), next: nextSteps(starter)};
@@ -468,7 +497,7 @@ function summarizeLinks(links) {
 function installBrowsers(projectRoot, roots, {skip, packageRoot, journal}) {
   const status = {harness: 'skipped', project: 'skipped', at: new Date().toISOString()};
   if (!skip) {
-    const run = script => spawnSync(process.execPath, [script, 'install', 'chromium'], {cwd: projectRoot, stdio: 'inherit', windowsHide: true}).status === 0 ? 'installed' : 'failed';
+    const run = script => spawnSync(process.execPath, [script, 'install', 'chromium'], {cwd: projectRoot, stdio: ['inherit', 2, 2], windowsHide: true}).status === 0 ? 'installed' : 'failed';
     try {status.harness = run(nativeCliInstallation(packageRoot).installer);} catch {status.harness = 'failed';}
     const projectCli = join(projectRoot, 'node_modules/@playwright/test/cli.js');
     status.project = existsSync(projectCli) ? run(projectCli) : 'not installed';
@@ -482,20 +511,7 @@ function installBrowsers(projectRoot, roots, {skip, packageRoot, journal}) {
   journal.checkpoint('.harness/state/setup/browsers.json');
   return status;
 }
-const compare = (left, right) => {const a = left.split(/[.-]/).map(Number), b = right.split(/[.-]/).map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i]; return 0;};
-/** The CHANGELOG "### Upgrade actions" of every version after the previous one, up to this one. A run without a previous version has none. */
-export function upgradeActions(previousVersion, version, changelog = join(runningPackage, 'CHANGELOG.md')) {
-  if (!previousVersion || !existsSync(changelog)) return [];
-  const actions = [];let current, inActions = false;
-  for (const line of readFileSync(changelog, 'utf8').split(/\r?\n/)) {
-    const heading = line.match(/^## (\d+\.\d+\.\d+)\b/);
-    if (heading) {current = heading[1]; inActions = false; continue;}
-    if (/^## /.test(line)) {current = undefined; inActions = false; continue;}
-    if (/^### /.test(line)) {inActions = /^### Upgrade actions\s*$/.test(line); continue;}
-    if (inActions && current && /^- /.test(line) && compare(current, version) <= 0 && compare(current, previousVersion) > 0) actions.push(`${current}: ${line.slice(2)}`);
-  }
-  return actions;
-}
+export {upgradeActions} from './assessment.mjs';
 const nextSteps = starter => [
   'Review the changes (git diff) and commit them, including the archive under .harness/vendor.',
   'Use your existing user-level ChaosEngine Core installation, or follow the one-command install instructions: https://github.com/ShaftHQ/chaos-engine#one-command-install',

@@ -21,7 +21,7 @@ const USAGE = `itestflow-harness ${VERSION}
   setup [--archive <path>] [--environment <name> --mode test|protected|custom] [--skip-browsers] [--project-root <dir>] [--dry-run] [--json]
         install from the release archive, or update, repair and configure the installed harness
   setup --restore          undo the last setup run from its journal
-  check [--add-env-keys] [--json]
+  check [--reassess] [--add-env-keys] [--json]
         per-feature readiness; --add-env-keys adds empty .env entries for missing secrets
   unlink                   remove the harness skill links, for example before a rollback
   execute inspect-bug <key> | prepare bug <key> | verify-bug <exec> | update-bug <exec> --input <file>
@@ -41,21 +41,39 @@ function parse(args, values, flags) {
 }
 const same = (left, right) => {try {return realpathSync(left) === realpathSync(right);} catch {return false;}};
 
+function summary(result) {
+  const lines = [];
+  if (result.health) lines.push('Installation health: ' + result.health.status + ' (local only, publication and native discovery not checked)');
+  if (result.utilities) {
+    const totals = Object.entries(result.utilities.totals).filter(([key]) => key !== 'unrelated framework');
+    if (totals.length) lines.push('Consumer utilities: ' + totals.map(([key, count]) => count + ' ' + key).join(' / ') + '. Details in --json.');
+    const review = result.utilities.items.filter(item => item.outcome === 'previously required but missing' ||
+      item.outcome === 'newly available' || (item.outcome === 'verified prior match' && item.path.endsWith('Actions.ts')));
+    if (review.length) lines.push('  Review ' + review.map(item => item.path.split('/').pop() + ' (' + item.outcome + ')').join(', '));
+  }
+  if (result.preserved?.length) lines.push(result.preserved.length + ' consumer starter files ' + (result.status === 'PLANNED' ? 'to preserve.' : 'verified unchanged.'));
+  if (result.automatic?.length) lines.push('Automatic: ' + result.automatic.join(', '));
+  return lines;
+}
+
 function print(result, json) {
   if (json) {console.log(JSON.stringify(result, null, 2)); return;}
   const lines = [], list = (title, items) => {if (items?.length) lines.push(title, ...items.map(item => `  - ${item}`));};
   if (result.previousPackage) lines.push('Previous installation: ' + result.previousPackage + ' ' + result.previousVersion);
   if (result.journal) lines.push('Setup run: ' + result.journal + (result.newVersion ? ' (target ' + result.newVersion + ')' : ''));
-  list('Managed changes:', result.migration);
+  lines.push(...summary(result));
+  if (result.status === 'PLANNED') list('Planned managed changes:', result.migration?.filter(line => !/^(create|repair|remove) \./.test(line)));
   if (['DONE', 'INCOMPLETE'].includes(result.status)) {
     lines.push(`iTestFlow Harness ${result.version} is set up${result.previousVersion ? ` (was ${result.previousVersion})` : ''}.`);
     if (result.checksum) lines.push('The archive matched its published checksum.');
     lines.push(`Skill links: ${result.links.created} created, ${result.links.repaired} repaired, ${result.links.removed} removed.`);
     list('Changed files:', result.changed); list('Replaced legacy folders:', result.removedFolders); list('Added starter files:', result.starter); list('Needs a decision:', result.reports);
-    lines.push('Readiness:', ...result.readiness.map(item => `  ${item.status.padEnd(24)} ${item.name}${item.detail ? ` (${item.detail})` : ''}`));
+    lines.push('Feature readiness:', ...result.readiness.map(item => `  ${item.status.padEnd(24)} ${item.name}${item.detail ? ` (${item.detail})` : ''}`));
     list('Errors:', result.errors); list('Notes:', result.notes); list(`Upgrade actions since ${result.previousVersion}:`, result.upgradeActions); list('Next:', result.next);
   } else if (result.status === 'PLANNED') {
     lines.push(result.archive ? `Setup would install itestflow-harness ${result.version} from ${result.archive}.` : `Setup would update this project's itestflow-harness ${result.version} setup.`);
+    if (result.readiness) list('Current feature readiness:', result.readiness.map(item => item.name + ' ' + item.status));
+    list('Applicable upgrade actions:', result.upgradeActions);
     list('Files it would change:', result.changes); lines.push(`Skill links: ${result.links.created} to create, ${result.links.repaired} to repair, ${result.links.removed} to remove.`);
     list('Needs a decision:', result.reports); if (result.starter) lines.push('There is no Playwright framework yet, so the minimal starter would be added.');
   } else if (result.status === 'RESTORED') {
@@ -97,11 +115,11 @@ try {
       print(result, options.json); if (!succeeded(result)) process.exitCode = 1;
     }
   } else if (command === 'check') {
-    const options = parse(args, [], ['add-env-keys', 'json']), projectRoot = verifyInstallation(packageRoot);
-    const result = runCheck({projectRoot, packageRoot, addEnvKeys: Boolean(options['add-env-keys'])});
+    const options = parse(args, [], ['add-env-keys', 'json', 'reassess']), projectRoot = installedProject(packageRoot) ?? verifyInstallation(packageRoot);
+    const result = runCheck({projectRoot, packageRoot, reassess: Boolean(options.reassess), addEnvKeys: Boolean(options['add-env-keys'])});
     if (options.json) console.log(JSON.stringify(result, null, 2));
     else {
-      console.log(['Readiness:', ...result.features.map(item => `  ${item.status.padEnd(24)} ${item.name}${item.detail ? ` (${item.detail})` : ''}`),
+      console.log([...summary(result), ...(result.previous ? ['Verified upgrade from ' + result.previous.name + ' ' + result.previous.version, ...result.upgradeActions] : []), 'Feature readiness:', ...result.features.map(item => `  ${item.status.padEnd(24)} ${item.name}${item.detail ? ` (${item.detail})` : ''}`),
         ...(result.errors.length ? ['Errors:', ...result.errors.map(item => `  - ${item}`)] : []), ...(result.notes.length ? ['Notes:', ...result.notes.map(item => `  - ${item}`)] : []),
         ...(result.envKeysAdded.length ? [`Added empty .env entries for you to fill in: ${result.envKeysAdded.join(', ')}`] : [])].join('\n'));
     }
@@ -114,4 +132,10 @@ try {
     const [script, ...prefix] = Array.isArray(SCRIPTS[command]) ? SCRIPTS[command] : [SCRIPTS[command]];
     process.exitCode = spawnSync(process.execPath, [join(packageRoot, 'scripts', script), ...prefix, ...args], {cwd: projectRoot, stdio: 'inherit', windowsHide: true}).status ?? 1;
   } else throw new Error(`Unknown command "${command}". Run "itestflow-harness help".`);
-} catch (error) {console.error(`itestflow-harness: ${error.message}`); process.exitCode = 1;}
+} catch (error) {
+  const message = error instanceof SyntaxError ? 'Invalid JSON. Review package.json and package-lock.json.' : error.message;
+  if (args.includes('--json') && ['check', 'setup'].includes(command))
+    print({status: 'FAILED', errors: [message], stops: [message], features: [], notes: [], health: {status: 'unverified'}}, true);
+  else console.error('itestflow-harness: ' + message);
+  process.exitCode = 1;
+}

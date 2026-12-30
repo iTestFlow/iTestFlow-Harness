@@ -56,6 +56,15 @@ git diff
 git status --short
 ```
 
+Use `npx --no itestflow-harness check --json` for file-level comparisons or add
+`--reassess` to revisit a verified upgrade. A local check compares the installed
+package with its locked archive. It cannot establish the latest publication or
+authenticated host discovery. Broken installations and invalid settings exit 1.
+Unavailable features and improvements alone remain nonfatal. A different file
+may be intentional. Without matching local history, review the relevant
+numbered CHANGELOG sections manually. Setup reports its plan separately from
+observed changes and leaves consumer utility adoption to the authorized scope.
+
 ## What to review
 
 - **Automatic** — Setup replaces the verified legacy development dependency,
@@ -71,8 +80,8 @@ git status --short
   hooks, GitHub Actions, Azure pipelines and package-qualified imports. Search
   tracked files with `git grep -n pom-harness`. Review matches individually.
   Setup preserves existing Playwright versions, tests, POMs, services, utilities,
-  environments, team config, history and pipelines. Approve each consumer edit
-  separately. Never rewrite pending operations or retry an uncertain delivery.
+  environments, team config, history and pipelines. One explicit approval may cover related edits within a defined
+  scope. Preserve other changes and ask before expanding that scope. Never rewrite pending operations or retry an uncertain delivery.
 - **Required for affected automation** — Review [API and Playwright migration](reference/api-replay.md#upgrade-or-roll-back)
   before changing query construction, redirects or credentials. Align both
   runner packages with 1.66.1, their lock, installed browsers and matching

@@ -167,6 +167,13 @@ function migrateReleased(version, expected) {
   const result = setup(root, target);
   assert.equal(result.status, 'DONE', stops(result));
   assert.deepEqual(result.migration, preview.migration);
+  assert.equal(result.health.status, 'healthy');
+  for (const file of ['src/utils/ApiActions.ts', 'src/utils/UiActions.ts', reporter]) {
+    assert(result.preserved.includes(file));
+    const outcome = report => report.utilities.items.find(item => item.path === file).outcome;
+    assert.equal(outcome(result), outcome(preview));
+    if (version === '5.1.0') assert.equal(outcome(result), 'verified prior match', file);
+  }
   assert.deepEqual(result.links, preview.links);
   assert.deepEqual(result.changed.slice().sort(), preview.changes.filter(file => !file.endsWith('ROOTS.md') && !file.startsWith('.harness/state/') && file !== '.harness/installation.json').sort());
   assert.equal(result.previousPackage, old); assert.equal(result.previousVersion, version);
@@ -285,6 +292,22 @@ flow('C1', 'An empty folder gets the harness and the starter', () => {
   assert(result.starter?.includes('playwright.config.ts') && result.starter.includes('src/config/targets.ts'), 'The starter is incomplete.');
   assert(!existsSync(join(c1, name)), 'The downloaded archive stayed in the project folder.');
   const report = check(c1); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
+  assert.equal(report.health.status, 'healthy');
+  const cli = join(c1, 'node_modules/itestflow-harness/scripts/cli.mjs');
+  for (const file of ['package.json', 'package-lock.json']) {
+    const original = readFileSync(join(c1, file));
+    try {
+      writeFileSync(join(c1, file), '{broken-private-value');
+      const broken = run([cli, 'check', '--json'], c1), human = run([cli, 'check'], c1);
+      assert.equal(broken.exitCode, 1); assert.equal(human.exitCode, 1);
+      assert.equal(parse(broken).health.status, 'broken');
+      assert(human.stdout.includes(parse(broken).errors[0]));
+      assert.doesNotMatch(broken.stdout + human.stdout, /broken-private-value/);
+    } finally {writeFileSync(join(c1, file), original);}
+  }
+  const early = run([cli, 'setup', '--environment', '--json'], c1);
+  assert.equal(early.exitCode, 1); assert.equal(parse(early).status, 'FAILED');
+  assert.equal(report.utilities.totals['current match'], report.utilities.items.length);
   for (const prefix of ['skills', 'generation verification']) assert.equal(feature(report, prefix), 'ready', `${prefix} is not ready.`);
   for (const rel of ['.claude/skills/test-data', '.agents/skills/harness-setup', '.claude/skills/project-context', '.agents/skills/context-update', '.claude/skills/context-qa', '.agents/skills/context-qa', '.claude/skills/test-case-design', '.agents/skills/test-case-design']) assert.equal(linked(c1, rel), installedSkill(c1, rel.split('/').pop()));
   assert.match(harness(c1, 'test-case-design', '--help').stdout, /preview\|publish\|reconcile\|handoff/);
@@ -380,6 +403,10 @@ flow('C6', 'An update to the next archive replaces the vendored archive and keep
   assert.deepEqual(readdirSync(join(c1, '.harness/vendor')), [basename(next.file)]);
   assert.equal(JSON.parse(readFileSync(join(c1, 'package-lock.json'), 'utf8')).packages['node_modules/itestflow-harness'].version, next.version);
   const report = check(c1); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
+  const revisit = () => parse(harness(c1, 'check', '--reassess', '--json'));
+  assert.equal(revisit().previous.version, manifest.version);
+  assert.deepEqual(parse(harness(c1, 'setup', '--json')).upgradeActions, []);
+  assert.equal(revisit().previous.version, manifest.version);
   commit(c1, 'Update the harness'); assert.equal(git(c1, 'status', '--porcelain').trim(), '');
   const migrations = option('--legacy') ? [
     migrateReleased('5.1.0', 'a60596e64b738e6c829f443578c0f6aa23c41b18fcff41366ea4bb63ebfc0da0'),

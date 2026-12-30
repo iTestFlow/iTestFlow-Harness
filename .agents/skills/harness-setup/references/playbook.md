@@ -81,13 +81,32 @@ For a historical tag follow its instructions after verification. The steps below
    Claude Code, or restarts Codex.
 
 **Update** to a newer release with the same steps. The summary lists the CHANGELOG
-"Upgrade actions" of every version since the installed one: review each and obtain permission for consumer edits or defer them. Re-verify generated suites when an upgrade action says so.
+"Upgrade actions" of every version since the installed one: review each within the authorized scope or defer the edits. Re-verify generated suites when an upgrade action says so.
 
 For projects using API services, review the [API migration and rollback](../../../../docs/reference/api-replay.md#upgrade-or-roll-back).
 Setup updates guidance for future generation and skips existing starter files. Check
 for mixed versions and preserve local edits when merging ApiActions. Review
 relative provider calls, [query sources](../../../../docs/reference/api-replay.md#query-parameters), configured route bases, context overrides, implicit 401 replay and payload report consumers. Revert
 manual changes separately from setup recovery.
+
+**Check or reassess.** Run `npx --no itestflow-harness check`. Report installation
+health separately from optional feature readiness and improvements. Use `--json`
+for requested file detail and `--reassess` to revisit a verified upgrade. If
+history is unavailable, treat a supplied starting version as guidance only.
+Local checks prove neither authenticated host discovery nor the latest release.
+
+**Only for requested consumer adoption.** Identify the authorized scope and
+review relevant differences against installed examples. A difference alone
+establishes neither age nor incompatibility. Propose a scoped diff, explaining
+affected files, shared prerequisites and deferral risks. Respect approval already
+given for related files together. Ask before expanding scope or defer if unsafe.
+For API-only adoption inspect direct Evidence, Logger, reporting/logging config
+and Playwright dependencies. If shared changes would affect UI or DB behavior,
+isolate the API change or defer it. Merge only authorized edits, preserving team
+logic and conventions. Compare scoped before/after hashes and Git diffs, run
+applicable type checks and native Playwright tests for changed and preserved
+behavior (including UI and DB). Recover manual edits separately via scoped Git
+hunks or saved originals. Managed setup restore cannot undo them.
 
 **Repair** missing or broken links with `npx --no itestflow-harness setup`; it is idempotent.
 

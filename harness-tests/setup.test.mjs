@@ -12,6 +12,8 @@ import {adoptProject} from '../scripts/lib/adoption.mjs';
 import {discoveryEntry, createSkillLink, removeSkillLink} from '../scripts/lib/skill-roots.mjs';
 import {openJournal, startJournal} from '../scripts/lib/setup-journal.mjs';
 import {VERSION, POSTINSTALL, locateArchive, setupFromArchive, planInstalled, configureInstalled, restoreLastRun, verifyInstallation, restoreLinks, unlinkHarness, upgradeActions} from '../scripts/lib/setup.mjs';
+import {compareStarter, starterEvidence, history} from '../scripts/lib/assessment.mjs';
+import {runCheck} from '../scripts/lib/check.mjs';
 import {legacyAutomationFiles} from './fixtures/legacy-automate-suite.mjs';
 
 // Offline: npm and the stage-2 handoff are replaced, and archives are built in memory.
@@ -30,6 +32,91 @@ function archive(file,manifest={name:'itestflow-harness',version:VERSION},files=
  mkdirSync(dirname(file),{recursive:true});writeFileSync(file,gzipSync(Buffer.concat([...entries,Buffer.alloc(1024)])));return file;
 }
 const archiveName=`itestflow-harness-${VERSION}.tgz`;
+test('starter comparisons use known copies, introduction and prior requirements without evaluating project files',t=>{
+ const root=project(t), current=starterEvidence(), previous=starterEvidence(), api='src/utils/ApiActions.ts';
+ const earlier=[api,'src/utils/UiActions.ts','src/utils/DbActions.ts'];
+ for(const path of ['playwright.config.ts',...earlier,'src/utils/Expects.ts','src/utils/Evidence.ts','src/utils/Logger.ts']){
+  current.collect(path,Buffer.from('new\n'));
+  if(path!=='src/utils/Evidence.ts')previous.collect(path,Buffer.from('old\n'));
+ }
+ const outcomes=(prior,seeded)=>Object.fromEntries(compareStarter(root,{},{},current.values,prior,seeded).items.map(item=>[item.path,item.outcome]));
+ assert.equal(outcomes()[api],'unrelated framework');
+ for(const path of earlier)put(root,path,'old\r\n');
+ put(root,'playwright.config.ts',"throw new Error('never run this config')");
+ put(root,'src/utils/Expects.ts','new\r\n');
+ const actual=outcomes(previous.values,['src/utils/Logger.ts']);
+ for(const path of earlier)assert.equal(actual[path],'verified prior match');
+ assert.equal(actual['src/utils/Expects.ts'],'current match');
+ assert.equal(actual['src/utils/Evidence.ts'],'newly available');
+ assert.equal(actual['src/utils/Logger.ts'],'previously required but missing');
+ assert.equal(actual['playwright.config.ts'],'customized/different');
+ assert.equal(outcomes()['src/utils/Evidence.ts'],'unknown/insufficient evidence');
+ assert.equal(outcomes()[api],'customized/different');
+ put(root,api,'x'.repeat(1024*1024+1));assert.equal(outcomes(previous.values)[api],'unknown/insufficient evidence');
+});
+
+test('installed assessment distinguishes runtime integrity from archive-backed skill coverage and edited instructions',t=>{
+ const root=project(t),name='itestflow-harness',location='node_modules/'+name,installed=installedFixture(root);
+ const path='.harness/vendor/'+archiveName,spec='file:'+path,dep='node_modules/synthetic-runtime';
+ const pkg={name,version:VERSION,bin:{[name]:'scripts/cli.mjs'},dependencies:{'synthetic-runtime':'1.0.0'}};
+ const file=archive(join(root,path),pkg,{'.agents/skills/test-data/SKILL.md':'expected'});
+ const manifest={devDependencies:{[name]:spec}},entry={version:VERSION,resolved:spec,integrity:integrity(file)};
+ const lock={packages:{'':manifest,[location]:entry,[dep]:{version:'2.0.0'},[location+'/'+dep]:{version:'1.0.0'}}};
+ const save=()=>put(root,'package-lock.json',JSON.stringify(lock));
+ put(root,'package.json',JSON.stringify(manifest));save();
+ put(installed,'package.json',JSON.stringify(pkg));put(installed,'scripts/cli.mjs','fixture');put(installed,'scripts/postinstall.mjs','fixture');
+ for(const [base,version] of [[root,'2.0.0'],[installed,'1.0.0']]){
+  put(base,dep+'/package.json',JSON.stringify({name:'synthetic-runtime',version}));put(base,dep+'/index.js','throw Error("never execute")');
+ }
+ const check=()=>runCheck({projectRoot:root,packageRoot:installed});
+ const readiness=(prefix)=>check().features.find(item=>item.name.startsWith(prefix))?.status;
+ const links=['.agents/skills/test-data','.claude/skills/test-data'];
+ const register=paths=>put(root,'.harness/links.json',JSON.stringify({version:1,links:paths}));
+ assert.deepEqual(check().errors,[]);assert.equal(readiness('skills'),'unavailable');
+ register([]);assert.equal(readiness('skills'),'unavailable');
+ for(const link of links)createSkillLink(join(installed,links[0]),join(root,link));
+ register(links);assert.equal(readiness('skills'),'ready');
+ register(links.slice(1));assert.equal(readiness('skills'),'unavailable');
+ rmSync(join(installed,links[0],'SKILL.md'));register([]);
+ const result=check();assert.deepEqual(result.registration.missing,links);assert.equal(result.health.status,'healthy');
+ put(root,'AGENTS.md','edited by team');assert.equal(readiness('managed instructions'),'unavailable');
+ assert.equal(readFileSync(join(root,'AGENTS.md'),'utf8'),'edited by team');
+ put(installed,dep+'/package.json',JSON.stringify({name:'synthetic-runtime',version:'2.0.0'}));
+ lock.packages['node_modules/unrelated/'+dep]={version:'1.0.0'};save();
+ assert.match(check().errors.join(' '),/synthetic-runtime/);
+ entry.integrity='sha512-wrong';save();assert.equal(check().health.status,'broken');
+ entry.integrity=integrity(file);entry.resolved='file:elsewhere.tgz';save();assert.equal(check().health.status,'broken');
+ put(root,'package-lock.json','{secret sample');assert.doesNotMatch(JSON.stringify(check()),/secret sample/);
+});
+
+test('reassessment binds successful upgrade to both archives, skips repairs and rejects missing, failed or restored evidence',t=>{
+ const root=project(t),roots=consumerRoots(root,packageRoot),name='itestflow-harness',version='3.1.0';
+ const path='.harness/vendor/'+name+'-'+version+'.tgz',spec='file:'+path;
+ const old=archive(join(root,path),{name,version},{'examples/src/utils/ApiActions.ts':'previous'});
+ const manifest={devDependencies:{[name]:spec}};
+ const lock={packages:{'':manifest,['node_modules/'+name]:{version,resolved:spec,integrity:integrity(old)}}};
+ const target={version:VERSION,integrity:'verified-current'};
+ const journal=startJournal(roots,{previousPackage:name,previousVersion:version,newVersion:VERSION,prior:[{name,version,archive:path}]});
+ journal.file('package.json',Buffer.from(JSON.stringify(manifest)));
+ journal.file('package-lock.json',Buffer.from(JSON.stringify(lock)));
+ journal.moved(path,old);
+ const directory='.harness/state/setup/'+journal.run;
+ const finish=status=>put(root,directory+'/result.json',JSON.stringify({status,journal:journal.run,version:VERSION,health:target}));
+ const previous=()=>history(root,target).previous;
+ assert.equal(previous(),undefined);
+ finish('FAILED');assert.equal(previous(),undefined);
+ finish('DONE');assert.equal(previous().version,version);
+ assert.equal(history(root,{...target,integrity:'other'}).previous,undefined);
+ startJournal(roots,{previousPackage:name,previousVersion:VERSION,newVersion:VERSION});
+ assert.equal(previous().version,version);
+ const before=readFileSync(join(root,directory,'journal.json'),'utf8');
+ assert(history(root,target).values.has('src/utils/ApiActions.ts'));
+ assert.equal(readFileSync(join(root,directory,'journal.json'),'utf8'),before);
+ journal.set({restored:true});assert.equal(previous(),undefined);
+ journal.set({restored:false});writeFileSync(journal.blob(journal.record.entries[2]),'unrelated');
+ assert.equal(previous(),undefined);
+});
+
 // A 3.0.x redirect that legacy projects kept in .claude/skills; its digest is a recognized released file.
 const legacyRedirect='---\nname: test-data\ndescription: Compatibility entrypoint for test-data; use the canonical skill.\n---\n\n# test-data — compatibility reference\n\nRead [the canonical content](../../../.agents/skills/test-data/SKILL.md) and its linked references.\nNo separate rules or mutable project state are maintained here.\n';
 function installShim(root,name,status='ready'){
@@ -78,6 +165,8 @@ test('numbered release includes the coordinated actions once without changing pr
  writeFileSync(file,changelog.replace('## Unreleased','## 6.0.0'));
  const actions = upgradeActions('5.1.0','6.0.0',file);
  for (const issue of [212,223,213,214,221]) assert.equal(actions.filter(line=>line.includes('#'+issue)).length,1);
+ for(const label of ['Required','Recommended','Optional']) assert(actions.some(line=>line.includes('**'+label+'**')));
+ assert(!actions.some(line=>line.includes('**Automatic**')));
  assert.match(actions.join(' '),/clickUntilRevealed.*ensureExpanded/);
  assert.deepEqual(upgradeActions('6.0.0','6.0.0',file),[]);
 });
@@ -895,6 +984,8 @@ test('API and UI guidance upgrade independently of customized consumer code and 
  const ui='src/utils/UiActions.ts',timing='src/config/timeouts.ts';
  const ownedUi='export class UiActions { gotoInteractive() { return "custom"; } }';
  const ownedTiming='export const ACTION_DEFAULT_MS = 7000;';
+ const db='src/utils/DbActions.ts';
+ put(root,db,'export class DbActions { query() { return 42; } }');
  put(root,ui,ownedUi);put(root,timing,ownedTiming);
  for(const file of ['src/utils/Evidence.ts','src/config/reporting.ts']) put(root,file,shipped(file));
  function checkOwnedUi() {
@@ -913,9 +1004,16 @@ test('API and UI guidance upgrade independently of customized consumer code and 
  for(const name of ['@types','@playwright','playwright','playwright-core']) {
   symlinkSync(join(deps,name),join(root,'node_modules',name),process.platform==='win32'?'junction':'dir');
  }
+ const scopedHashes=()=>[ui,db,timing,config,'src/utils/Evidence.ts','src/utils/Logger.ts','src/config/reporting.ts']
+   .map(file=>createHash('sha256').update(read(file)).digest('hex'));
+ const protectedFiles=scopedHashes();
  function exercise(merged) {
+  assert.deepEqual(scopedHashes(),protectedFiles);
   put(root,'caller.ts',`import {ApiActions, customHeader} from './src/utils/ApiActions';
     import type {APIRequestContext} from '@playwright/test';
+    import {UiActions} from './src/utils/UiActions';
+    import {DbActions} from './src/utils/DbActions';
+    if(new UiActions().gotoInteractive()!=='custom'||new DbActions().query()!==42)throw Error('Unapproved behavior changed');
     let sends = 0;
     const context = {fetch: async (_:string, options:{headers: Record<string,string>}) => {
       if (options.headers[customHeader] !== 'preserved') throw Error('Lost the customization');
@@ -939,14 +1037,14 @@ test('API and UI guidance upgrade independently of customized consumer code and 
   assert.equal(realpathSync(join(dirname(skill),link[1])),canonical);
  }
  // Setup rollback restores package state. A later human merge is outside the setup journal.
- put(root,helper,custom+original);put(root,'src/utils/Logger.ts',shipped('src/utils/Logger.ts'));
+ put(root,helper,custom+original);
  exercise(true);
  assert.equal(restoreLastRun(root,{npm:npmStub(root),packageRoot}).status,'RESTORED');
  assert.equal(read('package-lock.json'),lock);assert.equal(read(helper),custom+original);assert.equal(read(config),settings);checkOwnedUi();
  assert.equal(setup(root).status,'DONE');
  assert.deepEqual(configureInstalled({projectRoot:root,skipBrowsers:true,packageRoot}).changed,[]);
  assert.equal(read(helper),custom+original);assert.equal(read(config),settings);checkOwnedUi();
- assert.equal(shipped(helper),original);
+ assert.equal(shipped(helper),original);assert.deepEqual(scopedHashes(),protectedFiles);
 });
 
 test('automate-test rename rollback restores the old folder, link target and prerequisite bytes',t=>{

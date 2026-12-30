@@ -17,7 +17,7 @@ Resolve this skill to its real path before following references. Read the
 Three requests cover the harness lifecycle. Follow
 [references/playbook.md](references/playbook.md) for each:
 
-1. **Install or update** — download one release, verify it, run `setup`, report the
+1. **Install or update** (including health checks and scoped utility adoption) — download one release, verify it, run `setup`, report the
    summary and the diff (§1).
 2. **Configure** — turn the user's project information into harness configuration,
    empty secret keys and CI steps, then report `check` (§2–§3).
