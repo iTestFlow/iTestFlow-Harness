@@ -276,16 +276,8 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
     if (drift.length) notes.push(`Dependency versions differ from the harness's cleared graph: ${drift.map(([name, version]) => `${name} ${[...installed.get(name)].join('/')} (cleared ${version})`).join(', ')}.`);
   }
 
-  let envKeysAdded = [];
-  if (addEnvKeys && !errors.length && missing.size) {
-    envKeysAdded = [...missing].filter(name => !(name in environment)).sort();
-    if (envKeysAdded.length) {
-      const file = consumerPath(roots, '.env'), existing = existsSync(file) ? readFileSync(file, 'utf8') : '';
-      appendFileSync(file, `${existing && !existing.endsWith('\n') ? '\n' : ''}${envKeysAdded.map(name => `${name}=`).join('\n')}\n`);
-    }
-  }
   const health = {status: errors.length ? 'broken' : evidence?.target.integrity ? 'healthy' : 'unverified', ...evidence?.target};
-  const result = {health, features, errors, notes, envKeysAdded, utilities: evidence?.utilities, registration};
+  const result = {health, features, errors, notes, envKeysAdded: [], utilities: evidence?.utilities, registration};
   if (reassess) {
     const previous = evidence?.prior.previous;
     if (previous) {
@@ -293,6 +285,15 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
       if (errors.length) notes.push('Upgrade guidance withheld until current errors are resolved.');
       result.upgradeActions = errors.length ? [] : upgradeActions(previous.version, health.version, join(packageRoot, 'CHANGELOG.md'));
     } else notes.push('No verified upgrade history matches this installation. Showing current findings only.');
+  }
+  // Reassessment can still fail while reading upgrade guidance. Write only after it completes.
+  if (addEnvKeys && !errors.length && missing.size) {
+    const envKeysAdded = [...missing].filter(name => !(name in environment)).sort();
+    if (envKeysAdded.length) {
+      const file = consumerPath(roots, '.env'), existing = existsSync(file) ? readFileSync(file, 'utf8') : '';
+      appendFileSync(file, `${existing && !existing.endsWith('\n') ? '\n' : ''}${envKeysAdded.map(name => `${name}=`).join('\n')}\n`);
+      result.envKeysAdded = envKeysAdded;
+    }
   }
   return result;
 }

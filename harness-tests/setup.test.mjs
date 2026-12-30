@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {rmdirSync, chmodSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, cpSync, symlinkSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
+import fs, {rmdirSync, chmodSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, cpSync, symlinkSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -216,19 +217,44 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  put(root,'package-lock.json','{secret sample');assert.doesNotMatch(JSON.stringify(check()),/secret sample/);
 });
 
-test('reassessment binds successful upgrade to both archives, skips repairs and rejects missing, failed or restored evidence',t=>{
- const root=project(t),roots=consumerRoots(root,packageRoot),name='itestflow-harness',version='3.1.0';
+function upgradeReceipt(root,target){
+ const roots=consumerRoots(root,packageRoot),name='itestflow-harness',version='3.1.0';
  const path='.harness/vendor/'+name+'-'+version+'.tgz',spec='file:'+path;
  const old=archive(join(root,path),{name,version},{'examples/src/utils/ApiActions.ts':'previous'});
  const manifest={devDependencies:{[name]:spec}};
  const lock={packages:{'':manifest,['node_modules/'+name]:{version,resolved:spec,integrity:integrity(old)}}};
- const target={version:VERSION,integrity:'verified-current'};
  const journal=startJournal(roots,{previousPackage:name,previousVersion:version,newVersion:VERSION,prior:[{name,version,archive:path}]});
  journal.file('package.json',Buffer.from(JSON.stringify(manifest)));
  journal.file('package-lock.json',Buffer.from(JSON.stringify(lock)));
  journal.moved(path,old);
  const directory='.harness/state/setup/'+journal.run;
  const finish=status=>put(root,directory+'/result.json',JSON.stringify({status,journal:journal.run,version:VERSION,health:target}));
+ return {roots,name,version,journal,directory,finish};
+}
+
+test('combined environment request waits for successful upgrade reassessment',t=>{
+ const {root,installed,check,entry}=installedAssessment(t),env=join(root,'.env');
+ upgradeReceipt(root,{version:VERSION,integrity:entry.integrity}).finish('DONE');
+ put(root,'.harness/integrations.json',JSON.stringify({version:1,ado:{organizationUrl:'https://dev.azure.com/example-org',project:'Synthetic',credentialRef:'SYN_H229_PAT'}}));
+ const combined=()=>check({reassess:true,addEnvKeys:true});
+ const original=fs.readFileSync, changelog=join(installed,'CHANGELOG.md');
+ t.mock.method(fs,'readFileSync',(file,...args)=>{
+  if(file===changelog)throw Object.assign(new Error('Injected CHANGELOG read failure'),{code:'EACCES'});
+  return original(file,...args);
+ });
+ try {
+  syncBuiltinESMExports();
+  const failed=combined();
+  assert.equal(failed.health.status,'broken');assert.match(failed.errors[0],/Injected CHANGELOG/);
+  assert.deepEqual(failed.envKeysAdded,[]);assert(!existsSync(env));
+ } finally {t.mock.restoreAll();syncBuiltinESMExports();}
+ assert.deepEqual(combined().envKeysAdded,['SYN_H229_PAT']);assert.deepEqual(combined().envKeysAdded,[]);
+ assert.equal(readFileSync(env,'utf8'),'SYN_H229_PAT=\n');
+});
+
+test('reassessment binds successful upgrade to both archives, skips repairs and rejects missing, failed or restored evidence',t=>{
+ const root=project(t),target={version:VERSION,integrity:'verified-current'};
+ const {roots,name,version,journal,directory,finish}=upgradeReceipt(root,target);
  const previous=()=>history(root,target).previous;
  assert.equal(previous(),undefined);
  finish('FAILED');assert.equal(previous(),undefined);
