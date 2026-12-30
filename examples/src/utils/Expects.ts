@@ -127,7 +127,7 @@ export function expectToEqual<T>(subject: string, actual: T, expected: T): void 
 }
 
 /** Asserts the collection holds an entry deep-equal to the expected one — `Expect <subject> to contain an entry equal to <expected>`. */
-export function expectToContainEqual<T>(subject: string, actual: T[], expectedEntry: T): void {
+export function expectToContainEqual<T>(subject: string, actual: readonly T[], expectedEntry: T): void {
   runAssertion(`Expect ${subject} to contain an entry equal to ${fmt(expectedEntry, subject)}`, title => expect(actual, title).toContainEqual(expectedEntry));
 }
 
@@ -172,22 +172,22 @@ export function expectToBeCloseTo(subject: string, actual: number, expected: num
 }
 
 /** Asserts membership (array element or substring) — `Expect <subject> to contain <expected>`. */
-export function expectToContain<T>(subject: string, actual: string | T[], expected: T): void {
+export function expectToContain<T>(subject: string, actual: string | readonly T[], expected: T): void {
   runAssertion(`Expect ${subject} to contain ${fmt(expected, subject)}`, title => expect(actual, title).toContain(expected));
 }
 
 /** Asserts non-membership — `Expect <subject> not to contain <unexpected>`. */
-export function expectNotToContain<T>(subject: string, actual: string | T[], unexpected: T): void {
+export function expectNotToContain<T>(subject: string, actual: string | readonly T[], unexpected: T): void {
   runAssertion(`Expect ${subject} not to contain ${fmt(unexpected, subject)}`, title => expect(actual, title).not.toContain(unexpected));
 }
 
 /** Inverted membership — the element is the business subject, the allowed set the oracle: `Expect <subject> to be one of <allowed>`. */
-export function expectToBeOneOf<T>(subject: string, element: T, allowed: T[]): void {
+export function expectToBeOneOf<T>(subject: string, element: T, allowed: readonly T[]): void {
   runAssertion(`Expect ${subject} to be one of ${fmt(allowed, subject)}`, title => expect(allowed, title).toContain(element));
 }
 
 /** Asserts collection/string length — `Expect <subject> to have <expected> <unit>(s)`; `unit` defaults to "item" (DB validations pass "row"). */
-export function expectToHaveLength(subject: string, actual: string | unknown[], expected: number, unit: string = 'item'): void {
+export function expectToHaveLength(subject: string, actual: string | readonly unknown[], expected: number, unit: string = 'item'): void {
   runAssertion(`Expect ${subject} to have ${expected} ${unit}(s)`, title => expect(actual, title).toHaveLength(expected));
 }
 

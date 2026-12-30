@@ -177,18 +177,17 @@ test's need (§4 iron law 11: one test does not justify a speculative abstractio
 from the Allure step timeline.
 
 ✅ Canonical: `await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPasswordMsg);`
-and the DB shape from `tests/User Management/DbUserManagementTests.spec.ts`:
+and the API-create/DB-verify shape from
+`examples/tests/User Management/DbUserManagementTests.spec.ts`:
 
 ```ts
-await dbsUserManagement.deleteUserByEmail(email);
-await dbsUserManagement.verifyUserNotInDb(email);
+const createResponse = await apisUserManagement.createUser(testData.tc12347.username, email, testData.tc12347.password);
+await apisUserManagement.verifyUserCreatedSuccessfully(createResponse, testData.userCreatedResponse.status, testData.userCreatedResponse.message);
+await dbsUserManagement.verifyUserExistsInDb(email);
 ```
 
-**Legacy note:** `headerPage.assertUserLoggedinSuccessfully(…)` and
-`apisUserManagement.assertDeleteUserSuccess(…)` in `tests/LoginTests.spec.ts` are
-`assert*`-named legacy validations (§5: `verify*` is canon). Call methods by their
-current names; rename to `verify*` only when already touching that class, per
-[validation-methods](../../validation-methods/SKILL.md).
+**Legacy note:** Existing consumer `assert*` validation names remain callable;
+rename opportunistically per [validation-methods](../../validation-methods/SKILL.md).
 
 ## 6. Consume return values only when a later call needs them
 
@@ -197,13 +196,13 @@ business return values, unique inputs composed under practice 7, or disposable v
 generated under design-conventions §4a. Business methods return `void` unless the
 value is genuinely consumed (§5); generation and cleanup follow §4a.
 
-✅ `tests/LoginTests.spec.ts` — both constants are consumed downstream:
+✅ `examples/tests/LoginTests.spec.ts` — both constants are consumed downstream:
 
 ```ts
-const email = testData.emailAddress + timestamp + '@example.test';
-…
-const deleteResponse = await apisUserManagement.deleteUser(email);
-await apisUserManagement.assertDeleteUserSuccess(deleteResponse, testData.deletedAccountExpectedMessage);
+const email = testData.tc12345.email + timestamp + '@example.test';
+userToClean = email;
+const createResponse = await apisUserManagement.createUser(testData.tc12345.username, email, testData.tc12345.password);
+await apisUserManagement.verifyUserCreatedSuccessfully(createResponse, testData.userCreatedResponse.status, testData.userCreatedResponse.message);
 ```
 
 ❌ Anti-patterns: an unused `const user = …`; and debug output in a spec —

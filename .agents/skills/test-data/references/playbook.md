@@ -82,11 +82,8 @@ await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPassw
 ❌ `await loginPage.verifyErrorMessage('Your email or password is incorrect!');` — the
 expected value is invisible to data review and duplicated wherever it is asserted.
 
-**Legacy note:** `src/apis/ApisUserManagement.ts#createUser` builds its `userData` payload
-from literals (`title: 'mr'`, `firstname: 'Mahmoud'`, `company: 'Giza Systems'`, …).
-That violates iron law 5 and is legacy — when you next touch that method, feed the
-payload from the paired JSON (and an enum for `title`, see practice 5). Do not copy the
-literal-payload pattern into new service classes.
+The starter's `createUser(name, email, password)` receives scenario data from
+the spec's paired JSON. Do not hardcode varying payload fields in service classes.
 
 ## 4. Cluster related values into nested objects
 
@@ -223,8 +220,7 @@ place.
 enum UserTitle { Mr = 'mr', Mrs = 'mrs' }
 ```
 
-❌ `title: 'mr'` hardcoded inside `src/apis/ApisUserManagement.ts#createUser` (legacy — see
-practice 3). JSON stays for values that vary per test; enums cover values fixed by the
+❌ `title: 'mr'` hardcoded inside a service action (illustrative legacy pattern). JSON stays for values that vary per test; enums cover values fixed by the
 application.
 
 ## 6. Environment access, synthetic inputs and disposable credentials

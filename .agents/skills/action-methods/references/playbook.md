@@ -49,7 +49,7 @@ async navigate() {
 }
 ```
 
-❌ Legacy violation — `login()` in `src/apis/ApisUserManagement.ts` has no step at
+❌ Illustrative legacy API action — `login()` has no step at
 all, so the report shows only the facade's technical `POST /api/verifyLogin`
 step — the business intent ('Login via API…') is missing from the step tree:
 
@@ -82,7 +82,7 @@ A step title should let a reader replay the action from the report. "Meaningful"
 means the 1–3 inputs that identify what the action operated on (email, name, id,
 quantity) — never the full payload (with a typed-object parameter, practice 11,
 interpolate selected fields), and never zero when the action takes
-distinguishing inputs: `ApisUserManagement.login()` (practice 2) takes an email,
+distinguishing inputs: the illustrative `login()` (practice 2) takes an email,
 so its repaired title must carry it. Iron law §4.7: passwords, tokens, and
 credentials must stay out of authored titles/metadata and unnecessary attachments.
 Facade redaction has a limited scope; see utility-classes §20. Lifecycle cleanup
@@ -111,7 +111,7 @@ await step(`User Login with: Username: ${username} and Password: ${password}`, a
 Canonical form: `` `User Login with Username: ${username}` `` — drop the
 password entirely (do not print a placeholder that implies the value is shown).
 
-❌ Second violation (`src/apis/ApisUserManagement.ts` `createUser()`) — leaks the
+❌ Illustrative legacy create action — leaks the
 password *and* mislabels the parameters:
 
 ```ts
@@ -280,7 +280,7 @@ An action receives what varies as arguments; the spec feeds it from the paired
 JSON/config/enums (iron law §4.5; ownership in
 [test-data](../../test-data/SKILL.md)).
 
-❌ Legacy violation (`src/apis/ApisUserManagement.ts` `createUser()`): the body
+❌ Illustrative legacy create action: the body
 hardcodes `firstname: 'Mahmoud'`, `company: 'Giza Systems'`, `country: 'India'`,
 a mobile number, and more. Canonical form: take a typed user-details object (or
 individual parameters) fed from `resources/testData/`, with fixed option lists
