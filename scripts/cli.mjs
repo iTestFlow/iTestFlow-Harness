@@ -43,7 +43,8 @@ const same = (left, right) => {try {return realpathSync(left) === realpathSync(r
 
 function summary(result) {
   const lines = [];
-  if (result.health) lines.push('Installation health: ' + result.health.status + ' (local only, publication and native discovery not checked)');
+  if (result.health) lines.push('Installation health: ' + result.health.status +
+    (result.health.version ? ' - ' + result.health.name + ' ' + result.health.version : '') + ' (local only, publication and native discovery not checked)');
   if (result.utilities) {
     const totals = Object.entries(result.utilities.totals).filter(([key]) => key !== 'unrelated framework');
     if (totals.length) lines.push('Consumer utilities: ' + totals.map(([key, count]) => count + ' ' + key).join(' / ') + '. Details in --json.');
@@ -64,7 +65,7 @@ function print(result, json) {
   lines.push(...summary(result));
   if (result.status === 'PLANNED') list('Planned managed changes:', result.migration?.filter(line => !/^(create|repair|remove) \./.test(line)));
   if (['DONE', 'INCOMPLETE'].includes(result.status)) {
-    lines.push(`iTestFlow Harness ${result.version} is set up${result.previousVersion ? ` (was ${result.previousVersion})` : ''}.`);
+    lines.push(`iTestFlow Harness ${result.version} ${result.status === 'DONE' ? 'is set up' : 'setup is incomplete'}${result.previousVersion ? ` (was ${result.previousVersion})` : ''}.`);
     if (result.checksum) lines.push('The archive matched its published checksum.');
     lines.push(`Skill links: ${result.links.created} created, ${result.links.repaired} repaired, ${result.links.removed} removed.`);
     list('Changed files:', result.changed); list('Replaced legacy folders:', result.removedFolders); list('Added starter files:', result.starter); list('Needs a decision:', result.reports);

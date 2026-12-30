@@ -123,11 +123,13 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
         registration = missingRegistrations(roots, evidence.skills, links);
         registration.broken = broken.slice();
         for (const path of registration.missing) if (!broken.includes(path)) broken.push(path);
+        if (!evidence.pluginReady) broken.push('.claude-plugin/plugin.json');
+        broken.push(...registration.unexpected);
         if (!evidence.skills.size || new Set(links).size !== links.length || links.some(path => !evidence.skills.has(path.split('/').pop())))
           broken.push(LINKS_FILE);
         if (registration.exceptions.length) notes.push('Retained legacy redirects: ' + registration.exceptions.join(', '));
       }
-      feature('skills (Claude and Codex)', broken.length ? UNAVAILABLE : READY, broken.length ? `${broken.length} links missing or broken; run setup` : undefined);
+      feature('skills (Claude and Codex)', broken.length ? UNAVAILABLE : READY, installed && (!evidence.pluginReady || registration.unexpected.length) ? 'Review installed plugin and skill catalog. Run npm ci.' : broken.length ? `${broken.length} links missing or broken; run setup` : undefined);
     }
   }
 
@@ -145,7 +147,7 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
 
   // Browser exploration: the pinned native CLI and the browser setup downloaded on this machine.
   try {
-    nativeCliInstallation(packageRoot);
+    if (installed ? !evidence.native : !nativeCliInstallation(packageRoot)) throw new Error();
     const status = existsSync(consumerPath(roots, '.harness/state/setup/browsers.json')) ? readJson(consumerPath(roots, '.harness/state/setup/browsers.json')).harness : undefined;
     feature('browser exploration', status === 'installed' ? READY : UNAVAILABLE, status === 'installed' ? undefined : `browser not downloaded on this machine (${status ?? 'not attempted'}); run setup`);
   } catch {feature('browser exploration', UNAVAILABLE, 'the pinned native CLI is not installed; run npm ci');}
@@ -201,12 +203,21 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
         feature('Jira test management', plugin.provider === 'none' ? OPTIONAL : absentPlugin.length ? WAITING : READY,
           plugin.provider === 'none' ? 'Local cases, execution history and reports.' : absentPlugin.length ? `missing secrets: ${absentPlugin.join(', ')}` : plugin.provider);
       }
-      const config = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(extension => reviewPath(projectRoot, `playwright.config.${extension}`)).find(Boolean);
-      const templates = config ? allureLinkTemplates(readFileSync(config, 'utf8')) : {state: 'NONE'};
+      let templates = {state: 'NONE'};
+      try {
+        for (const extension of ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs']) {
+          const config = reviewPath(projectRoot, 'playwright.config.' + extension);
+          if (!config) continue;
+          if (!statSync(config).isFile() || statSync(config).size > 1024 * 1024) throw new Error();
+          templates = allureLinkTemplates(readFileSync(config, 'utf8'));
+          break;
+        }
+      } catch {templates = {state: 'UNREADABLE'};}
       const configuration = configured[selected], expected = selected === 'jira' ? `${configuration.siteUrl}/browse/%s` : workItemUrlTemplate(configuration.organizationUrl, configuration.project);
       const jiraMode = selected === 'jira' ? configuration.testManagement.provider : null;
       if (templates.state === 'CONFIGURED') feature('Work-item links', READY,
         Object.values(templates.links).every(template => template.urlTemplate === expected) ? 'literal reporter templates configured' : 'customized literal reporter templates configured');
+      else if (templates.state === 'UNREADABLE') feature('Work-item links', 'unresolved', 'Review the selected Playwright config manually.');
       else if (templates.state === 'UNRESOLVED') feature('Work-item links', 'unresolved', 'Dynamic reporter templates are preserved; scoped capture cannot copy them and uses raw IDs.');
       else feature('Work-item links', WAITING, jiraMode === 'zephyr-scale'
         ? `Configure reporter links.issue with ${expected}. For tests, preserve each native Zephyr case URL using allure.link; do not use Jira issue URLs for Zephyr case keys.`

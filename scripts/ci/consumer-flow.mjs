@@ -154,8 +154,10 @@ function migrateReleased(version, expected) {
     '.harness/knowledge/team.md': 'Team knowledge', '.env': '# private local settings',
   };
   write(root, {...consumer, 'package.json': JSON.stringify(pkg, null, 2) + '\n'});
+  // 3.1 shipped UiControls and DBActions, before the current filenames.
+  const historical = version === '3.1.0' ? ['src/utils/UiControls.ts', 'src/utils/DBActions.ts'] : [];
   const reporter = 'src/utils/AllureReport.ts', owned = [...Object.keys(consumer), 'playwright.config.ts',
-    'src/utils/ApiActions.ts', 'src/utils/UiActions.ts', reporter, 'src/config/reporting.ts',
+    'src/utils/ApiActions.ts', 'src/utils/UiActions.ts', ...historical, reporter, 'src/config/reporting.ts',
     '.harness/vendor/' + basename(legacy)];
   const watched = [...owned, 'package.json', 'package-lock.json', 'AGENTS.md', 'CLAUDE.md', '.harness/links.json'];
   const saved = fingerprint(root, watched), protectedFiles = fingerprint(root, owned);
@@ -168,8 +170,11 @@ function migrateReleased(version, expected) {
   assert.equal(result.status, 'DONE', stops(result));
   assert.deepEqual(result.migration, preview.migration);
   assert.equal(result.health.status, 'healthy');
+  for (const file of historical) assert(protectedFiles[file], 'Missing historical starter ' + file);
   for (const file of ['src/utils/ApiActions.ts', 'src/utils/UiActions.ts', reporter]) {
-    assert(result.preserved.includes(file));
+    const shipped = file !== 'src/utils/UiActions.ts' || version !== '3.1.0';
+    assert.equal(Boolean(protectedFiles[file]), shipped, version + ' original ' + file);
+    assert.equal(result.preserved.includes(file), shipped, version + ' preserved ' + file);
     const outcome = report => report.utilities.items.find(item => item.path === file).outcome;
     assert.equal(outcome(result), outcome(preview));
     if (version === '5.1.0') assert.equal(outcome(result), 'verified prior match', file);
@@ -178,6 +183,9 @@ function migrateReleased(version, expected) {
   assert.deepEqual(result.changed.slice().sort(), preview.changes.filter(file => !file.endsWith('ROOTS.md') && !file.startsWith('.harness/state/') && file !== '.harness/installation.json').sort());
   assert.equal(result.previousPackage, old); assert.equal(result.previousVersion, version);
   assert.equal(result.checksum, true);
+  const repeated = setup(root, target, ['--dry-run']);
+  assert.equal(repeated.status, 'PLANNED', stops(repeated));
+  assert.deepEqual(repeated.utilities, result.utilities, 'Same archive preview retains upgrade evidence');
   assert.deepEqual(fingerprint(root, owned), protectedFiles);
   assert.equal(readFileSync(join(root, 'hooks.log'), 'utf8'), 'AB');
   const updated = json('package.json');
@@ -293,6 +301,7 @@ flow('C1', 'An empty folder gets the harness and the starter', () => {
   assert(!existsSync(join(c1, name)), 'The downloaded archive stayed in the project folder.');
   const report = check(c1); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
   assert.equal(report.health.status, 'healthy');
+  assert(harness(c1, 'check').stdout.includes('itestflow-harness ' + manifest.version), 'Human check must identify the verified installation.');
   const cli = join(c1, 'node_modules/itestflow-harness/scripts/cli.mjs');
   for (const file of ['package.json', 'package-lock.json']) {
     const original = readFileSync(join(c1, file));
@@ -305,6 +314,20 @@ flow('C1', 'An empty folder gets the harness and the starter', () => {
       assert.doesNotMatch(broken.stdout + human.stdout, /broken-private-value/);
     } finally {writeFileSync(join(c1, file), original);}
   }
+  // Keep the pinned version and bin physically present, but break the native
+  // CLI's actual package.json export in this disposable installed fixture.
+  const nativeManifest = createRequire(cli).resolve('@playwright/cli/package.json');
+  const originalNative = readFileSync(nativeManifest);
+  try {
+    writeFileSync(nativeManifest, JSON.stringify({...JSON.parse(originalNative), exports: {}}));
+    const broken = run([cli, 'check', '--json'], c1);
+    assert.equal(broken.exitCode, 1);
+    assert.match(parse(broken).errors.join(' '), /@playwright\/cli/);
+    const incomplete = run([cli, 'setup', '--skip-browsers'], c1);
+    assert.equal(incomplete.exitCode, 1);
+    assert.match(incomplete.stdout, /setup is incomplete/);
+    assert.doesNotMatch(incomplete.stdout, /is set up/);
+  } finally {writeFileSync(nativeManifest, originalNative);}
   const early = run([cli, 'setup', '--environment', '--json'], c1);
   assert.equal(early.exitCode, 1); assert.equal(parse(early).status, 'FAILED');
   assert.equal(report.utilities.totals['current match'], report.utilities.items.length);

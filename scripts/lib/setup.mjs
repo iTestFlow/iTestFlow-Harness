@@ -8,7 +8,7 @@ import {archiveManifest, sha256, integrity} from './archive.mjs';
 import {npmPath} from './npm.mjs';
 import {startJournal, openJournal, latestJournal, restoreJournal} from './setup-journal.mjs';
 import {nativeCliInstallation} from './browser/native-cli.mjs';
-import {STARTER_FILES, STARTER_DEPENDENCIES, upgradeActions, compareStarter, starterEvidence, consumerCopies} from './assessment.mjs';
+import {history, STARTER_FILES, STARTER_DEPENDENCIES, upgradeActions, compareStarter, starterEvidence, consumerCopies} from './assessment.mjs';
 import {runCheck, migrationNotes} from './check.mjs';
 
 // Let check report malformed installed metadata through its normal JSON path.
@@ -229,6 +229,9 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     const target = starterEvidence();
     if (identicalArchive(prior, VERSION)) target.values = comparison.get(CURRENT).values;
     else if (!starter) archiveManifest(file, undefined, target.collect);
+    const previous = comparison.get(previousPackage)?.values;
+    const earlier = previousPackage ? history(projectRoot, {name: previousPackage, version: previousVersion,
+      integrity: lock.packages['node_modules/' + previousPackage].integrity, values: previous}) : {};
     const managed = identicalArchive(prior, VERSION) ? [] : files;
     if (!managed.length && hook !== manifest.scripts?.postinstall) managed.push('package.json');
     const changes = [...managed, ...plan.changes.map(change => change.file)];
@@ -238,7 +241,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     return {status: 'PLANNED', version: VERSION, previousPackage, previousVersion, migration, archive: file, checksum, warnings,
       considered: files, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports, starter,
       preserved: Object.keys(copies).filter(path => copies[path]),
-      utilities: starter ? undefined : compareStarter(projectRoot, manifest, lock, target.values, comparison.get(previousPackage)?.values, [], copies),
+      utilities: starter ? undefined : compareStarter(projectRoot, manifest, lock, target.values, identicalArchive(prior, VERSION) ? earlier.values : previous, earlier.seeded, copies),
       upgradeActions: upgradeActions(previousVersion, VERSION, join(packageRoot, 'CHANGELOG.md'))};
   }
   const roots = consumerRoots(projectRoot, packageRoot);

@@ -3,7 +3,8 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {join, relative} from 'node:path';
 import {packageRoot as runningPackage} from './consumer-paths.mjs';
-import {archiveManifest, integrity} from './archive.mjs';
+import {nativeCliInstallation} from './browser/native-cli.mjs';
+import {archiveManifest, integrity, sha256} from './archive.mjs';
 import {within, realFuture} from './skill-roots.mjs';
 import {DISCOVERY_DIRS, INSTRUCTION_BLOCK, rootsPointer, redirectText} from './adoption.mjs';
 
@@ -32,7 +33,8 @@ export function starterEvidence() {
     if (file === 'package-lock.json') {
       try {
         const lock = JSON.parse(bytes).packages;
-        for (const dep of STARTER_DEPENDENCIES) if (lock['node_modules/' + dep]?.version)
+        const direct = {...lock['']?.dependencies, ...lock['']?.devDependencies};
+        for (const dep of STARTER_DEPENDENCIES) if (direct[dep] && lock['node_modules/' + dep]?.version)
           values.set(dep, lock['node_modules/' + dep].version);
       } catch { /* No version evidence. */ }
     }
@@ -53,21 +55,31 @@ export function consumerCopies(root) {
 
 export function compareStarter(root, manifest, lock, target, prior, seeded = [], copies = consumerCopies(root)) {
   const known = file => copies[file] && [target.get(file), prior?.get(file)].includes(copies[file].normalized);
-  const applicable = seeded.length || STARTER_FILES.some(file => file.startsWith('src/utils/') && known(file));
+  // An isolated helper does not establish ownership of the rest of a framework.
+  const applicable = seeded.length || STARTER_FILES.filter(file => file.startsWith('src/utils/') && known(file)).length >= 2;
   const items = [], totals = {};
   for (const file of [...STARTER_FILES, ...STARTER_DEPENDENCIES]) {
     const dep = !STARTER_FILES.includes(file), current = target.get(file), previous = prior?.get(file);
     const spec = manifest.devDependencies?.[file] ?? manifest.dependencies?.[file];
-    const actual = dep ? spec && lock?.packages?.['node_modules/' + file]?.version : copies[file]?.normalized;
-    const missing = dep ? spec === undefined : !Object.hasOwn(copies, file);
+    const installedLock = dep ? lock?.packages?.['node_modules/' + file]?.version : undefined;
+    let actual = copies[file]?.normalized, missing = !Object.hasOwn(copies, file);
+    if (dep) {
+      missing = spec === undefined;
+      if (applicable && spec) try {
+        const path = reviewPath(root, 'node_modules/' + file + '/package.json');
+        missing = !path;
+        const pkg = path && json(path);
+        if (pkg?.name === file && pkg.version === installedLock) actual = pkg.version;
+      } catch { /* An unsafe or unreadable package is unverified. */ }
+    }
     let outcome = 'unknown/insufficient evidence';
-    if (!applicable && (missing || dep || (!file.startsWith('src/utils/') && actual && actual !== current))) outcome = 'unrelated framework';
+    if (!applicable && !known(file) && copies[file] !== null) outcome = 'unrelated framework';
     else if (current && actual === current) outcome = 'current match';
     else if (current && previous && actual === previous) outcome = 'verified prior match';
     else if (current && actual) outcome = 'customized/different';
     else if (missing && seeded.includes(file)) outcome = 'previously required but missing';
     else if (missing && !dep && prior?.get('playwright.config.ts') && !previous && current) outcome = 'newly available';
-    items.push({path: dep ? 'package.json#' + file : file, outcome, ...(dep ? {current, previous, installedLock: actual} : {})});
+    items.push({path: dep ? 'package.json#' + file : file, outcome, ...(dep ? {current, previous, installedLock, resolved: actual} : {})});
     totals[outcome] = (totals[outcome] ?? 0) + 1;
   }
   return {items, totals};
@@ -77,10 +89,13 @@ export function compareStarter(root, manifest, lock, target, prior, seeded = [],
 // and bind the completed run to the active target bytes. Never open a writable journal.
 export function history(root, target, pending) {
   const base = '.harness/state/setup', result = {seeded: []};
+  let runs, expected = {name, ...target};
   try {
     const path = reviewPath(root, base);
-    const runs = path ? readdirSync(path).filter(run => /^[0-9TZ-]+-[a-f0-9]{8}$/.test(run)).sort().reverse() : [];
-    for (const run of runs) {
+    runs = path ? readdirSync(path).filter(run => /^[0-9TZ-]+-[a-f0-9]{8}$/.test(run)).sort().reverse() : [];
+  } catch {return result;}
+  for (const run of runs) {
+    try {
       const dir = base + '/' + run;
       const journal = json(required(root, dir + '/journal.json'));
       if (journal.run !== run || journal.version !== 1 || journal.restored || journal.npmPhase) continue;
@@ -89,17 +104,35 @@ export function history(root, target, pending) {
       if (!active && !reviewPath(root, dir + '/result.json')) continue;
       const receipt = active ? undefined : json(required(root, dir + '/result.json'));
       if (!active && (receipt.status !== 'DONE' || receipt.journal !== run || receipt.version !== journal.newVersion)) continue;
+      if (journal.newVersion !== expected.version) continue;
+      // Prefer an exact archive digest. Legacy starter journals predate
+      // checkpoints, so require the verified predecessor, vendor and lock
+      // entries and a completed receipt corroborating the seeded paths.
+      if (!active) {
+        if (receipt.health?.integrity) {
+          if (receipt.health.integrity !== expected.integrity || receipt.health.name && receipt.health.name !== expected.name) continue;
+        } else {
+          const vendor = '.harness/vendor/' + expected.name + '-' + expected.version + '.tgz';
+          const entry = journal.entries.find(e => e.kind === 'file' && e.path === vendor);
+          if (!entry) continue;
+          if (entry.after) {
+            if (entry.after !== sha256(expected.archive ?? required(root, vendor))) continue;
+          } else if (expected.name !== 'playwright-pom-harness' || !journal.starter || !Array.isArray(receipt.starter) ||
+              !journal.entries.some(e => e.path === 'package-lock.json' && e.kind === 'file')) continue;
+        }
+      }
       if (journal.starter) {
-        result.seeded = journal.entries.filter(e => e.kind === 'file' && !e.existed && STARTER_FILES.includes(e.path)).map(e => e.path);
+        const seeded = journal.entries.filter(e => e.kind === 'file' && !e.existed && STARTER_FILES.includes(e.path)
+          && expected.values?.has(e.path) && (active || receipt.starter?.includes(e.path))).map(e => e.path);
+        if (!seeded.length) continue;
+        result.seeded = [...seeded, ...STARTER_DEPENDENCIES.filter(dep => expected.values?.has(dep))];
         break;
       }
-      if (result.previous) continue;
-      if (journal.newVersion !== target.version || (!active && receipt.health?.integrity !== target.integrity)) break;
       const old = journal.prior?.[0];
       if (!old || ![name, 'playwright-pom-harness'].includes(old.name) || !/^\d+\.\d+\.\d+$/.test(old.version)
           || old.version !== journal.previousVersion || old.name !== journal.previousPackage
-          || (old.name === name && compare(old.version, target.version) >= 0)
-          || old.archive !== '.harness/vendor/' + old.name + '-' + old.version + '.tgz') break;
+          || (old.name === expected.name && compare(old.version, expected.version) >= 0)
+          || old.archive !== '.harness/vendor/' + old.name + '-' + old.version + '.tgz') continue;
       const backup = entry => {
         if (!/^\d+$/.test(entry?.blob)) throw new Error('Missing snapshot');
         return required(root, dir + '/blobs/' + entry.blob);
@@ -109,19 +142,23 @@ export function history(root, target, pending) {
       const moved = journal.entries.find(e => e.kind === 'moved' && e.path === old.archive);
       const archive = moved ? backup(moved) : required(root, old.archive);
       if (entry.version !== old.version || entry.resolved !== 'file:' + old.archive || entry.integrity !== integrity(archive)
-          || lock[''].devDependencies?.[old.name] !== entry.resolved || before('package.json').devDependencies?.[old.name] !== entry.resolved) break;
+          || lock[''].devDependencies?.[old.name] !== entry.resolved || before('package.json').devDependencies?.[old.name] !== entry.resolved) continue;
       const evidence = starterEvidence(), pkg = archiveManifest(archive, undefined, evidence.collect);
-      if (pkg.name !== old.name || pkg.version !== old.version) break;
-      result.previous = {name: old.name, version: old.version, run};
-      result.values = evidence.values;
-    }
-  } catch { /* Unavailable history cannot establish an upgrade. */ }
+      if (pkg.name !== old.name || pkg.version !== old.version) continue;
+      if (!result.previous) {
+        result.previous = {name: old.name, version: old.version, run};
+        result.values = evidence.values;
+      }
+      expected = {name: old.name, version: old.version, integrity: entry.integrity, archive, values: evidence.values};
+    } catch { /* A damaged or unrelated record cannot mask an earlier valid run. */ }
+  }
   return result;
 }
 
 export function installation(roots, manifest, lock, archive, errors, pending, copies) {
   const {projectRoot: root, packageRoot: pkg} = roots;
   const skills = new Set(), starter = starterEvidence(), target = {name};
+  let native, pluginReady = false;
   const entry = lock?.packages?.[location], spec = manifest.devDependencies?.[name];
   try {
     if (!archive) throw new Error();
@@ -130,7 +167,8 @@ export function installation(roots, manifest, lock, archive, errors, pending, co
         || archive !== '.harness/vendor/' + name + '-' + installed.version + '.tgz' || spec !== 'file:' + archive
         || entry?.version !== installed.version || entry.resolved !== spec || lock.packages['']?.devDependencies?.[name] !== spec
         || [manifest, lock.packages['']].some(item => ['dependencies', 'optionalDependencies', 'peerDependencies'].some(key => item[key]?.[name]))
-        || lock.packages['node_modules/playwright-pom-harness'] || ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(key => manifest[key]?.['playwright-pom-harness'])
+        || lock.packages['node_modules/playwright-pom-harness'] || [manifest, lock.packages['']].some(item =>
+          ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(key => item[key]?.['playwright-pom-harness']))
         || !entry.integrity || entry.integrity !== integrity(file)) throw new Error();
     const packed = archiveManifest(file, skills, starter.collect);
     if (packed.name !== name || packed.version !== installed.version || !skills.size
@@ -144,10 +182,20 @@ export function installation(roots, manifest, lock, archive, errors, pending, co
         const path = reviewPath(root, nested + '/package.json') ? nested : local;
         const actual = json(required(root, path + '/package.json'));
         if (actual.name !== dep || actual.version !== version || lock.packages[path]?.version !== version) throw new Error();
-        if (dep === '@playwright/cli') required(root, path + '/playwright-cli.js');
-        else if (!within(join(root, path), realpathSync(resolver.resolve(dep)))) throw new Error();
+        if (dep === '@playwright/cli') {
+          const resolved = nativeCliInstallation(pkg);
+          if (actual.bin?.['playwright-cli'] !== 'playwright-cli.js' ||
+              relative(resolved.executable, required(root, path + '/playwright-cli.js'))) throw new Error();
+          native = resolved;
+        } else if (!within(join(root, path), realpathSync(resolver.resolve(dep)))) throw new Error();
       } catch {errors.push('Harness runtime cannot resolve ' + dep + ' ' + version + ' from its installation. Run npm ci.');}
     }
+    try {
+      const plugin = json(required(pkg, '.claude-plugin/plugin.json'));
+      pluginReady = plugin.name === name && plugin.version === packed.version &&
+        Array.isArray(plugin.skills) && plugin.skills.length === 1 && plugin.skills[0] === './.agents/skills/';
+    } catch { /* Missing or invalid plugin metadata. */ }
+    if (!pluginReady) errors.push('Invalid installed .claude-plugin/plugin.json. Restore the canonical skill catalog with npm ci.');
     for (const file of ['scripts/cli.mjs', 'scripts/postinstall.mjs', 'scripts/managed-digests.json',
       'scripts/legacy-skill-hashes.json', 'scripts/redirect-skill-hashes.json', 'CHANGELOG.md', '.agents/skills/ROOTS.md']) {
       try {required(pkg, file);} catch {errors.push('Missing installed ' + file + '. Run npm ci.');}
@@ -156,9 +204,9 @@ export function installation(roots, manifest, lock, archive, errors, pending, co
     errors.push('Verify the installed itestflow-harness, package.json, package-lock.json and matching vendor archive. Restore matching files and run npm ci.');
     skills.clear(); starter.values.clear();
   }
-  const prior = target.integrity ? history(root, target, pending) : {};
+  const prior = target.integrity ? history(root, {...target, values: starter.values}, pending) : {};
   const utilities = compareStarter(root, manifest, lock, starter.values, prior.values, prior.seeded, copies);
-  return {target, skills, prior, utilities};
+  return {target, skills, prior, utilities, pluginReady, native};
 }
 
 export function instructions(roots) {
@@ -177,7 +225,14 @@ export function instructions(roots) {
 }
 
 export function missingRegistrations(roots, skills, links) {
-  const missing = [], exceptions = [];
+  const missing = [], exceptions = [], unexpected = [];
+  try {
+    const catalog = reviewPath(roots.packageRoot, '.agents/skills');
+    for (const item of readdirSync(catalog, {withFileTypes: true})) {
+      if (skills.has(item.name)) continue;
+      if (item.isSymbolicLink() || item.isDirectory() && reviewPath(catalog, item.name + '/SKILL.md')) unexpected.push(item.name);
+    }
+  } catch {unexpected.push('unreadable catalog');}
   for (const skill of skills) for (const dir of DISCOVERY_DIRS) {
     const rel = dir + '/' + skill;
     try {
@@ -194,7 +249,7 @@ export function missingRegistrations(roots, skills, links) {
     } catch { /* Missing, linked or uninspectable. */ }
     missing.push(rel);
   }
-  return {missing, exceptions};
+  return {missing, exceptions, unexpected};
 }
 
 

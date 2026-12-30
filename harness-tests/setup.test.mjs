@@ -41,6 +41,8 @@ test('starter comparisons use known copies, introduction and prior requirements 
  }
  const outcomes=(prior,seeded)=>Object.fromEntries(compareStarter(root,{},{},current.values,prior,seeded).items.map(item=>[item.path,item.outcome]));
  assert.equal(outcomes()[api],'unrelated framework');
+ put(root,api,'independent');assert.equal(outcomes()[api],'unrelated framework');
+ put(root,'src/utils/Expects.ts','new\r\n');assert.equal(outcomes()[api],'unrelated framework');
  for(const path of earlier)put(root,path,'old\r\n');
  put(root,'playwright.config.ts',"throw new Error('never run this config')");
  put(root,'src/utils/Expects.ts','new\r\n');
@@ -50,13 +52,40 @@ test('starter comparisons use known copies, introduction and prior requirements 
  assert.equal(actual['src/utils/Evidence.ts'],'newly available');
  assert.equal(actual['src/utils/Logger.ts'],'previously required but missing');
  assert.equal(actual['playwright.config.ts'],'customized/different');
+ put(root,'src/utils/UiActions.ts','new\n');
  assert.equal(outcomes()['src/utils/Evidence.ts'],'unknown/insufficient evidence');
  assert.equal(outcomes()[api],'customized/different');
  put(root,api,'x'.repeat(1024*1024+1));assert.equal(outcomes(previous.values)[api],'unknown/insufficient evidence');
 });
 
+test('starter dependencies require matching installed metadata, separate from independent consumer versions',t=>{
+ const root=project(t), dep='playwright', path='node_modules/'+dep, manifest={dependencies:{playwright:'1.63.0'}};
+ const target=new Map([[dep,'1.66.1']]),lock={packages:{[path]:{version:'1.66.1'}}};
+ const outcome=()=>compareStarter(root,manifest,lock,target,undefined,[dep]).items.find(x=>x.path==='package.json#playwright').outcome;
+ assert.equal(outcome(),'previously required but missing');
+ put(root,path+'/package.json',JSON.stringify({name:dep,version:'1.63.0'}));
+ assert.equal(outcome(),'unknown/insufficient evidence');
+ lock.packages[path].version='1.63.0';assert.equal(outcome(),'customized/different');
+ delete manifest.dependencies.playwright;assert.equal(outcome(),'previously required but missing');
+});
+
+test('legacy starter proof binds a matching journal and receipt to direct starter dependencies only',t=>{
+ const root=project(t),name='playwright-pom-harness',version='5.1.0',file='src/utils/ApiActions.ts';
+ const evidence=starterEvidence();
+ evidence.collect(file,Buffer.from('api'));
+ evidence.collect('package-lock.json',Buffer.from(JSON.stringify({packages:{'':{devDependencies:{playwright:'1.63.0'}},
+   'node_modules/playwright':{version:'1.63.0'},'node_modules/pngjs':{version:'7.0.0'}}})));
+ const target={name,version,values:evidence.values,integrity:'verified-legacy'};
+ const journal=startJournal(consumerRoots(root,packageRoot),{newVersion:version,starter:true});
+ journal.file(file,null);journal.file('package-lock.json',null);journal.file('.harness/vendor/'+name+'-'+version+'.tgz',null);
+ put(root,'.harness/state/setup/'+journal.run+'/result.json',JSON.stringify({journal:journal.run,status:'DONE',version,starter:[file]}));
+ assert.deepEqual(history(root,target).seeded,[file,'playwright']);
+ assert.deepEqual(history(root,{...target,name:'itestflow-harness'}).seeded,[]);
+});
+
 test('installed assessment distinguishes runtime integrity from archive-backed skill coverage and edited instructions',t=>{
- const root=project(t),name='itestflow-harness',location='node_modules/'+name,installed=installedFixture(root);
+ const root=project(t),name='itestflow-harness',location='node_modules/'+name,installed=join(root,location);
+ for(const file of ['VERSION','CHANGELOG.md','scripts/managed-digests.json','scripts/legacy-skill-hashes.json','scripts/redirect-skill-hashes.json','.agents/skills/ROOTS.md','.agents/skills/test-data/SKILL.md','.claude-plugin/plugin.json'])put(installed,file,readFileSync(join(packageRoot,file)));
  const path='.harness/vendor/'+archiveName,spec='file:'+path,dep='node_modules/synthetic-runtime';
  const pkg={name,version:VERSION,bin:{[name]:'scripts/cli.mjs'},dependencies:{'synthetic-runtime':'1.0.0'}};
  const file=archive(join(root,path),pkg,{'.agents/skills/test-data/SKILL.md':'expected'});
@@ -76,6 +105,17 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  register([]);assert.equal(readiness('skills'),'unavailable');
  for(const link of links)createSkillLink(join(installed,links[0]),join(root,link));
  register(links);assert.equal(readiness('skills'),'ready');
+ const plugin='.claude-plugin/plugin.json',metadata=JSON.parse(readFileSync(join(packageRoot,plugin)));
+ for(const change of [{name:'wrong'},{version:'0.0.0'},{skills:['./wrong/']}]){
+  put(installed,plugin,JSON.stringify({...metadata,...change}));
+  assert.equal(check().health.status,'broken');assert.equal(readiness('skills'),'unavailable');
+ }
+ put(installed,plugin,JSON.stringify(metadata));
+ lock.packages['']={devDependencies:{...manifest.devDependencies,'playwright-pom-harness':'stale'}};save();
+ assert.equal(check().health.status,'broken');lock.packages['']=manifest;save();
+ put(installed,'.agents/skills/unexpected/SKILL.md','unexpected');
+ assert.deepEqual(check().registration.unexpected,['unexpected']);assert.equal(readiness('skills'),'unavailable');
+ rmSync(join(installed,'.agents/skills/unexpected/SKILL.md'));assert.equal(readiness('skills'),'ready');
  register(links.slice(1));assert.equal(readiness('skills'),'unavailable');
  rmSync(join(installed,links[0],'SKILL.md'));register([]);
  const result=check();assert.deepEqual(result.registration.missing,links);assert.equal(result.health.status,'healthy');
@@ -109,6 +149,15 @@ test('reassessment binds successful upgrade to both archives, skips repairs and 
  assert.equal(history(root,{...target,integrity:'other'}).previous,undefined);
  startJournal(roots,{previousPackage:name,previousVersion:VERSION,newVersion:VERSION});
  assert.equal(previous().version,version);
+ // A committed rollback to this version can leave later, unrelated runs on disk.
+ const later='.harness/state/setup/2999-01-01T00-00-00-000Z-';
+ put(root,later+'aaaaaaa1/journal.json','{invalid');
+ for(const [id,newVersion] of [['aaaaaaa2','99.0.0'],['aaaaaaa3',VERSION]]){
+  const run=(later+id).split('/').pop();
+  put(root,later+id+'/journal.json',JSON.stringify({version:1,run,newVersion,starter:true,entries:[{kind:'file',path:'src/utils/Logger.ts',existed:false}]}));
+  put(root,later+id+'/result.json',JSON.stringify({status:'DONE',journal:run,version:newVersion,starter:['src/utils/Logger.ts'],health:{integrity:'unrelated'}}));
+ }
+ assert.equal(previous().version,version);assert.deepEqual(history(root,target).seeded,[]);
  const before=readFileSync(join(root,directory,'journal.json'),'utf8');
  assert(history(root,target).values.has('src/utils/ApiActions.ts'));
  assert.equal(readFileSync(join(root,directory,'journal.json'),'utf8'),before);

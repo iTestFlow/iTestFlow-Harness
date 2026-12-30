@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
+import {symlinkSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, dirname, relative, isAbsolute} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -100,6 +100,10 @@ test('an unadopted project reports what is missing without failing',t=>{
 test('work-item link readiness reuses coordinates without requiring credentials or changing Azure DevOps readiness', t => {
  const root=project(t);
  put(root,'.harness/integrations.json',JSON.stringify({version:1,ado:{organizationUrl:'https://dev.azure.com/example-org',project:'Example Project',credentialRef:'SYN_LINK_PAT'}}));
+ const external=project(t);
+ symlinkSync(external,join(root,'playwright.config.js'),process.platform==='win32'?'junction':'dir');
+ assert.equal(status(check(root),'Work-item links').status,'unresolved');assert.deepEqual(check(root).errors,[]);
+ put(root,'playwright.config.ts','export default {}');
  const ado=status(check(root),'Azure DevOps');
  assert.equal(status(check(root),'Work-item links').status,WAITING);
  assert.match(status(check(root),'Work-item links').detail,/Example%20Project/);
