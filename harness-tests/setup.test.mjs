@@ -25,7 +25,7 @@ function put(root,path,text){const file=join(root,path);mkdirSync(dirname(file),
 /** Minimal npm JSON entries in a gzipped ustar stream; no files are extracted. */
 function archive(file,manifest={name:'itestflow-harness',version:VERSION},files={}) {
  const entries=Object.entries({'package.json':manifest,...files}).flatMap(([name,value])=>{
-  const body=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(512);
+  const body=Buffer.isBuffer(value)?value:Buffer.from(JSON.stringify(value)),header=Buffer.alloc(512);
   header.write(`package/${name}`,0);header.write('0000644\0',100);header.write(`${body.length.toString(8).padStart(11,'0')}\0`,124);header.write('ustar\0',257);
   return [header,body,Buffer.alloc((512-body.length%512)%512)];
  });
@@ -93,7 +93,7 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  for(const file of ['VERSION','CHANGELOG.md','scripts/managed-digests.json','scripts/legacy-skill-hashes.json','scripts/redirect-skill-hashes.json','.agents/skills/ROOTS.md','.agents/skills/test-data/SKILL.md','.claude-plugin/plugin.json'])put(installed,file,readFileSync(join(packageRoot,file)));
  const path='.harness/vendor/'+archiveName,spec='file:'+path,dep='node_modules/synthetic-runtime';
  const pkg={name,version:VERSION,bin:{[name]:'scripts/cli.mjs'},dependencies:{'synthetic-runtime':'1.0.0'}};
- const file=archive(join(root,path),pkg,{'.agents/skills/test-data/SKILL.md':'expected'});
+ const file=archive(join(root,path),pkg,{'.agents/skills/test-data/SKILL.md':'expected','examples/playwright.config.ts':readFileSync(join(packageRoot,'examples/playwright.config.ts'))});
  const manifest={devDependencies:{[name]:spec}},entry={version:VERSION,resolved:spec,integrity:integrity(file)};
  const lock={packages:{'':manifest,[location]:entry,[dep]:{version:'2.0.0'},[location+'/'+dep]:{version:'1.0.0'}}};
  const save=()=>put(root,'package-lock.json',JSON.stringify(lock));
@@ -102,7 +102,20 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  for(const [base,version] of [[root,'2.0.0'],[installed,'1.0.0']]){
   put(base,dep+'/package.json',JSON.stringify({name:'synthetic-runtime',version}));put(base,dep+'/index.js','throw Error("never execute")');
  }
- const check=()=>runCheck({projectRoot:root,packageRoot:installed});
+ const check=()=>runCheck({projectRoot:root,packageRoot:installed,reassess:true});
+ for(const [dep,version] of Object.entries({allure:'3.19.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'})){
+  manifest.devDependencies[dep]=version;lock.packages['node_modules/'+dep]={version};
+  put(root,'node_modules/'+dep+'/package.json',JSON.stringify({name:dep,version}));
+ }
+ put(root,'package.json',JSON.stringify(manifest));save();
+ const reporter=()=>check().features.find(item=>item.name==='Allure reporting');
+ put(root,'playwright.config.ts',readFileSync(join(packageRoot,'examples/playwright.config.ts')));
+ assert.equal(reporter().status,'unavailable');assert.match(reporter().detail,/AllureReport/);
+ put(root,'playwright.config.ts','throw Error("independent config")');assert.equal(reporter().status,'ready');
+ put(root,'playwright.config.ts',readFileSync(join(packageRoot,'examples/playwright.config.ts')));
+ put(root,'src/utils/AllureReport.ts',readFileSync(join(packageRoot,'examples/src/utils/AllureReport.ts')));
+ assert.equal(reporter().status,'ready');
+
  const readiness=(prefix)=>check().features.find(item=>item.name.startsWith(prefix))?.status;
  const links=['.agents/skills/test-data','.claude/skills/test-data'];
  const register=paths=>put(root,'.harness/links.json',JSON.stringify({version:1,links:paths}));
@@ -942,10 +955,13 @@ test('installed preview shares managed hook and tracking changes without writing
  const root=project(t);archive(join(root,archiveName));assert.equal(setup(root).status,'DONE');
  const path=join(root,'package.json'),manifest=JSON.parse(readFileSync(path));
  rmSync(join(root,'.gitattributes'));
- for(const current of [undefined,'node custom.js',POSTINSTALL,'node a && '+POSTINSTALL+' && node b',POSTINSTALL+' && '+POSTINSTALL]){
+ const invalid=[POSTINSTALL+' && '+POSTINSTALL,'echo '+POSTINSTALL,POSTINSTALL+' && ', 'echo "import(\'itestflow-harness/scripts/postinstall.mjs\')"'];
+ for(const current of [undefined,'node custom.js',POSTINSTALL,'node a && '+POSTINSTALL+' && node b',...invalid]){
   manifest.scripts.postinstall=current;const bytes=JSON.stringify(manifest);put(root,'package.json',bytes);
   const result=planInstalled({projectRoot:root,packageRoot});
-  if(current===POSTINSTALL+' && '+POSTINSTALL)assert.equal(result.status,'STOPPED');
+  const notes=runCheck({projectRoot:root,packageRoot,installed:true}).notes.join(' ');
+  assert.equal(/postinstall/.test(notes),invalid.includes(current)||!current?.includes(POSTINSTALL));
+  if(invalid.includes(current))assert.equal(result.status,'STOPPED');
   else assert.deepEqual(result.changes,[...(!current?.includes(POSTINSTALL)?['package.json']:[]),'.gitattributes']);
   assert.equal(readFileSync(path,'utf8'),bytes);assert(!existsSync(join(root,'.gitattributes')));
  }

@@ -190,6 +190,7 @@ function migrateReleased(version, expected) {
   assert.equal(result.checksum, true);
   const repeated = setup(root, target, ['--dry-run']);
   assert.equal(repeated.status, 'PLANNED', stops(repeated));
+  assert.equal(preview.plannedRetirement, undefined); assert.equal(result.retiredArchive, undefined);
   assert.deepEqual(repeated.utilities, result.utilities, 'Same archive preview retains upgrade evidence');
   assert.deepEqual(fingerprint(root, owned), protectedFiles);
   assert.equal(readFileSync(join(root, 'hooks.log'), 'utf8'), 'AB');
@@ -426,12 +427,34 @@ flow('F3', 'check flags a pipeline that runs Playwright tests without installing
 });
 flow('C6', 'An update to the next archive replaces the vendored archive and keeps the project', () => {
   assert(existsSync(join(c1, '.harness/links.json')), 'Needs C1.'); next = nextArchive();
-  const result = setup(c1, download(c1, next.file)); assert.equal(result.status, 'DONE', stops(result));
+  const old = '.harness/vendor/' + basename(archive), target = download(c1, next.file);
+  const plan = setup(c1, target, ['--dry-run']);
+  assert.equal(plan.status, 'PLANNED', stops(plan)); assert.equal(plan.plannedRetirement, old);
+  assert.equal(hash(readFileSync(join(c1, old))), hash(readFileSync(archive)));
+  const result = setup(c1, target); assert.equal(result.status, 'DONE', stops(result));
+  assert.equal(result.retiredArchive, old); assert(!existsSync(join(c1, old)));
   assert.equal(result.previousVersion, manifest.version); assert.equal(result.version, next.version);
   assert.deepEqual(readdirSync(join(c1, '.harness/vendor')), [basename(next.file)]);
   assert.equal(JSON.parse(readFileSync(join(c1, 'package-lock.json'), 'utf8')).packages['node_modules/itestflow-harness'].version, next.version);
   const report = check(c1); assert.equal(report.exit, 0, report.errors.join(' ')); noDrift(report);
   const revisit = () => parse(harness(c1, 'check', '--reassess', '--json'));
+  assert.equal(revisit().previous.version, manifest.version);
+  const config = join(c1, '.harness/project.json'), saved = readFileSync(config);
+  try {
+    writeFileSync(config, '{}');
+    const invalid = harness(c1, 'check', '--reassess', '--json'), report = parse(invalid);
+    assert.equal(invalid.exitCode, 1); assert.equal(report.previous.version, manifest.version);
+    assert.deepEqual(report.upgradeActions, []); assert(report.notes.some(note => note.includes('withheld')));
+  } finally {writeFileSync(config, saved);}
+  const orphan = join(c1, 'node_modules/.bin/pom-harness.cmd');
+  writeFileSync(orphan, 'stale', {flag: 'wx'});
+  try {assert.equal(revisit().previous, undefined);} finally {rmSync(orphan);}
+  const managed = ['package.json', 'package-lock.json', '.harness/vendor/' + basename(next.file)];
+  const before = fingerprint(c1, managed);
+  const repeat = setup(c1, download(c1, next.file));
+  assert.equal(repeat.status, 'DONE', stops(repeat)); assert.equal(repeat.retiredArchive, undefined);
+  assert.deepEqual(repeat.upgradeActions, []); assert.deepEqual(fingerprint(c1, managed), before);
+  assert(!repeat.changed.some(path => managed.includes(path)), 'Repeat must report only observed changes');
   assert.equal(revisit().previous.version, manifest.version);
   assert.deepEqual(parse(harness(c1, 'setup', '--json')).upgradeActions, []);
   assert.equal(revisit().previous.version, manifest.version);

@@ -2,7 +2,7 @@ import {existsSync, readFileSync, writeFileSync, mkdirSync, copyFileSync, readdi
 import {join, dirname, basename, resolve, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {packageRoot as runningPackage, consumerRoots, consumerPath, setupPath} from './consumer-paths.mjs';
-import {adoptProject, AdoptionConflict, LINKS_FILE, DISCOVERY_DIRS, isPointer, rootsPointer} from './adoption.mjs';
+import {managedHook, POSTINSTALL, oldHook, adoptProject, AdoptionConflict, LINKS_FILE, DISCOVERY_DIRS, isPointer, rootsPointer} from './adoption.mjs';
 import {discoveryEntry, harnessSkillTarget, createSkillLink, removeSkillLink} from './skill-roots.mjs';
 import {archiveManifest, sha256, integrity} from './archive.mjs';
 import {npmPath} from './npm.mjs';
@@ -24,8 +24,7 @@ const readJsonFile = file => {
 // Git-ignored files each machine writes for itself; the summary lists only what the user reviews and commits.
 const machineLocal = file => ['.harness/state/', '.harness/runs/', '.harness/knowledge-candidates/'].some(prefix => file.startsWith(prefix))
   || file === '.harness/installation.json' || DISCOVERY_DIRS.some(dir => file === `${dir}/ROOTS.md`);
-// Restores links after npm install; it never fails the install, and does nothing without the harness.
-export const POSTINSTALL = `node -e "import('itestflow-harness/scripts/postinstall.mjs').catch(()=>{})"`;
+export {POSTINSTALL};
 
 /** Runs the npm that launched us (or Node's bundled npm) without a shell; never npm.cmd. */
 export const defaultNpm = cwd => args => {
@@ -103,21 +102,9 @@ function starterDependencies(packageRoot, projectRoot) {
 const npmName = folder => basename(folder).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[._-]+|[-.]+$/g, '').slice(0, 214) || 'playwright-tests';
 
 const LEGACY = 'playwright-pom-harness', CURRENT = 'itestflow-harness';
-const oldHook = POSTINSTALL.replace(CURRENT, LEGACY);
-
-// Accept the exact setup-owned command alone or in a simple && chain. Never
-// reinterpret a quoted, wrapped, conditional or otherwise customized command.
-function managedHook(current = '', legacy = false) {
-  const segments = current.split(/(\s*&&\s*)/);
-  const hooks = segments.filter(part => part === oldHook || part === POSTINSTALL);
-  const ambiguous = segments.some((part, index) => !(index % 2) && (!part.trim()
-    || (part.match(/"/g) ?? []).length % 2 || (part.match(/'/g) ?? []).length % 2 || /[\r\n]/.test(part)));
-  if (hooks.length > 1 || (hooks.includes(oldHook) && !legacy)
-      || segments.some(part => part !== POSTINSTALL && part !== oldHook && /(?:playwright-pom|itestflow)-harness\/scripts\/postinstall|\bpom-harness\b/.test(part))
-      || (hooks.length && ambiguous)) {
-    throw new Error('Review package.json scripts.postinstall. Keep one standalone managed command and separate custom hooks before retrying.');
-  }
-  return hooks.length ? current.replace(oldHook, POSTINSTALL) : current ? POSTINSTALL + ' && ' + current : POSTINSTALL;
+function retiringArchive(prior, vendored) {
+  const old = prior?.find(item => item.name === CURRENT);
+  if (old && old.archive === '.harness/vendor/itestflow-harness-' + old.version + '.tgz' && old.archive !== vendored) return old.archive;
 }
 
 function identicalArchive(prior, version) {
@@ -232,6 +219,7 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     const previous = comparison.get(previousPackage)?.values;
     const earlier = previousPackage ? history(projectRoot, {name: previousPackage, version: previousVersion,
       integrity: lock.packages['node_modules/' + previousPackage].integrity, values: previous}) : {};
+    const retirement = retiringArchive(prior, vendored);
     const managed = identicalArchive(prior, VERSION) ? [] : files;
     if (!managed.length && hook !== manifest.scripts?.postinstall) managed.push('package.json');
     const changes = [...managed, ...plan.changes.map(change => change.file)];
@@ -240,10 +228,10 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     if (appendLine(consumerRoots(projectRoot, packageRoot), '.gitattributes', VENDOR_RULE)) changes.push('.gitattributes');
     const utilities = starter ? undefined : compareStarter(projectRoot, manifest, lock, target.values,
       identicalArchive(prior, VERSION) ? earlier.values : previous, earlier.seeded, copies);
-    const runner = previousPackage && runnerReadiness(dep => utilities.items.find(item => item.path === 'package.json#' + dep));
+    const runner = previousPackage && runnerReadiness(projectRoot, dep => utilities.items.find(item => item.path === 'package.json#' + dep));
     if (runner?.detail) reports.push('Target generation verification ' + runner.detail);
     return {status: 'PLANNED', version: VERSION, previousPackage, previousVersion, migration, archive: file, checksum, warnings,
-      considered: files, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports, starter,
+      plannedRetirement: retirement, considered: files, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports, starter,
       preserved: Object.keys(copies).filter(path => copies[path]),
       utilities,
       upgradeActions: upgradeActions(previousVersion, VERSION, join(packageRoot, 'CHANGELOG.md'))};
@@ -439,8 +427,8 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     }
     if (appendLine(roots, '.gitattributes', VENDOR_RULE, journal)) changed.push('.gitattributes');
     // Only retire a previously verified same-name archive. Keep older identities and unrelated files.
-    const old = journal.record.prior?.find(item => item.name === CURRENT);
-    if (old && old.archive === `.harness/vendor/itestflow-harness-${old.version}.tgz` && old.archive !== vendored) journal.moved(old.archive, join(projectRoot, old.archive));
+    const retirement = retiringArchive(journal.record.prior, vendored);
+    if (retirement) journal.moved(retirement, join(projectRoot, retirement));
     for (const file of download ? [download, `${download}.sha256`] : []) if (existsSync(join(projectRoot, file))) journal.moved(file, join(projectRoot, file));
     const browsers = installBrowsers(projectRoot, roots, {skip: skipBrowsers || Boolean(process.env.CI), packageRoot, journal});
     const after = consumerCopies(projectRoot);
@@ -460,6 +448,7 @@ export function configureInstalled({projectRoot, run, environment, mode, skipBro
     }
     if (journal.record.migrating && !readiness.errors.length) journal.set({migrating: false});
     return {status: readiness.errors.length ? 'INCOMPLETE' : 'DONE', version: VERSION, previousVersion, previousPackage: journal.record.previousPackage, migration: journal.record.migration, journal: journal.run, changed: [...new Set([...observed, ...changed])],
+      retiredArchive: retirement && !existsSync(join(projectRoot, retirement)) ? retirement : undefined,
       automatic: readiness.health?.status === 'healthy' && observed.length && (!previousVersion || previousVersion !== VERSION || journal.record.previousPackage !== CURRENT)
         ? ['Verified ' + CURRENT + ' ' + VERSION + ' and matching vendor archive'] : [],
       health: readiness.health, registration: readiness.registration, utilities: readiness.utilities, preserved,

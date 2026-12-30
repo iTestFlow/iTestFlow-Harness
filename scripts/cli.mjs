@@ -68,6 +68,7 @@ function print(result, json) {
     lines.push(`iTestFlow Harness ${result.version} ${result.status === 'DONE' ? 'is set up' : 'setup is incomplete'}${result.previousVersion ? ` (was ${result.previousVersion})` : ''}.`);
     if (result.checksum) lines.push('The archive matched its published checksum.');
     lines.push(`Skill links: ${result.links.created} created, ${result.links.repaired} repaired, ${result.links.removed} removed.`);
+    if (result.retiredArchive) lines.push('Retired archive: ' + result.retiredArchive);
     list('Changed files:', result.changed); list('Replaced legacy folders:', result.removedFolders); list('Added starter files:', result.starter); list('Needs a decision:', result.reports);
     lines.push('Feature readiness:', ...result.readiness.map(item => `  ${item.status.padEnd(24)} ${item.name}${item.detail ? ` (${item.detail})` : ''}`));
     list('Errors:', result.errors); list('Notes:', result.notes); list(`Upgrade actions since ${result.previousVersion}:`, result.upgradeActions); list('Next:', result.next);
@@ -75,6 +76,7 @@ function print(result, json) {
     lines.push(result.archive ? `Setup would install itestflow-harness ${result.version} from ${result.archive}.` : `Setup would update this project's itestflow-harness ${result.version} setup.`);
     if (result.readiness) list('Current feature readiness:', result.readiness.map(item => item.name + ' ' + item.status));
     list('Applicable upgrade actions:', result.upgradeActions);
+    if (result.plannedRetirement) lines.push('Archive to retire: ' + result.plannedRetirement);
     list('Files it would change:', result.changes); lines.push(`Skill links: ${result.links.created} to create, ${result.links.repaired} to repair, ${result.links.removed} to remove.`);
     list('Needs a decision:', result.reports); if (result.starter) lines.push('There is no Playwright framework yet, so the minimal starter would be added.');
   } else if (result.status === 'RESTORED') {

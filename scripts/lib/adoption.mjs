@@ -7,6 +7,27 @@ import {discoveryEntry,harnessSkillTarget,createSkillLink,removeSkillLink} from 
 import {identifier,readJson,validateConfiguration} from './project-config.mjs';
 import {secretFindings} from './package-validation.mjs';
 
+// Restores links after npm install; it never fails the install, and does nothing without the harness.
+export const POSTINSTALL = `node -e "import('itestflow-harness/scripts/postinstall.mjs').catch(()=>{})"`;
+
+export const oldHook = POSTINSTALL.replace('itestflow-harness', 'playwright-pom-harness');
+
+// Accept the exact setup-owned command alone or in a simple && chain. Never
+// reinterpret a quoted, wrapped, conditional or otherwise customized command.
+export function managedHook(current = '', legacy = false) {
+  if (typeof current !== 'string') throw new Error('Review package.json scripts.postinstall. Expected a command string.');
+  const segments = current.split(/(\s*&&\s*)/);
+  const hooks = segments.filter(part => part === oldHook || part === POSTINSTALL);
+  const ambiguous = segments.some((part, index) => !(index % 2) && (!part.trim()
+    || (part.match(/"/g) ?? []).length % 2 || (part.match(/'/g) ?? []).length % 2 || /[\r\n]/.test(part)));
+  if (hooks.length > 1 || (hooks.includes(oldHook) && !legacy)
+      || segments.some(part => part !== POSTINSTALL && part !== oldHook && /(?:playwright-pom|itestflow)-harness\/scripts\/postinstall|\bpom-harness\b/.test(part))
+      || (hooks.length && ambiguous)) {
+    throw new Error('Review package.json scripts.postinstall. Keep one standalone managed command and separate custom hooks before retrying.');
+  }
+  return hooks.length ? current.replace(oldHook, POSTINSTALL) : current ? POSTINSTALL + ' && ' + current : POSTINSTALL;
+}
+
 const digest=bytes=>createHash('sha256').update(bytes.toString('utf8').replaceAll('\r\n','\n')).digest('hex');
 const posix=path=>path.replaceAll('\\','/');
 const mutable=[

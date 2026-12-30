@@ -97,6 +97,18 @@ test('an unadopted project reports what is missing without failing',t=>{
  assert.equal(status(result,'Work-item links'),undefined);
 });
 
+test('generation needs the native package metadata export without loading consumer code',t=>{
+ const root=project(t),devDependencies={'@playwright/test':'1.66.1',playwright:'1.66.1'};
+ const packages={'':{devDependencies}};
+ for(const [name,version] of Object.entries(devDependencies)){
+  packages['node_modules/'+name]={version};
+  put(root,'node_modules/'+name+'/package.json',JSON.stringify({name,version,exports:{}}));
+ }
+ put(root,'node_modules/playwright/cli.js','throw Error("never execute")');
+ put(root,'package.json',JSON.stringify({devDependencies}));put(root,'package-lock.json',JSON.stringify({packages}));
+ const report=check(root);assert.deepEqual(report.errors,[]);assert.equal(status(report,'generation').status,UNAVAILABLE);
+});
+
 test('consumer runner and reporter declarations must agree with the lock before reporting readiness', t => {
  const root=project(t),devDependencies={'@playwright/test':'1.66.1',playwright:'1.66.1',allure:'3.19.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'};
  const packages={'':{devDependencies:{...devDependencies}}};
@@ -109,7 +121,12 @@ test('consumer runner and reporter declarations must agree with the lock before 
   put(root,'package-lock.json',JSON.stringify({packages}));
   const result=check(root);assert.deepEqual(result.errors,[]);return result;
  };
+ assert.equal(status(run(),'generation').status,UNAVAILABLE,'No native CLI');
+ put(root,'node_modules/playwright/cli.js','throw Error("never execute")');
  assert.equal(status(run(),'generation').status,READY);assert.equal(status(run(),'Allure').status,READY);
+ delete devDependencies.playwright;delete packages[''].devDependencies.playwright;
+ assert.equal(status(run(),'generation').status,READY,'Hoisted runtime from @playwright/test');
+ packages[''].devDependencies.playwright='1.66.1';
  devDependencies.playwright='1.63.0';devDependencies.allure='3.0.0';
  const stale=run();
  for(const feature of ['generation','Allure']){

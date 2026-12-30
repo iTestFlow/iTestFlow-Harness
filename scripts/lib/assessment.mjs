@@ -223,9 +223,12 @@ export function installation(roots, manifest, lock, archive, errors, pending, co
     errors.push('Verify the installed itestflow-harness, package.json, package-lock.json and matching vendor archive. Restore matching files and run npm ci.');
     skills.clear(); starter.values.clear();
   }
-  const prior = target.integrity ? history(root, {...target, values: starter.values}, pending) : {};
+  copies ??= consumerCopies(root);
+  const prior = target.integrity && !errors.length ? history(root, {...target, values: starter.values}, pending) : {};
   const utilities = compareStarter(root, manifest, lock, starter.values, prior.values, prior.seeded, copies);
-  return {target, skills, prior, utilities, pluginReady, native};
+  const missingReporter = utilities.items.some(item => item.path === 'playwright.config.ts' && item.outcome === 'current match')
+    && !Object.hasOwn(copies, 'src/utils/AllureReport.ts');
+  return {target, skills, prior, utilities, pluginReady, native, missingReporter};
 }
 
 export function instructions(roots) {

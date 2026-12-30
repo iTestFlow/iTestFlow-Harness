@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {consumerRoots, consumerPath} from './consumer-paths.mjs';
 import {consumerDependency, installation, instructions, missingRegistrations, reviewPath, upgradeActions} from './assessment.mjs';
 import {discoveryEntry} from './skill-roots.mjs';
-import {LINKS_FILE} from './adoption.mjs';
+import {managedHook, LINKS_FILE} from './adoption.mjs';
 import {readJson, validateConfiguration} from './project-config.mjs';
 import {consumerEnvironment} from './consumer-env.mjs';
 import {loadAdoConfiguration, workItemUrlTemplate} from './integrations/config.mjs';
@@ -13,15 +13,21 @@ import {selectTracker} from './integrations/selection.mjs';
 import {allureLinkTemplates} from './convention-source.mjs';
 import {nativeCliInstallation} from './browser/native-cli.mjs';
 import {integrity} from './archive.mjs';
-import {GENERATION_PLAYWRIGHT} from './generation/runner-version.mjs';
+import {GENERATION_PLAYWRIGHT, resolveRunner} from './generation/runner-version.mjs';
 
 export const READY = 'ready', UNAVAILABLE = 'unavailable', WAITING = 'waiting for project data', OPTIONAL = 'not configured';
 const ALLURE = {allure: '3.19.1', 'allure-playwright': '3.13.0', 'allure-js-commons': '3.13.0'};
 // Type declarations follow the project's own @types/node; their versions never change runtime behaviour.
 const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types';
-export function runnerReadiness(lookup) {
+export function runnerReadiness(projectRoot, lookup) {
   const runner = ['@playwright/test', 'playwright'].map(lookup);
-  if (runner.every(item => item.resolved === GENERATION_PLAYWRIGHT)) return {status: READY};
+  try {
+    const {versions} = resolveRunner(projectRoot);
+    if (versions.every(version => version === GENERATION_PLAYWRIGHT) && runner.every(item => !item.issue)) return {status: READY};
+  } catch {
+    if (runner.every(item => item.resolved === GENERATION_PLAYWRIGHT))
+      return {status: UNAVAILABLE, detail: 'Cannot resolve Playwright packages or playwright/cli.js. Run npm ci.'};
+  }
   const found = runner.map(item => item.resolved ?? (item.issue ? (item.installedLock ? 'locked ' + item.installedLock + ', ' : '') + item.issue : 'none'));
   return {status: UNAVAILABLE, detail: 'needs @playwright/test and playwright ' + GENERATION_PLAYWRIGHT + '; found ' + found.join(' and ')};
 }
@@ -95,8 +101,10 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
     feature('managed instructions', issues.length ? UNAVAILABLE : READY, issues.length ? 'Review missing or edited ' + issues.join(', ') + ' before setup' : undefined);
     const missing = evidence.utilities.items.filter(item => item.outcome === 'previously required but missing');
     if (missing.length) feature('starter files', UNAVAILABLE, 'Review missing starter files before restoring from version control');
-    if (!manifest.scripts?.postinstall?.includes?.("import('itestflow-harness/scripts/postinstall.mjs')"))
-      notes.push('Review the missing managed postinstall segment. Run setup --dry-run before repair.');
+    try {
+      const current = manifest.scripts?.postinstall;
+      if (managedHook(current) !== current) notes.push('Review the missing managed postinstall segment. Run setup --dry-run before repair.');
+    } catch (error) {notes.push(error.message);}
   }
 
   // Skills: validate declared managed links; setup can intentionally retain legacy folders.
@@ -161,7 +169,7 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
   // Generation verification needs the exact Playwright Test the adapter was validated with.
   const lookup = dep => evidence?.utilities.items.find(item => item.path === 'package.json#' + dep)
     ?? consumerDependency(projectRoot, manifest, lock, dep);
-  const runner = runnerReadiness(lookup);
+  const runner = runnerReadiness(projectRoot, lookup);
   feature('generation verification', runner.status, runner.detail);
   const allure = Object.entries(ALLURE).map(([name, version]) => [name, version, lookup(name)]);
   if (allure.every(([, , item]) => item.missing && !item.issue)) feature('Allure reporting', OPTIONAL, 'Allure packages are not configured');
@@ -240,10 +248,11 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
   const migration = migrationNotes(projectRoot, manifest, pipelines);
   notes.push(...migration);
   const reporter = migration.find(note => note.startsWith('src/utils/AllureReport.ts:'));
-  if (reporter) {
+  const missingReporter = evidence?.missingReporter;
+  if (reporter || missingReporter) {
     const delivery = features.find(item => item.name === 'Allure reporting');
     delivery.status = UNAVAILABLE;
-    delivery.detail = [delivery.detail, 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
+    delivery.detail = [delivery.detail, missingReporter ? 'Starter config requires src/utils/AllureReport.ts.' : 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
   }
   const unprovisioned = [...pipelines].filter(([, text]) => /playwright\s+test/.test(text) && !/playwright\s+install/.test(text)).map(([file]) => file);
   if (!pipelines.size) feature('CI pipeline', OPTIONAL);
@@ -274,9 +283,10 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
   const result = {health, features, errors, notes, envKeysAdded, utilities: evidence?.utilities, registration};
   if (reassess) {
     const previous = evidence?.prior.previous;
-    if (previous && !errors.length) {
+    if (previous) {
       result.previous = previous;
-      result.upgradeActions = upgradeActions(previous.version, health.version, join(packageRoot, 'CHANGELOG.md'));
+      if (errors.length) notes.push('Upgrade guidance withheld until current errors are resolved.');
+      result.upgradeActions = errors.length ? [] : upgradeActions(previous.version, health.version, join(packageRoot, 'CHANGELOG.md'));
     } else notes.push('No verified upgrade history matches this installation. Showing current findings only.');
   }
   return result;
