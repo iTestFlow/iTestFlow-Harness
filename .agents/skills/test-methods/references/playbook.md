@@ -294,8 +294,7 @@ assertion-free business calls — full rule in the
 itself verifies still belongs in the body.
 
 **Why:** A reader (and the Allure step list) should reconstruct the scenario from the
-test body alone. Test Case 3 above is the model: navigate → open login → act → verify,
-four lines, zero indirection.
+test body alone.
 
 ❌ (illustrative counterexample) `tests/PlaceOrderRegisterWhileCheckoutTests.spec.ts` walks half the
 journey in `beforeEach` — `homePage.navigate()` → `clickViewProduct` →
