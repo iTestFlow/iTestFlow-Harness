@@ -241,20 +241,13 @@ consumer synthetic provenance or evaluate arbitrary generation expressions.
 Java properties files → config TS + `process.env`), and committed secrets are
 unrecoverable once pushed.
 
-✅ Verbatim from `src/config/databases.ts` — connection data as a typed config
-module, credentials from the environment:
+✅ Verbatim from `examples/src/config/databases.ts` — connection data as a typed
+config module; the shared target resolver gets credentials from the environment:
 
 ```ts
 export const databases = {
-  applicationDb: {
-    name: 'applicationDb',
-    server: process.env.APP_DB_SERVER ?? '',
-    port: Number(process.env.APP_DB_PORT ?? '1433'),
-    database: process.env.APP_DB_NAME ?? '',
-    user: process.env.DB_USER ?? '',
-    password: process.env.DB_PASSWORD ?? '',
-  },
-  // ...
+  appDb: databaseTarget('appDb'),
+  otherDb: databaseTarget('otherDb'),
 } satisfies Record<string, DBConnectionConfig>;
 ```
 
@@ -273,10 +266,9 @@ read by its runtime too), with a per-machine override named after the target
 target's `connectionRef` names — still only `process.env`. `databases.ts` then reads
 `appDb: databaseTarget('appDb')`. A project with its own config modules keeps them.
 
-✅ `baseURL: process.env.APP_BASE_URL` lives in `playwright.config.ts`, so
-specs and pages navigate relatively. Per-environment selection is wired for dotenv —
-the `dotenv.config(...)` lines sit commented at the top of `playwright.config.ts` —
-so environment switching happens via env vars/`.env`, never by editing test JSON.
+✅ The starter loads dotenv from `.env` in `playwright.config.ts`. It uses
+absolute URLs from configured application targets rather than a global `baseURL`;
+switch environments through target configuration or env overrides, not test JSON.
 
 ❌ `"baseUrl": "https://staging.example.com"` or `"dbPassword": "<password-placeholder>"` inside a
 `*TestJsonFile.json` — the same string that is fine as an invented signup password
@@ -322,8 +314,8 @@ Separate case bases remain required alongside §4a's ownership and isolation rul
 - Every record-creating case composes from its OWN `tc<id>` base — never from a
   sibling's cluster, never from a shared file-level base.
 - The pre-ruling shape — one shared base key composed identically by every test and
-  one record seeded in `beforeEach` for all of them (`tests/LoginTests.spec.ts`,
-  base `"emailAddress": "m.elsharkawy"`) — is now a **legacy pattern**: with
+  one record seeded in `beforeEach` for all of them (historical login example,
+  a single shared `emailAddress` base) — is now a **legacy pattern**: with
   `fullyParallel: true`, two tests in one worker share the timestamp, so a shared
   base means both address the SAME record — an ordering race and a re-run collision.
   Migrate to per-case clusters when you next touch the file.
@@ -394,8 +386,8 @@ run (created emails, passwords, IDs and responses) stay test-local under §4a.
 **Why:** `playwright.config.ts` sets `fullyParallel: true` with `workers: process.env.CI
 ? 1 : 3` — spec files execute concurrently, so any shared mutable data is a race.
 
-✅ `const deleteResponse = await apisUserManagement.deleteUser(email);`
-(`tests/LoginTests.spec.ts`) — retain run-produced state locally or in reset per-attempt spec state.
+✅ The starter's `examples/tests/LoginTests.spec.ts` retains `createResponse`
+locally and resets `userToClean` per attempt; never write them into test data.
 
 ❌ `fs.writeFileSync('./resources/testData/LoginTestJsonFile.json', ...)` to "remember"
 a created id — the file is shared by every worker and by version control.

@@ -57,7 +57,7 @@ meaning on its own.
 ✅ `tests/LoginTests.spec.ts`:
 
 ```ts
-test('Test Case 2: Login User with correct email and password then delete user account', async () => {
+test('Test Case 12345: Login with valid email and password shows the welcome message', { tag: ['@smoke'] }, async () => {
 ```
 
 ❌ Anti-patterns: `test('TC2', …)`, `test('loginTest', …)`, `test('WFDT-1234', …)`
@@ -139,13 +139,12 @@ preserve authentication/data prerequisites and the existing context. Steps testi
 links, menus, redirects or other journeys keep those interactions and validations under
 [page-classes practice 3](../../page-classes/references/playbook.md#3-every-directly-routable-page-exposes-navigate).
 
-✅ `tests/LoginTests.spec.ts` — every line is a business call:
+✅ From `examples/tests/LoginTests.spec.ts` after owned account setup — every line is a business call:
 
 ```ts
-await homePage.navigate();
-await headerPage.clickOnSignupLoginLink();
-await loginPage.login(email, testData.password);
-await headerPage.assertUserLoggedinSuccessfully(testData.username);
+await loginPage.navigate();
+await loginPage.login(email, testData.tc12345.password);
+await loginPage.verifyLoginSuccessful(testData.confirmationMessages.welcomeMsg);
 ```
 
 ❌ Anti-pattern in a test body:
@@ -269,11 +268,10 @@ is CLOSED (Decision records, 2026-08-21): `@smoke` (critical-path subset, every
 build) and `@regression` (full functional sweep); a new tag requires a new ruling,
 never an ad-hoc invention. Run them with `--grep @smoke`.
 
-✅ Canonical form (no tagged tests exist in the project yet — this is the settled
-syntax for `@playwright/test` ^1.62 when the need arises):
+✅ Canonical form from `examples/tests/LoginTests.spec.ts`:
 
 ```ts
-test('Test Case 2: Login User with correct email and password then delete user account',
+test('Test Case 12345: Login with valid email and password shows the welcome message',
   { tag: ['@smoke'] }, async () => {
 ```
 

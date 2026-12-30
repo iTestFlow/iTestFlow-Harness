@@ -280,7 +280,7 @@ async close(): Promise<void> {
 
 ```ts
 test.afterAll(async () => {
-  await dbsUserManagement.close();
+  await dbsUserManagement?.close();
 });
 ```
 
