@@ -164,6 +164,11 @@ function migrateReleased(version, expected) {
   commit(root, 'Before identity upgrade');
   const preview = setup(root, target, ['--dry-run']);
   assert.equal(preview.status, 'PLANNED', stops(preview));
+  if (version === '5.1.0') {
+    const runner = preview.reports.find(line => line.startsWith('Target generation verification'));
+    assert(runner?.includes('1.66.1') && runner.includes(before), 'Show the target and current runner before upgrading.');
+    assert.equal(preview.health, undefined);
+  }
   assert.deepEqual(fingerprint(root, watched), saved);
   assert(!existsSync(join(root, 'hooks.log')));
   const result = setup(root, target);

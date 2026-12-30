@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {chmodSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, cpSync, symlinkSync} from 'node:fs';
+import {rmdirSync, chmodSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, cpSync, symlinkSync} from 'node:fs';
 import {gzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
@@ -60,13 +60,18 @@ test('starter comparisons use known copies, introduction and prior requirements 
 
 test('starter dependencies require matching installed metadata, separate from independent consumer versions',t=>{
  const root=project(t), dep='playwright', path='node_modules/'+dep, manifest={dependencies:{playwright:'1.63.0'}};
- const target=new Map([[dep,'1.66.1']]),lock={packages:{[path]:{version:'1.66.1'}}};
+ const target=new Map([[dep,'1.66.1']]),lock={packages:{'':{dependencies:{playwright:'1.63.0'}},[path]:{version:'1.63.0'}}};
  const outcome=()=>compareStarter(root,manifest,lock,target,undefined,[dep]).items.find(x=>x.path==='package.json#playwright').outcome;
  assert.equal(outcome(),'previously required but missing');
  put(root,path+'/package.json',JSON.stringify({name:dep,version:'1.63.0'}));
+ lock.packages[path].version='1.66.1';
  assert.equal(outcome(),'unknown/insufficient evidence');
  lock.packages[path].version='1.63.0';assert.equal(outcome(),'customized/different');
- delete manifest.dependencies.playwright;assert.equal(outcome(),'previously required but missing');
+ manifest.dependencies.playwright='^1.63.0';lock.packages[''].dependencies.playwright='^1.63.0';
+ assert.equal(outcome(),'customized/different');
+ manifest.dependencies.playwright='1.66.1';assert.equal(outcome(),'unknown/insufficient evidence');
+ delete manifest.dependencies.playwright;delete lock.packages[''].dependencies.playwright;
+ assert.equal(outcome(),'previously required but missing');
 });
 
 test('legacy starter proof binds a matching journal and receipt to direct starter dependencies only',t=>{
@@ -105,6 +110,14 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  register([]);assert.equal(readiness('skills'),'unavailable');
  for(const link of links)createSkillLink(join(installed,links[0]),join(root,link));
  register(links);assert.equal(readiness('skills'),'ready');
+ put(root,'.harness/vendor/playwright-pom-harness-5.1.0.tgz','historical backup');
+ for(const path of ['node_modules/playwright-pom-harness',...['','.cmd','.ps1'].map(ext=>'node_modules/.bin/pom-harness'+ext)]){
+  if(path.includes('.bin'))put(root,path,'orphan');else mkdirSync(join(root,path));
+  assert.match(check().errors.join(' '),/Mixed Harness/);
+  assert.equal(planInstalled({projectRoot:root,packageRoot:installed}).status,'STOPPED');
+  if(path.includes('.bin'))rmSync(join(root,path));else rmdirSync(join(root,path));
+  assert.equal(check().health.status,'healthy');
+ }
  const plugin='.claude-plugin/plugin.json',metadata=JSON.parse(readFileSync(join(packageRoot,plugin)));
  for(const change of [{name:'wrong'},{version:'0.0.0'},{skills:['./wrong/']}]){
   put(installed,plugin,JSON.stringify({...metadata,...change}));

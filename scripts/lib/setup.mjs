@@ -8,8 +8,8 @@ import {archiveManifest, sha256, integrity} from './archive.mjs';
 import {npmPath} from './npm.mjs';
 import {startJournal, openJournal, latestJournal, restoreJournal} from './setup-journal.mjs';
 import {nativeCliInstallation} from './browser/native-cli.mjs';
-import {history, STARTER_FILES, STARTER_DEPENDENCIES, upgradeActions, compareStarter, starterEvidence, consumerCopies} from './assessment.mjs';
-import {runCheck, migrationNotes} from './check.mjs';
+import {mixedInstallation, history, STARTER_FILES, STARTER_DEPENDENCIES, upgradeActions, compareStarter, starterEvidence, consumerCopies} from './assessment.mjs';
+import {runCheck, migrationNotes, runnerReadiness} from './check.mjs';
 
 // Let check report malformed installed metadata through its normal JSON path.
 export const VERSION = (() => {
@@ -238,10 +238,14 @@ export function setupFromArchive({projectRoot, archive, environment, mode, skipB
     if (starter) changes.push(...[...STARTER_FILES, '.env.example', 'README.md'].filter(path => !existsSync(join(projectRoot, path))));
     if (ignoredArchive(projectRoot) && appendLine(consumerRoots(projectRoot, packageRoot), '.gitignore', '!/.harness/vendor/*.tgz')) changes.push('.gitignore');
     if (appendLine(consumerRoots(projectRoot, packageRoot), '.gitattributes', VENDOR_RULE)) changes.push('.gitattributes');
+    const utilities = starter ? undefined : compareStarter(projectRoot, manifest, lock, target.values,
+      identicalArchive(prior, VERSION) ? earlier.values : previous, earlier.seeded, copies);
+    const runner = previousPackage && runnerReadiness(dep => utilities.items.find(item => item.path === 'package.json#' + dep));
+    if (runner?.detail) reports.push('Target generation verification ' + runner.detail);
     return {status: 'PLANNED', version: VERSION, previousPackage, previousVersion, migration, archive: file, checksum, warnings,
       considered: files, changes: [...new Set(changes)], links: summarizeLinks(plan.links), reports, starter,
       preserved: Object.keys(copies).filter(path => copies[path]),
-      utilities: starter ? undefined : compareStarter(projectRoot, manifest, lock, target.values, identicalArchive(prior, VERSION) ? earlier.values : previous, earlier.seeded, copies),
+      utilities,
       upgradeActions: upgradeActions(previousVersion, VERSION, join(packageRoot, 'CHANGELOG.md'))};
   }
   const roots = consumerRoots(projectRoot, packageRoot);
@@ -356,9 +360,7 @@ function repairPlan(roots, repair) {
   let prior;
   if (repair) {
     const lock = readJsonFile(join(roots.projectRoot, 'package-lock.json'));
-    if (['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'].some(key => manifest[key]?.[LEGACY])
-        || lock?.packages?.['node_modules/' + LEGACY] || existsSync(join(roots.projectRoot, 'node_modules', LEGACY))
-        || ['', '.cmd', '.ps1'].some(ext => existsSync(join(roots.projectRoot, 'node_modules/.bin/pom-harness' + ext))))
+    if (mixedInstallation(roots.projectRoot, manifest, lock))
       throw new Error('Review the mixed Harness installation. Run setup --dry-run from the verified target archive to migrate before repair.');
     prior = previousInstall(roots, manifest, lock);
     if (prior[0]?.name !== CURRENT) throw new Error('Review the active managed installation before repair.');

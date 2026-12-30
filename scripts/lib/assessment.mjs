@@ -53,6 +53,35 @@ export function consumerCopies(root) {
   return copies;
 }
 
+// Compare direct declarations exactly as npm records them. Leave range
+// resolution to npm and check the resulting installed version against its lock.
+export function consumerDependency(root, manifest, lock, dep) {
+  const direct = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+  const declared = direct.map(key => manifest[key]?.[dep]).filter(spec => spec !== undefined);
+  const installedLock = lock?.packages?.['node_modules/' + dep]?.version;
+  const mismatch = direct.some(key => manifest[key]?.[dep] !== lock?.packages?.['']?.[key]?.[dep]);
+  if (mismatch) return {installedLock, issue: 'reconcile package.json and package-lock.json'};
+  if (!declared.length) return {missing: true};
+  if (declared.some(spec => /^\d+\.\d+\.\d+$/.test(spec) && installedLock && spec !== installedLock))
+    return {installedLock, issue: 'reconcile exact pin and locked version'};
+  try {
+    const path = reviewPath(root, 'node_modules/' + dep + '/package.json');
+    if (!path) return {installedLock, missing: true, issue: 'not installed, run npm ci'};
+    const pkg = json(path);
+    if (pkg.name === dep && installedLock && pkg.version === installedLock)
+      return {installedLock, resolved: pkg.version};
+  } catch { /* An unsafe or unreadable package is unverified. */ }
+  return {installedLock, issue: 'verify the installed package against package-lock.json'};
+}
+
+export function mixedInstallation(root, manifest, lock) {
+  const legacy = 'playwright-pom-harness';
+  return [manifest, lock?.packages?.['']].some(item =>
+    ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(key => item?.[key]?.[legacy] !== undefined))
+    || Boolean(lock?.packages?.['node_modules/' + legacy]) || existsSync(join(root, 'node_modules', legacy))
+    || ['', '.cmd', '.ps1'].some(ext => existsSync(join(root, 'node_modules/.bin/pom-harness' + ext)));
+}
+
 export function compareStarter(root, manifest, lock, target, prior, seeded = [], copies = consumerCopies(root)) {
   const known = file => copies[file] && [target.get(file), prior?.get(file)].includes(copies[file].normalized);
   // An isolated helper does not establish ownership of the rest of a framework.
@@ -60,18 +89,9 @@ export function compareStarter(root, manifest, lock, target, prior, seeded = [],
   const items = [], totals = {};
   for (const file of [...STARTER_FILES, ...STARTER_DEPENDENCIES]) {
     const dep = !STARTER_FILES.includes(file), current = target.get(file), previous = prior?.get(file);
-    const spec = manifest.devDependencies?.[file] ?? manifest.dependencies?.[file];
-    const installedLock = dep ? lock?.packages?.['node_modules/' + file]?.version : undefined;
-    let actual = copies[file]?.normalized, missing = !Object.hasOwn(copies, file);
-    if (dep) {
-      missing = spec === undefined;
-      if (applicable && spec) try {
-        const path = reviewPath(root, 'node_modules/' + file + '/package.json');
-        missing = !path;
-        const pkg = path && json(path);
-        if (pkg?.name === file && pkg.version === installedLock) actual = pkg.version;
-      } catch { /* An unsafe or unreadable package is unverified. */ }
-    }
+    const dependency = dep ? consumerDependency(root, manifest, lock, file) : undefined;
+    const actual = dep ? dependency.resolved : copies[file]?.normalized;
+    const missing = dep ? dependency.missing : !Object.hasOwn(copies, file);
     let outcome = 'unknown/insufficient evidence';
     if (!applicable && !known(file) && copies[file] !== null) outcome = 'unrelated framework';
     else if (current && actual === current) outcome = 'current match';
@@ -79,7 +99,7 @@ export function compareStarter(root, manifest, lock, target, prior, seeded = [],
     else if (current && actual) outcome = 'customized/different';
     else if (missing && seeded.includes(file)) outcome = 'previously required but missing';
     else if (missing && !dep && prior?.get('playwright.config.ts') && !previous && current) outcome = 'newly available';
-    items.push({path: dep ? 'package.json#' + file : file, outcome, ...(dep ? {current, previous, installedLock, resolved: actual} : {})});
+    items.push({path: dep ? 'package.json#' + file : file, outcome, ...(dep ? {current, previous, ...dependency} : {})});
     totals[outcome] = (totals[outcome] ?? 0) + 1;
   }
   return {items, totals};
@@ -167,9 +187,8 @@ export function installation(roots, manifest, lock, archive, errors, pending, co
         || archive !== '.harness/vendor/' + name + '-' + installed.version + '.tgz' || spec !== 'file:' + archive
         || entry?.version !== installed.version || entry.resolved !== spec || lock.packages['']?.devDependencies?.[name] !== spec
         || [manifest, lock.packages['']].some(item => ['dependencies', 'optionalDependencies', 'peerDependencies'].some(key => item[key]?.[name]))
-        || lock.packages['node_modules/playwright-pom-harness'] || [manifest, lock.packages['']].some(item =>
-          ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].some(key => item[key]?.['playwright-pom-harness']))
         || !entry.integrity || entry.integrity !== integrity(file)) throw new Error();
+    if (mixedInstallation(root, manifest, lock)) errors.push('Mixed Harness installation. Review legacy dependencies and binaries before repair.');
     const packed = archiveManifest(file, skills, starter.collect);
     if (packed.name !== name || packed.version !== installed.version || !skills.size
         || normalize(readFileSync(required(pkg, 'VERSION'))).trim() !== installed.version) throw new Error();

@@ -2,7 +2,7 @@ import {existsSync, lstatSync, statSync, readFileSync, readdirSync, appendFileSy
 import {join, relative} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {consumerRoots, consumerPath} from './consumer-paths.mjs';
-import {installation, instructions, missingRegistrations, reviewPath, upgradeActions} from './assessment.mjs';
+import {consumerDependency, installation, instructions, missingRegistrations, reviewPath, upgradeActions} from './assessment.mjs';
 import {discoveryEntry} from './skill-roots.mjs';
 import {LINKS_FILE} from './adoption.mjs';
 import {readJson, validateConfiguration} from './project-config.mjs';
@@ -19,7 +19,13 @@ export const READY = 'ready', UNAVAILABLE = 'unavailable', WAITING = 'waiting fo
 const ALLURE = {allure: '3.19.1', 'allure-playwright': '3.13.0', 'allure-js-commons': '3.13.0'};
 // Type declarations follow the project's own @types/node; their versions never change runtime behaviour.
 const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types';
-const installedVersion = (projectRoot, name) => {try {return JSON.parse(readFileSync(join(projectRoot, 'node_modules', name, 'package.json'), 'utf8')).version;} catch {return undefined;}};
+export function runnerReadiness(lookup) {
+  const runner = ['@playwright/test', 'playwright'].map(lookup);
+  if (runner.every(item => item.resolved === GENERATION_PLAYWRIGHT)) return {status: READY};
+  const found = runner.map(item => item.resolved ?? (item.issue ? (item.installedLock ? 'locked ' + item.installedLock + ', ' : '') + item.issue : 'none'));
+  return {status: UNAVAILABLE, detail: 'needs @playwright/test and playwright ' + GENERATION_PLAYWRIGHT + '; found ' + found.join(' and ')};
+}
+
 const git = (cwd, ...args) => spawnSync('git', args, {cwd, encoding: 'utf8', windowsHide: true});
 
 export function migrationNotes(projectRoot, manifest, pipelines = new Map()) {
@@ -153,14 +159,16 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
   } catch {feature('browser exploration', UNAVAILABLE, 'the pinned native CLI is not installed; run npm ci');}
 
   // Generation verification needs the exact Playwright Test the adapter was validated with.
-  const playwright = [installedVersion(projectRoot, '@playwright/test'), installedVersion(projectRoot, 'playwright')];
-  feature('generation verification', playwright.every(version => version === GENERATION_PLAYWRIGHT) ? READY : UNAVAILABLE,
-    playwright.every(version => version === GENERATION_PLAYWRIGHT) ? undefined : `needs @playwright/test and playwright ${GENERATION_PLAYWRIGHT}; found ${playwright.map(version => version ?? 'none').join(' and ')}`);
-  const allure = Object.entries(ALLURE).map(([name, version]) => [name, version, installedVersion(projectRoot, name)]);
-  if (allure.every(([, , found]) => found === undefined)) feature('Allure reporting', OPTIONAL, 'Allure packages are not installed');
+  const lookup = dep => evidence?.utilities.items.find(item => item.path === 'package.json#' + dep)
+    ?? consumerDependency(projectRoot, manifest, lock, dep);
+  const runner = runnerReadiness(lookup);
+  feature('generation verification', runner.status, runner.detail);
+  const allure = Object.entries(ALLURE).map(([name, version]) => [name, version, lookup(name)]);
+  if (allure.every(([, , item]) => item.missing && !item.issue)) feature('Allure reporting', OPTIONAL, 'Allure packages are not configured');
   else {
-    const wrong = allure.filter(([, version, found]) => found !== version);
-    feature('Allure reporting', wrong.length ? UNAVAILABLE : READY, wrong.length ? wrong.map(([name, version, found]) => `${name} ${found ?? 'missing'} (needs ${version})`).join(', ') : undefined);
+    const wrong = allure.filter(([, version, item]) => item.resolved !== version);
+    feature('Allure reporting', wrong.length ? UNAVAILABLE : READY, wrong.length ? wrong.map(([name, version, item]) =>
+      name + ' ' + (item.resolved ?? item.issue ?? 'missing') + ' (needs ' + version + ')').join(', ') : undefined);
   }
 
   // Targets and credentials: configuration validated, secret names looked up, values never shown.
