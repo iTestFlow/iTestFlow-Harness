@@ -13,6 +13,7 @@ import {discoveryEntry, createSkillLink, removeSkillLink} from '../scripts/lib/s
 import {openJournal, startJournal} from '../scripts/lib/setup-journal.mjs';
 import {VERSION, POSTINSTALL, locateArchive, setupFromArchive, planInstalled, configureInstalled, restoreLastRun, verifyInstallation, restoreLinks, unlinkHarness, upgradeActions} from '../scripts/lib/setup.mjs';
 import {compareStarter, starterEvidence, history} from '../scripts/lib/assessment.mjs';
+import {allureLinkTemplates} from '../scripts/lib/convention-source.mjs';
 import {runCheck} from '../scripts/lib/check.mjs';
 import {legacyAutomationFiles} from './fixtures/legacy-automate-suite.mjs';
 
@@ -121,7 +122,13 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  mkdirSync(join(root,'src/utils/AllureReport.ts'),{recursive:true});
  assert.equal(reporter().status,'unavailable');assert.deepEqual(check().errors,[]);
  rmdirSync(join(root,'src/utils/AllureReport.ts'));
+ const single="export default {reporter: './src/utils/AllureReport.ts'};";
+ put(root,'playwright.config.ts',single);
+ assert.equal(reporter().status,'unavailable');assert.deepEqual(check().errors,[]);
+ assert.deepEqual(allureLinkTemplates(single),{state:'UNRESOLVED'});
  put(root,'src/utils/AllureReport.ts',readFileSync(join(packageRoot,'examples/src/utils/AllureReport.ts')));
+ assert.equal(reporter().status,'ready');
+ put(root,'playwright.config.ts',readFileSync(join(packageRoot,'examples/playwright.config.ts')));
  assert.equal(reporter().status,'ready');
 
  const readiness=(prefix)=>check().features.find(item=>item.name.startsWith(prefix))?.status;

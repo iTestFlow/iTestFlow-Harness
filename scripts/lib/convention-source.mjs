@@ -271,7 +271,7 @@ export function validateAllureLinks(value) {
   return links;
 }
 
-function literalReporters(text, allowEarlierSpread = false) {
+function literalReporters(text, forReadiness = false) {
   const tokens = sourceTokens(text), exports = [];
   for (let index = 0; index < tokens.length; index++) {
     if (tokens[index].value === 'export' && tokens[index].kind === 'identifier' && tokens[index + 1]?.value === 'default') exports.push(index + 2);
@@ -298,10 +298,12 @@ function literalReporters(text, allowEarlierSpread = false) {
   // CommonJS exports remain mutable after assignment. Only a terminal literal is
   // statically conclusive; do not resolve later assignments or other expressions.
   if (tokens[start - 1]?.value === '=' && tokens.slice(exportEnd + 1).some(token => token.value !== ';')) return {state: 'UNRESOLVED'};
-  const config = fields(configTokens, allowEarlierSpread);
+  const config = fields(configTokens, forReadiness);
   if (!config) return {state: 'UNRESOLVED'};
   if (!config.has('reporter')) return {state: 'NONE'};
   const reporter = config.get('reporter');
+  // A single literal path requires the file but supplies no link-template evidence.
+  if (forReadiness && reporter.length === 1 && reporter[0].kind === 'string') return {entries: [[reporter]]};
   if (reporter[0]?.value !== '[' || expressionEnd(reporter, 0) !== reporter.length - 1) return {state: 'UNRESOLVED'};
   const entries = [];
 
