@@ -226,9 +226,7 @@ export function installation(roots, manifest, lock, archive, errors, pending, co
   copies ??= consumerCopies(root);
   const prior = target.integrity && !errors.length ? history(root, {...target, values: starter.values}, pending) : {};
   const utilities = compareStarter(root, manifest, lock, starter.values, prior.values, prior.seeded, copies);
-  const missingReporter = utilities.items.some(item => item.path === 'playwright.config.ts' && item.outcome === 'current match')
-    && !Object.hasOwn(copies, 'src/utils/AllureReport.ts');
-  return {target, skills, prior, utilities, pluginReady, native, missingReporter};
+  return {target, skills, prior, utilities, pluginReady, native, reporterAvailable: Boolean(copies['src/utils/AllureReport.ts'])};
 }
 
 export function instructions(roots) {

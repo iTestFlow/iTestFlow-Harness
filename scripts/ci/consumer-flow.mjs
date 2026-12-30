@@ -213,6 +213,14 @@ function migrateReleased(version, expected) {
   };
   if (version === '5.1.0') {
     const stale = 'reports/allure-report/index.html', original = readFileSync(join(root, reporter), 'utf8');
+    // The verified v5 config still loads this file even when all npm packages match.
+    rmSync(join(root, reporter));
+    try {
+      const missing = check(root);
+      assert.equal(missing.exit, 0);
+      const delivery = missing.features.find(item => item.name === 'Allure reporting');
+      assert.equal(delivery.status, 'unavailable'); assert.match(delivery.detail, /AllureReport\.ts/);
+    } finally {write(root, {[reporter]: original});}
     write(root, {[stale]: 'previous invocation'});
     exercise('reports/delivery-' + randomUUID(), false);
     write(root, {[reporter]: original.replace(old, current)});

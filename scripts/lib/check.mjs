@@ -10,7 +10,7 @@ import {consumerEnvironment} from './consumer-env.mjs';
 import {loadAdoConfiguration, workItemUrlTemplate} from './integrations/config.mjs';
 import {loadJiraConfiguration} from './integrations/jira-config.mjs';
 import {selectTracker} from './integrations/selection.mjs';
-import {allureLinkTemplates} from './convention-source.mjs';
+import {allureLinkTemplates, requiresAllureReporter} from './convention-source.mjs';
 import {nativeCliInstallation} from './browser/native-cli.mjs';
 import {integrity} from './archive.mjs';
 import {GENERATION_PLAYWRIGHT, resolveRunner} from './generation/runner-version.mjs';
@@ -201,10 +201,26 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
       feature('manual test execution', OPTIONAL, `${families.join('; ')}. execute next checks only the selected scenario's targets and secret references.`);
     } catch (error) {errors.push(`.harness configuration is invalid: ${error.message}`);}
   }
-  if (!existsSync(consumerPath(roots, '.harness/integrations.json'))) feature('Azure DevOps', OPTIONAL);
+  const integrationsFile = consumerPath(roots, '.harness/integrations.json');
+  const hasIntegrations = existsSync(integrationsFile), inspectReporter = installed && !evidence.reporterAvailable;
+  let missingReporter = false, templates = {state: 'NONE'};
+  if (hasIntegrations || inspectReporter) {
+    try {
+      for (const extension of ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs']) {
+        const config = reviewPath(projectRoot, 'playwright.config.' + extension);
+        if (!config) continue;
+        if (!statSync(config).isFile() || statSync(config).size > 1024 * 1024) throw new Error();
+        const text = readFileSync(config, 'utf8');
+        if (inspectReporter) missingReporter = requiresAllureReporter(text);
+        if (hasIntegrations) templates = allureLinkTemplates(text);
+        break;
+      }
+    } catch {templates = {state: 'UNREADABLE'};}
+  }
+  if (!hasIntegrations) feature('Azure DevOps', OPTIONAL);
   else {
     try {
-      const integrations = readJson(consumerPath(roots, '.harness/integrations.json')), selected = selectTracker(roots), configured = {};
+      const integrations = readJson(integrationsFile), selected = selectTracker(roots), configured = {};
       if (integrations.ado) {
         const {configuration} = loadAdoConfiguration(roots); configured.ado = configuration;
         if (present(configuration.credentialRef)) feature('Azure DevOps', READY);
@@ -219,16 +235,6 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
         feature('Jira test management', plugin.provider === 'none' ? OPTIONAL : absentPlugin.length ? WAITING : READY,
           plugin.provider === 'none' ? 'Local cases, execution history and reports.' : absentPlugin.length ? `missing secrets: ${absentPlugin.join(', ')}` : plugin.provider);
       }
-      let templates = {state: 'NONE'};
-      try {
-        for (const extension of ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs']) {
-          const config = reviewPath(projectRoot, 'playwright.config.' + extension);
-          if (!config) continue;
-          if (!statSync(config).isFile() || statSync(config).size > 1024 * 1024) throw new Error();
-          templates = allureLinkTemplates(readFileSync(config, 'utf8'));
-          break;
-        }
-      } catch {templates = {state: 'UNREADABLE'};}
       const configuration = configured[selected], expected = selected === 'jira' ? `${configuration.siteUrl}/browse/%s` : workItemUrlTemplate(configuration.organizationUrl, configuration.project);
       const jiraMode = selected === 'jira' ? configuration.testManagement.provider : null;
       if (templates.state === 'CONFIGURED') feature('Work-item links', READY,
@@ -248,11 +254,10 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
   const migration = migrationNotes(projectRoot, manifest, pipelines);
   notes.push(...migration);
   const reporter = migration.find(note => note.startsWith('src/utils/AllureReport.ts:'));
-  const missingReporter = evidence?.missingReporter;
   if (reporter || missingReporter) {
     const delivery = features.find(item => item.name === 'Allure reporting');
     delivery.status = UNAVAILABLE;
-    delivery.detail = [delivery.detail, missingReporter ? 'Starter config requires src/utils/AllureReport.ts.' : 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
+    delivery.detail = [delivery.detail, missingReporter ? 'Playwright config requires a readable src/utils/AllureReport.ts.' : 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
   }
   const unprovisioned = [...pipelines].filter(([, text]) => /playwright\s+test/.test(text) && !/playwright\s+install/.test(text)).map(([file]) => file);
   if (!pipelines.size) feature('CI pipeline', OPTIONAL);

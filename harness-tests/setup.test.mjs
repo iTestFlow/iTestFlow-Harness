@@ -111,8 +111,16 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  const reporter=()=>check().features.find(item=>item.name==='Allure reporting');
  put(root,'playwright.config.ts',readFileSync(join(packageRoot,'examples/playwright.config.ts')));
  assert.equal(reporter().status,'unavailable');assert.match(reporter().detail,/AllureReport/);
- put(root,'playwright.config.ts','throw Error("independent config")');assert.equal(reporter().status,'ready');
- put(root,'playwright.config.ts',readFileSync(join(packageRoot,'examples/playwright.config.ts')));
+ const literal="reporter: [['./src/utils/AllureReport.ts']]";
+ for(const config of ['throw Error("independent config")','// '+literal+'\nexport default {};',
+  'export default {reporter: custom};','export default {'+literal+', ...overrides};']){
+  put(root,'playwright.config.ts',config);assert.equal(reporter().status,'ready',config);
+ }
+ put(root,'playwright.config.ts','// team settings\n'+readFileSync(join(packageRoot,'examples/playwright.config.ts'),'utf8'));
+ assert.equal(reporter().status,'unavailable');
+ mkdirSync(join(root,'src/utils/AllureReport.ts'),{recursive:true});
+ assert.equal(reporter().status,'unavailable');assert.deepEqual(check().errors,[]);
+ rmdirSync(join(root,'src/utils/AllureReport.ts'));
  put(root,'src/utils/AllureReport.ts',readFileSync(join(packageRoot,'examples/src/utils/AllureReport.ts')));
  assert.equal(reporter().status,'ready');
 
