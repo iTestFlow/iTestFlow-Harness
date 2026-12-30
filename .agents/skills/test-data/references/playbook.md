@@ -71,15 +71,15 @@ receive operation inputs under [design-conventions §4a](../../pom-architecture/
 **Why:** data changes must never require touching code, and reviewers can audit all
 expectations in one small file.
 
-✅ Verbatim from `tests/LoginTests.spec.ts` — both the input and the expected message
-come from the JSON:
+✅ From `examples/tests/LoginTests.spec.ts` after disposable user setup — both the
+wrong password and expected message come from the JSON:
 
 ```ts
-await loginPage.login(testData.invalidEmail, testData.invalidPassword);
-await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPasswordMsg);
+await loginPage.login(email, testData.tc12346.wrongPassword);
+await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg);
 ```
 
-❌ `await loginPage.verifyErrorMessage('Your email or password is incorrect!');` — the
+❌ `await loginPage.verifyLoginErrorMessage('Your email or password is incorrect!');` — the
 expected value is invisible to data review and duplicated wherever it is asserted.
 
 The starter's `createUser(name, email, password)` receives scenario data from
@@ -96,13 +96,8 @@ noise and invite duplicates.
 ✅ Verbatim from `resources/testData/LoginTestJsonFile.json`:
 
 ```json
-"errorMessages": {"incorrcetEmailAndPasswordMsg":"Your email or password is incorrect!"}
+"errorMessages": {"wrongPasswordMsg":"Your email or password is incorrect!"}
 ```
-
-The flat `"deletedAccountExpectedMessage"` key in the same file predates the clustering
-pattern; as confirmation messages accumulate, gather them into a
-`confirmationMessages` cluster — but only when you are already editing that file
-(refine, don't rewrite).
 
 ❌ `"loginError1"`, `"loginError2"`, `"signupError"` as top-level keys.
 
