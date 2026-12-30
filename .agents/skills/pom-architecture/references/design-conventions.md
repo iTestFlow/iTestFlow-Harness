@@ -133,9 +133,10 @@ documented exceptions. Direct entry and link/menu journeys follow
    IDs belong directly in Allure calls; domain cleanup postconditions follow §4a.
 6. **Every action and validation method is one Allure step** (`step()` /
    `allure.step()` from `allure-js-commons`) with a business-readable title that
-   interpolates the meaningful parameters. Page actions use plain Allure `step()`.
-   Eligible `UiActions` calls attach screenshots inside that step.
-7. **Keep secrets out of authored step titles, metadata and unnecessary attachments.**
+   includes useful non-sensitive parameters when appropriate. Use value-free titles
+   for sensitive actions/checks and lifecycle cleanup. Page actions use plain Allure
+   `step()`. Eligible `UiActions` calls attach screenshots inside that step.
+7. **Keep secrets and confidential identities out of authored step titles, metadata and unnecessary attachments.**
    Reuse existing redaction, but do not claim it sanitizes native reporting or every
    facade payload. The protection boundary is utility-classes §20. Consumer code must
    not patch private Playwright instrumentation or install telemetry version gates.
