@@ -37,7 +37,7 @@ Three legacy prefixes to migrate — none is valid in new code:
   and `validateProductNameExistsInList` in one class.
 
 The Allure step title migrates with the rename: it opens with `Verify` and interpolates
-the expected value (a legacy `Validate Products List Returned Successfully …` title is
+the expected value only when safe (a legacy `Validate Products List Returned Successfully …` title is
 retitled in the same change).
 
 Typos are defects, not protected legacy: a misspelled identifier — ❌ (illustrative counterexample)
@@ -66,9 +66,8 @@ duplicate it.
 
 Iron law 6: every validation method is exactly one `step()` / `allure.step()` from
 `allure-js-commons`, and every `expect` lives inside it. The title starts with
-`Verify`, reads as a business check, and interpolates the meaningful parameters —
-never secrets (iron law 7; see the `LoginPage.login()` password-leak counterexample
-owned by [action-methods](../../action-methods/SKILL.md)).
+`Verify`, reads as a business check, and interpolates meaningful non-sensitive parameters where useful. Never include
+secrets or confidential identities (iron law 7; see [action-methods](../../action-methods/SKILL.md)).
 
 ✅ Illustrative DB verification (with a synthetic identity safe to show in the title):
 
@@ -110,7 +109,7 @@ async verifyHomePageVisible() {
 
 ```ts
 await this.page.waitForTimeout(2000);
-const text = await this.login_Error_Message.textContent(); // one-shot read, no retry
+const text = await this.loginError_msg.textContent(); // one-shot read, no retry
 expect(text).toBe(expectedMessage);
 ```
 
@@ -189,7 +188,7 @@ await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg)
 "errorMessages": {"wrongPasswordMsg":"Your email or password is incorrect!"}
 ```
 
-❌ Anti-pattern: `await expect(this.login_Error_Message).toHaveText('Your email or password is incorrect!');`
+❌ Anti-pattern: `await expect(this.loginError_msg).toHaveText('Your email or password is incorrect!');`
 inside the page class — the expected value is now invisible to test data review and
 unusable across environments.
 
@@ -428,7 +427,7 @@ This skill does NOT cover:
 - [ ] Validation layer chosen deliberately (2026-09-01 ruling): the check sits at the lowest layer that can prove it — DB state → `Dbs<Domain>`, API contract → `Apis<Domain>`, GUI `verify*` only for what only the GUI proves; relocated proofs preserve every expected result, and deliberate E2E journey checkpoints stay in the GUI
 - [ ] Method name starts with `verify` and states the business condition — no `assert*`, `assertOn*`, or `validate*` in new code; typo'd identifiers fixed together with their call sites
 - [ ] Sits last in the class under a single `///// Validations` banner (no `Assertions` banner or plain `//Assertions` comment in new code)
-- [ ] Entire body wrapped in one `step()`/`allure.step()` titled `Verify …` with meaningful params interpolated
+- [ ] Entire body wrapped in one `step()`/`allure.step()` titled `Verify …` with meaningful safe params when appropriate
 - [ ] No secrets in the step title
 - [ ] GUI checks use awaited web-first assertions (`toBeVisible`, `toHaveText`, `toHaveTitle`, `toHaveURL`, `toHaveCount`) — no `textContent()` + generic expect, no `waitForTimeout`
 - [ ] Arrival checks assert `toHaveURL(this.url)` against the page's own `url` field — never a string literal or a test-data URL (the recorded iron-law-5 exception); RegExp when query params vary

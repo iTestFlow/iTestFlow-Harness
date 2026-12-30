@@ -175,7 +175,7 @@ bypass exists somewhere in the class.
 ## 5. Wrap every action in one `allure.step` — business title, no secrets
 
 Each action method is exactly one `allure.step(...)` whose title reads as a business
-step and interpolates the meaningful parameters (design-conventions §4.6). Facade calls
+step and interpolates useful non-sensitive parameters when appropriate (design-conventions §4.6). Facade calls
 inside it nest as sub-steps with request/query attachments automatically.
 
 ✅ `src/dbs/DbsUserManagement.ts`:
@@ -250,7 +250,7 @@ The service-specific delta:
   an API whose status lives in the body is checked the same way by every sibling
   (❌ illustrative counterexample: `ApisProductsList` checks `data.responseCode` in one validation and
   `response.status()` in the next; shape canon → validation-methods).
-- Step titles: a re-invocable validation interpolates its parameter — ❌ (illustrative counterexample)
+- Step titles: a re-invocable validation interpolates its non-sensitive parameter when useful — ❌ (illustrative counterexample)
   the static title `Verify Product Name Exists In The Available Products List` called
   N times produces N indistinguishable Allure steps; the interpolation rule lives in
   [validation-methods](../../validation-methods/SKILL.md) practice 3.

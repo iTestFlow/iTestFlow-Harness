@@ -32,14 +32,10 @@ await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg)
 ✅ E2E exception — a deliberately connected journey with meaningful validations
 along the way is allowed; three unrelated scenarios stuffed into one test is not.
 
-✅ Long-journey shape worth adopting — (illustrative counterexample)
-`Test Case 14: Place Order: Register while Checkout` chains 13 business calls as ONE
-journey with a checkpoint validation after each irreversible leg — account created
-(`assertTextAccountCreatedIsVisiable`), logged in (`assertUserLoggedinSuccessfully`),
-address correct (`assertOnAddressDetails`), payment confirmed — and closes with the
-business outcome (`assertSuccessPaymentMessage(testData.orderPlacedMessage)`). A
-failure names the leg that broke. Litmus: if you can describe two independent reasons
-the test exists, it is two tests.
+✅ Illustrative checkout journey: account creation, login, address and payment
+are checkpoints of one connected order-placement behavior. Use intent-named
+`verify*` validations at each required checkpoint and finish by verifying the
+order outcome. If two independent reasons for the test exist, split it.
 
 ❌ Anti-pattern: one test that checks valid login, then invalid login, then logout —
 three behaviors, three tests.

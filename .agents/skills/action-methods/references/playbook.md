@@ -61,7 +61,7 @@ async login(email: string, password: string) {
 }
 ```
 
-Canonical repair: wrap the body in `allure.step('Login via API with email: ...')`
+Canonical repair: wrap the body in `allure.step('Log in via API')`
 and `return await` it (see practice 6). Fix opportunistically when already
 touching the file (design-conventions preamble; §4.10 — verify the report after).
 
@@ -75,19 +75,15 @@ Never a public step-less action. ❌ (illustrative counterexample `src/pages/Sig
 `this.page.locator('#country').selectOption({ label: countryName })` —
 callable from specs yet invisible in the report.
 
-## 3. Interpolate the meaningful business parameters into the step title — never secrets
+## 3. Use meaningful business step titles — never secrets
 
-A step title should let a reader replay the action from the report. "Meaningful"
-means the 1–3 inputs that identify what the action operated on (email, name, id,
-quantity) — never the full payload (with a typed-object parameter, practice 11,
-interpolate selected fields), and never zero when the action takes
-distinguishing inputs: the illustrative `login()` (practice 2) takes an email,
-so its repaired title must carry it. Iron law §4.7: passwords, tokens, and
-credentials must stay out of authored titles/metadata and unnecessary attachments.
-Facade redaction has a limited scope; see utility-classes §20. Lifecycle cleanup
-uses a value-free title even when receiving identities/credentials. Payment-card numbers and CVC
-are title-secrets too: card data may live in test-data JSON as synthetic
-business input ([test-data](../../test-data/SKILL.md)), but never in a title.
+A step title identifies the business action. Interpolate only useful non-sensitive
+parameters (typically 1–3); never the full payload. A value-free business title
+is appropriate for credential-bearing or sensitive actions and lifecycle cleanup.
+Never include confidential identities, passwords, tokens, card numbers or CVC
+in authored titles/metadata or unnecessary attachments (§4.7); email interpolation
+is never required. Facade redaction
+has a limited scope; see utility-classes §20.
 
 ✅ Illustrative affected-row action (for a synthetic identity safe to show in the title):
 
@@ -116,7 +112,7 @@ password *and* mislabels the parameters:
 return await allure.step(`Create User Account with name: ${name}, First Name: ${email} and Last Name: ${password}`,
 ```
 
-Canonical form: `` `Create User Account with name: ${name} and email: ${email}` ``.
+The starter uses the value-free title `Create the synthetic user account`.
 
 ❌ Full-payload echo (illustrative counterexample `src/pages/SignupPage.ts`) — `createNewAccount`'s
 title interpolates all 13 signup parameters, starting
@@ -125,7 +121,7 @@ the password leads, and the identifying inputs drown in noise.
 
 ❌ Card data in a title (illustrative counterexample `src/pages/PaymentPage.ts`) — `pay()`
 interpolates `` `Card Number ${cardNumber}, CVC ${cvc}` `` into every report;
-canonical form names only the cardholder.
+use a value-free payment title.
 
 ## 4. Make the step title say exactly what the method does
 
@@ -209,10 +205,10 @@ mechanical interactions, one business step:
 
 ```ts
 async login(username: string, password: string) {
-  await step(`...`, async () => {
-    await this.ui.fill(this.loginEmail_Input, username);
-    await this.ui.fill(this.loginPassword_Input, password);
-    await this.ui.click(this.login_Button);
+  await step('Log in with configured credentials', async () => {
+    await this.ui.fill(this.loginUsername_input, username);
+    await this.ui.fill(this.loginPassword_input, password);
+    await this.ui.click(this.login_button);
   });
 }
 ```
@@ -257,8 +253,8 @@ already covers the intent
 
 A second copy of the same intent is redundancy — a blocking review finding
 (`duplicate-action-method`). Two intent-named methods over the *same*
-mechanics are fine when the business meanings differ: `src/pages/HeaderPage.ts`
-deliberately has both `clickOnSignupLoginLink()` and `clickOnLogoutButton()` clicking
+mechanics are fine when the business meanings differ: an illustrative shared header
+may have both `clickOnSignupLoginLink()` and `clickOnLogoutButton()` clicking
 `signupLoginLogout_link`, because a spec calling "logout" should read as logout. What
 is never fine is two methods with the same name-meaning and diverging bodies.
 
@@ -405,8 +401,8 @@ This skill does NOT cover:
 - [ ] Public ⇔ step-wrapped; private helper ⇔ step-less — no public step-less
       action, no step-opening private helper
 - [ ] Step title reads as a business step, matches what the body does, and
-      interpolates the 1–3 identifying business parameters — never the full
-      payload; credential-free cleanup titles follow §4a and utility-classes §20
+      interpolates useful non-sensitive parameters when appropriate — never the full
+      payload; value-free titles for sensitive actions and cleanup follow §4a and utility-classes §20
 - [ ] No secrets (passwords, tokens, payment-card numbers/CVC) anywhere in the
       step title; upload titles carry the file name, never the path
 - [ ] Scenario assertions live in `verify*` methods; focused cleanup methods may assert lifecycle postconditions under §4a

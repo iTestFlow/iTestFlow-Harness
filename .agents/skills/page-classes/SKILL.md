@@ -10,8 +10,8 @@ Resolve this skill to its real path before following references. Read the
 
 A page class is the GUI business layer for exactly one HTML page or one shared skeleton
 area. It owns that page's locators, actions, and validations behind intent-named methods —
-no base classes, no exception handling, no logic. The existing files in `pages/`
-(`LoginPage.ts`, `HomePage.ts`, `HeaderPage.ts`) are the living style reference.
+no base classes, no exception handling, no logic. Use the consumer's existing page classes and the shipped `examples/src/pages/LoginPage.ts`
+(accessed via the resolved package root) as the style reference.
 
 Every directly routable page exposes public async `navigate()`; classify supported
 entry and document shared/flow-only exceptions under [playbook practice 3](references/playbook.md#3-every-directly-routable-page-exposes-navigate).

@@ -9,24 +9,17 @@ or to the project files quoted below.
 Model each HTML page under test as exactly one class in `pages/`, named `<Name>Page` (§2).
 Skeleton areas that repeat across pages — header, footer, side menu — get their **own**
 page class instead of being duplicated into every page (§1). That is the project's
-"common/shared pages" mechanism: `src/pages/HeaderPage.ts` owns the navigation bar once, and
-every flow that needs it composes it in the spec:
-
-```ts
-// tests/LoginTests.spec.ts
-await homePage.navigate();
-await headerPage.clickOnSignupLoginLink();
-await loginPage.login(email, testData.password);
-```
+"common/shared pages" mechanism. For example, a consumer may compose a shared
+header with other page objects in the spec. Do not invent a header or home page
+for the shipped login example: it calls `loginPage.navigate()` directly after setup.
 
 ❌ Copying `cart_link` / `signupLoginLogout_link` locators into `HomePage`, `LoginPage`,
 and every future page — one DOM change then costs N edits.
 
-✅ (illustrative counterexample) `FooterPage` is the proven second skeleton-area class: routeless, no
+✅ Illustrative shared `FooterPage`: routeless, no
 `navigate()`, reached through whichever page renders it — and a skeleton class may own a
-real form service (`subscribeWithEmail(email)`), not only link clicks. Fix its two
-defects when adopting it: the step-less `scrollToFooter()` and the suffix-less
-`successMessage` field.
+real form service (`subscribeWithEmail(email)`), not only link clicks. Wrap actions
+in steps and use canonical locator suffixes.
 
 **Ownership follows the rendering page, never the flow.** Every locator belongs to the
 class of the page that renders its element. Litmus: a class named after a flow, feature,
@@ -62,8 +55,8 @@ export class ExamplePage {
 }
 ```
 
-The banners are exactly `///// Actions` and `///// Validations`, as in all three existing
-pages (`src/pages/LoginPage.ts`, `src/pages/HomePage.ts`, `src/pages/HeaderPage.ts`). A stray
+The banners are exactly `///// Actions` and `///// Validations`, as in the shipped
+`examples/src/pages/LoginPage.ts`. A stray
 `/////////Assertions` banner is legacy — fold its methods under `///// Validations` when
 you next touch that file (§3). The variant catalog to fold on touch is wider than that:
 the illustrative counterexample alone has `//Actions`, `//Assertions`, `////Actions`, `//// Validations`,
@@ -90,8 +83,8 @@ example uses an absolute URL because its runner has no `baseURL`:
 readonly page: Page;
 readonly url: string = `${applications.app.url}/login`;
 ...
-async navigate(): Promise<void> {
-  await step(`Navigate to Login Page`, async () => {
+async navigate() {
+  await step('Navigate to Login Page', async () => {
     await this.ui.goto(this.page, this.url);
   });
 }
@@ -166,9 +159,9 @@ is proven by validation methods, not by construction:
 // src/pages/LoginPage.ts
 constructor(page: Page) {
   this.page = page;
-  this.loginEmail_Input = page.locator('[data-qa="login-email"]');
-  this.loginPassword_Input = page.locator('[data-qa="login-password"]');
-  this.login_Button = page.locator('[data-qa="login-button"]');
+  this.loginUsername_input = page.locator('[data-qa="login-username"]');
+  this.loginPassword_input = page.locator('[data-qa="login-password"]');
+  this.login_button = page.locator('[data-qa="login-button"]');
   ...
 }
 ```
@@ -187,8 +180,8 @@ expose a synchronous method that returns a `Locator`. It is named like a locator
 (§3 item 3), and stays inside the class — actions consume it:
 
 ```ts
-// src/pages/HomePage.ts
-viewProduct_Button(productName: string): Locator {
+// Illustrative product-page method
+private viewProduct_button(productName: string): Locator {
   return this.page
     .locator("div.product-image-wrapper", { hasText: productName })
     .locator("a[href^='/product_details/']");
@@ -196,13 +189,13 @@ viewProduct_Button(productName: string): Locator {
 ...
 async clickViewProduct(productName: string) {
   await step(`Click View Product for ${productName}`, async () => {
-    await this.ui.click(this.viewProduct_Button(productName));
+    await this.ui.click(this.viewProduct_button(productName));
   })
 }
 ```
 
-Note: the `_Button` suffix casing in this legacy file is §2-legacy; new dynamic locator
-methods use the lowercase suffix (`viewProduct_button`) — naming rules in
+Legacy consumers may use `_Button`; new dynamic locator methods use lowercase
+suffixes — naming rules in
 [element-locators](../../element-locators/SKILL.md).
 
 Make dynamic locator methods `private` in new classes — same encapsulation rule as
@@ -222,7 +215,7 @@ technical behavior goes to `utils/`.
 // ❌ Selenium-era reflex — banned here
 export class LoginPage extends BasePage { ... }
 
-// ✅ src/pages/HeaderPage.ts — standalone class, composed in the spec next to LoginPage
+// ✅ Illustrative shared header — standalone class, composed in the spec
 export class HeaderPage {
   readonly page: Page;
   ...
@@ -260,8 +253,7 @@ data transformation, that concern belongs in `utils/`
 The class surface models what the user accomplishes on that page, not every element it
 contains: `LoginPage.login(username, password)` is one service that fills two inputs and
 clicks — not a public `enterEmail()` / `enterPassword()` / `clickLoginButton()` trio the
-spec must choreograph. Skeleton classes are the calibration point: in
-`src/pages/HeaderPage.ts` each `clickOnCartLink()`-style method **is** the business service,
+spec must choreograph. For a shared header, a `clickOnCartLink()`-style method **is** the business service,
 because navigating via one link is all a header does. Method granularity and step-title
 rules are detailed in [action-methods](../../action-methods/SKILL.md).
 
@@ -310,17 +302,17 @@ history remembers. ❌ (illustrative counterexample) `ProductQuantityPage` ships
 
 ## 14. Know the legacy status of the existing pages — refine, don't rewrite
 
-The three existing page files predate parts of the canon. When editing them, match the
+Existing consumer pages may predate parts of the canon. When editing them, match the
 file's local style and tighten only what you are already touching (§2 legacy note, §4.10);
 never mass-rename working code. In **new** classes, use the canonical form:
 
-| In `pages/` today | Status | Canonical form (new code) |
+| Illustrative legacy consumer pattern | Status | Canonical form (new code) |
 |---|---|---|
 | `readonly loginEmail_Input: Locator` (public) | Legacy (§5) | `private readonly` locator fields |
 | `login_Button`, `login_Error_Message` (capitalized/mixed suffix) | Legacy (§2) | Lowercase suffix: `login_button`, `loginError_msg` — see [element-locators](../../element-locators/SKILL.md) |
 | `HomePage.viewProduct_Button(...)` (capitalized suffix on a dynamic locator method) | Legacy (§2) | Lowercase suffix: `viewProduct_button(...)` |
 | `HeaderPage.assertUserLoggedinSuccessfully()` | Legacy alias (§5) | `verify*` prefix — see [validation-methods](../../validation-methods/SKILL.md) |
-| `LoginPage.login()` interpolates the password into its step title | Known violation (§4.7) | Never put secrets in step titles — see [action-methods](../../action-methods/SKILL.md) |
+| Password interpolated into a login step title | Violation (§4.7) | The starter uses a value-free login title — see [action-methods](../../action-methods/SKILL.md) |
 | `HomePage` inline `page.goto('')`, no `url` field | Minor drift (§3) | Declare `readonly url` and use it in `navigate()` |
 
 Report-facing behavior (step nesting, titles, attachment names) is preserved unless the

@@ -410,7 +410,7 @@ registration/cancellation plumbing. A justified public lifecycle fixture remains
 | Kind | Home | Example |
 |---|---|---|
 | Business input / expected value (environment-agnostic) | paired `*TestJsonFile.json` | `"invalidEmail"`, `errorMessages.*` |
-| Environment data (varies per env, not secret) | `playwright.config.ts` / `src/config/*.ts` | `baseURL`, `databases.applicationDb.server` |
+| Environment data (varies per env, not secret) | `playwright.config.ts` / `src/config/*.ts` | configured application URL, `databases.appDb.server` |
 | Externally provisioned access | `process.env`/CI secrets | `DB_USER`, `DB_PASSWORD` |
 | Disposable generated input | Owning per-attempt variable/test-scoped fixture | Generated account password, email, returned ID |
 | Reporting metadata ID | Literal Allure call in the spec | Known case ID or real associated bug ID |
