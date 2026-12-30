@@ -202,7 +202,7 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
     } catch (error) {errors.push(`.harness configuration is invalid: ${error.message}`);}
   }
   const integrationsFile = consumerPath(roots, '.harness/integrations.json');
-  const hasIntegrations = existsSync(integrationsFile), inspectReporter = installed && !evidence.reporterAvailable;
+  const hasIntegrations = existsSync(integrationsFile), inspectReporter = installed && evidence.missingReporterFiles.length > 0;
   let missingReporter = false, templates = {state: 'NONE'};
   if (hasIntegrations || inspectReporter) {
     try {
@@ -257,7 +257,7 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
   if (reporter || missingReporter) {
     const delivery = features.find(item => item.name === 'Allure reporting');
     delivery.status = UNAVAILABLE;
-    delivery.detail = [delivery.detail, missingReporter ? 'Playwright config requires a readable src/utils/AllureReport.ts.' : 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
+    delivery.detail = [delivery.detail, missingReporter ? 'Restore the files required by the configured Allure reporter: ' + evidence.missingReporterFiles.join(', ') + '.' : 'Copied reporter requires coordinated adoption before verified delivery.'].filter(Boolean).join(' ');
   }
   const unprovisioned = [...pipelines].filter(([, text]) => /playwright\s+test/.test(text) && !/playwright\s+install/.test(text)).map(([file]) => file);
   if (!pipelines.size) feature('CI pipeline', OPTIONAL);
@@ -277,7 +277,7 @@ function assess({projectRoot, packageRoot, addEnvKeys = false, reassess = false,
   }
 
   let envKeysAdded = [];
-  if (addEnvKeys && missing.size) {
+  if (addEnvKeys && !errors.length && missing.size) {
     envKeysAdded = [...missing].filter(name => !(name in environment)).sort();
     if (envKeysAdded.length) {
       const file = consumerPath(roots, '.env'), existing = existsSync(file) ? readFileSync(file, 'utf8') : '';

@@ -317,6 +317,16 @@ flow('C1', 'An empty folder gets the harness and the starter', () => {
   assert.equal(report.health.status, 'healthy');
   assert(harness(c1, 'check').stdout.includes('itestflow-harness ' + manifest.version), 'Human check must identify the verified installation.');
   const cli = join(c1, 'node_modules/itestflow-harness/scripts/cli.mjs');
+  const support = 'src/utils/Evidence.ts', evidence = readFileSync(join(c1, support));
+  assert.equal(feature(report, 'Allure reporting'), 'ready');
+  try {
+    rmSync(join(c1, support));
+    const json = run([cli, 'check', '--json'], c1), text = run([cli, 'check'], c1);
+    assert.equal(json.exitCode, 0); assert.equal(text.exitCode, 0);
+    const delivery = parse(json).features.find(item => item.name === 'Allure reporting');
+    assert.equal(delivery.status, 'unavailable');
+    assert(delivery.detail.includes(support) && text.stdout.includes(delivery.detail));
+  } finally {writeFileSync(join(c1, support), evidence);}
   for (const file of ['package.json', 'package-lock.json']) {
     const original = readFileSync(join(c1, file));
     try {
@@ -360,6 +370,17 @@ flow('C1', 'An empty folder gets the harness and the starter', () => {
     '.harness/knowledge/reviewed.md': '# Reviewed synthetic knowledge\n', '.harness/integrations.json': JSON.stringify({version: 1, ado: {organizationUrl: 'https://dev.azure.com/example-org', project: 'Synthetic', credentialRef: 'SYN_ADO_PAT'}}) + '\n',
     '.harness/runs/local.json': '{}\n', '.harness/knowledge-candidates/local.md': 'Unreviewed synthetic observation\n'});
   write(c1, {'.harness/runs/context-request.json': JSON.stringify({version: 1, contextId: 'synthetic-qa', identity: {project: 'Synthetic'}, scope: {application: 'starter', environment: 'qa'}, sources: [{id: 'requirements', kind: 'file', path: '.harness/sources/requirements.md'}]})});
+  // A configured credential reference is missing, but a failed installation check cannot add it.
+  const lockPath = join(c1, 'package-lock.json'), originalLock = readFileSync(lockPath), environment = fingerprint(c1, ['.env']);
+  try {
+    const stale = JSON.parse(originalLock);
+    stale.packages['node_modules/itestflow-harness'].version = '0.0.0';
+    writeFileSync(lockPath, JSON.stringify(stale));
+    const blocked = run([cli, 'check', '--add-env-keys', '--json'], c1), diagnosis = parse(blocked);
+    assert.equal(blocked.exitCode, 1); assert.equal(diagnosis.health.status, 'broken');
+    assert(diagnosis.features.some(item => item.detail?.includes('SYN_ADO_PAT')));
+    assert.deepEqual(diagnosis.envKeysAdded, []); assert.deepEqual(fingerprint(c1, ['.env']), environment);
+  } finally {writeFileSync(lockPath, originalLock);}
   const retrieved = parse(harness(c1, 'context', 'retrieve', '--request', '.harness/runs/context-request.json'));
   assert.equal(retrieved.snapshot.status, 'complete'); assert(!existsSync(join(c1, '.harness/context')), 'Transient context was saved.');
   const captured = parse(harness(c1, 'context', 'update', '--request', '.harness/runs/context-request.json')); assert.equal(captured.saved, true);

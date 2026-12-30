@@ -226,7 +226,14 @@ export function installation(roots, manifest, lock, archive, errors, pending, co
   copies ??= consumerCopies(root);
   const prior = target.integrity && !errors.length ? history(root, {...target, values: starter.values}, pending) : {};
   const utilities = compareStarter(root, manifest, lock, starter.values, prior.values, prior.seeded, copies);
-  return {target, skills, prior, utilities, pluginReady, native, reporterAvailable: Boolean(copies['src/utils/AllureReport.ts'])};
+  // Only the verified starter reporter establishes these direct imports.
+  const reporter = 'src/utils/AllureReport.ts';
+  let missingReporterFiles = [];
+  if (!copies[reporter]) missingReporterFiles.push(reporter);
+  else if (copies[reporter].normalized === starter.values.get(reporter)) {
+    missingReporterFiles = ['src/utils/Evidence.ts', 'src/utils/Logger.ts', 'src/config/reporting.ts'].filter(path => !copies[path]);
+  }
+  return {target, skills, prior, utilities, pluginReady, native, missingReporterFiles};
 }
 
 export function instructions(roots) {

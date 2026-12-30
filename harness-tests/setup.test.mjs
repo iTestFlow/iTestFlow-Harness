@@ -89,12 +89,13 @@ test('legacy starter proof binds a matching journal and receipt to direct starte
  assert.deepEqual(history(root,{...target,name:'itestflow-harness'}).seeded,[]);
 });
 
-test('installed assessment distinguishes runtime integrity from archive-backed skill coverage and edited instructions',t=>{
+function installedAssessment(t){
  const root=project(t),name='itestflow-harness',location='node_modules/'+name,installed=join(root,location);
  for(const file of ['VERSION','CHANGELOG.md','scripts/managed-digests.json','scripts/legacy-skill-hashes.json','scripts/redirect-skill-hashes.json','.agents/skills/ROOTS.md','.agents/skills/test-data/SKILL.md','.claude-plugin/plugin.json'])put(installed,file,readFileSync(join(packageRoot,file)));
  const path='.harness/vendor/'+archiveName,spec='file:'+path,dep='node_modules/synthetic-runtime';
  const pkg={name,version:VERSION,bin:{[name]:'scripts/cli.mjs'},dependencies:{'synthetic-runtime':'1.0.0'}};
- const file=archive(join(root,path),pkg,{'.agents/skills/test-data/SKILL.md':'expected','examples/playwright.config.ts':readFileSync(join(packageRoot,'examples/playwright.config.ts'))});
+ const file=archive(join(root,path),pkg,{'.agents/skills/test-data/SKILL.md':'expected','examples/playwright.config.ts':readFileSync(join(packageRoot,'examples/playwright.config.ts')),
+  'examples/src/utils/AllureReport.ts':readFileSync(join(packageRoot,'examples/src/utils/AllureReport.ts'))});
  const manifest={devDependencies:{[name]:spec}},entry={version:VERSION,resolved:spec,integrity:integrity(file)};
  const lock={packages:{'':manifest,[location]:entry,[dep]:{version:'2.0.0'},[location+'/'+dep]:{version:'1.0.0'}}};
  const save=()=>put(root,'package-lock.json',JSON.stringify(lock));
@@ -103,12 +104,40 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  for(const [base,version] of [[root,'2.0.0'],[installed,'1.0.0']]){
   put(base,dep+'/package.json',JSON.stringify({name:'synthetic-runtime',version}));put(base,dep+'/index.js','throw Error("never execute")');
  }
- const check=()=>runCheck({projectRoot:root,packageRoot:installed,reassess:true});
+ const check=(options={})=>runCheck({projectRoot:root,packageRoot:installed,...options});
  for(const [dep,version] of Object.entries({allure:'3.19.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'})){
   manifest.devDependencies[dep]=version;lock.packages['node_modules/'+dep]={version};
   put(root,'node_modules/'+dep+'/package.json',JSON.stringify({name:dep,version}));
  }
  put(root,'package.json',JSON.stringify(manifest));save();
+ return {root,installed,check,entry,lock,manifest,save,file,dep,location};
+}
+
+test('installed check never creates or appends environment keys after fatal diagnostics',t=>{
+ const {root,check,entry,save}=installedAssessment(t),env=join(root,'.env');
+ put(root,'.harness/project.json',JSON.stringify({version:1,defaultEnvironment:'qa',environments:{qa:{environmentMode:'test',apiTargets:['api'],databaseTargets:[]}}}));
+ put(root,'.harness/targets.json',JSON.stringify({api:{api:{baseUrl:'https://api.example.test',credentialRef:'env:SYN_H229_TOKEN'}},databases:{}}));
+ const add=()=>check({addEnvKeys:true});
+ const verifyBlocked=()=>{
+  const result=add();assert.equal(result.health.status,'broken');assert(result.errors.length);assert.deepEqual(result.envKeysAdded,[]);
+ };
+ const original=Buffer.from('# team\r\nSYN_EXISTING=kept');
+ for(const [key,bad] of [['version','0.0.1'],['integrity','sha512-wrong']]){
+  const good=entry[key];entry[key]=bad;save();verifyBlocked();assert(!existsSync(env));
+  put(root,'.env',original);verifyBlocked();assert.deepEqual(readFileSync(env),original);rmSync(env);
+  entry[key]=good;save();
+ }
+ for(const name of ['package.json','package-lock.json']){
+  const bytes=readFileSync(join(root,name));put(root,name,'{invalid');verifyBlocked();assert(!existsSync(env));put(root,name,bytes);
+ }
+ assert.equal(check().health.status,'healthy');check({reassess:true});assert(!existsSync(env));
+ put(root,'.env',original);assert.deepEqual(add().envKeysAdded,['SYN_H229_TOKEN']);assert.deepEqual(add().envKeysAdded,[]);
+ assert.equal(readFileSync(env,'utf8'),original.toString()+'\nSYN_H229_TOKEN=\n');
+ rmSync(env);assert.deepEqual(add().envKeysAdded,['SYN_H229_TOKEN']);assert.equal(readFileSync(env,'utf8'),'SYN_H229_TOKEN=\n');
+});
+
+test('reporter prerequisites apply only to the configured, recognized starter',t=>{
+ const {root,check}=installedAssessment(t);
  const reporter=()=>check().features.find(item=>item.name==='Allure reporting');
  put(root,'playwright.config.ts',readFileSync(join(packageRoot,'examples/playwright.config.ts')));
  assert.equal(reporter().status,'unavailable');assert.match(reporter().detail,/AllureReport/);
@@ -126,11 +155,28 @@ test('installed assessment distinguishes runtime integrity from archive-backed s
  put(root,'playwright.config.ts',single);
  assert.equal(reporter().status,'unavailable');assert.deepEqual(check().errors,[]);
  assert.deepEqual(allureLinkTemplates(single),{state:'UNRESOLVED'});
- put(root,'src/utils/AllureReport.ts',readFileSync(join(packageRoot,'examples/src/utils/AllureReport.ts')));
+ const copy=path=>put(root,path,readFileSync(join(packageRoot,'examples',path)));
+ put(root,'src/utils/AllureReport.ts','export default class CustomReporter {}');assert.equal(reporter().status,'ready');
+ copy('src/utils/AllureReport.ts');
+ const required=['src/utils/Evidence.ts','src/utils/Logger.ts','src/config/reporting.ts'];
+ for(const path of required)copy(path);
  assert.equal(reporter().status,'ready');
+ for(const path of required){
+  rmSync(join(root,path));const feature=reporter();assert.equal(feature.status,'unavailable');assert(feature.detail.includes(path));
+  assert.deepEqual(check().errors,[]);copy(path);assert.equal(reporter().status,'ready');
+ }
  put(root,'playwright.config.ts',readFileSync(join(packageRoot,'examples/playwright.config.ts')));
  assert.equal(reporter().status,'ready');
 
+ rmSync(join(root,required[0]));assert.equal(reporter().status,'unavailable');
+ for(const config of ['// '+literal+'\nexport default {};','export default {reporter: custom};']){
+  put(root,'playwright.config.ts',config);assert.equal(reporter().status,'ready');
+ }
+});
+
+test('installed assessment distinguishes runtime integrity from archive-backed skill coverage and edited instructions',t=>{
+ const {root,installed,check:assess,entry,lock,manifest,save,file,dep,location}=installedAssessment(t);
+ const check=()=>assess({reassess:true});
  const readiness=(prefix)=>check().features.find(item=>item.name.startsWith(prefix))?.status;
  const links=['.agents/skills/test-data','.claude/skills/test-data'];
  const register=paths=>put(root,'.harness/links.json',JSON.stringify({version:1,links:paths}));
