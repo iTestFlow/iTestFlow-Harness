@@ -1,6 +1,6 @@
 ---
 name: harness-setup
-description: "Use when installing, updating, repairing, configuring or rolling back the iTestFlow Harness in a project — \"install the harness from <repository>\", \"update the harness and preserve my customizations\", \"here is my project information; configure the harness\", adding an environment, application URL, API or database target, Azure DevOps or Jira, secrets or a CI pipeline, or when the harness skills are missing."
+description: "Use for installation health checks, upgrade reassessment, scoped consumer utility adoption, or when installing, updating, repairing, configuring or rolling back the iTestFlow Harness in a project — \"install the harness from <repository>\", \"update the harness and preserve my customizations\", \"here is my project information; configure the harness\", adding an environment, application URL, API or database target, Azure DevOps or Jira, secrets or a CI pipeline, or when the harness skills are missing."
 ---
 
 # Harness setup
@@ -14,8 +14,13 @@ workflow and gates; select native adapters and preserve the captured source iden
 Resolve this skill to its real path before following references. Read the
 [package and consumer boundaries](../ROOTS.md); mutable state belongs to the consumer.
 
-Three requests cover the harness lifecycle. Follow
-[references/playbook.md](references/playbook.md) for each:
+Follow only the requested path in [references/playbook.md](references/playbook.md).
+
+- **Check or reassess** - use the installed `npx --no itestflow-harness check`.
+  Add `--reassess` for verified history or `--json` for details. Keep it read-only.
+- **Adopt selected utilities** - follow the requested consumer adoption guidance
+  in the playbook. Respect the authorized scope and preserve custom logic.
+  Neither path downloads a release or runs setup.
 
 1. **Install or update** — download one release, verify it, run `setup`, report the
    summary and the diff (§1).

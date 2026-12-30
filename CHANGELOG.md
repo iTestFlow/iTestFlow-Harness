@@ -4,13 +4,15 @@
 
 ### Upgrade actions
 
-- #221 Follow the [v5 to v6 guide](docs/migration-v6.md). The old bootstrap cannot find the renamed archive. Verify itestflow-harness and its checksum from one release and run setup --dry-run first. Review CLI, imports, hook order, host refresh and rollback.
-- #213 Review [UI readiness](docs/reference/ui-readiness.md). Retire clickUntilRevealed. Use ensureExpanded only for setup with reliable initialized ARIA state. Preserve business transitions under test.
+- **Required** #221 Follow the [v5 to v6 guide](docs/migration-v6.md). The old bootstrap cannot find the renamed archive. Verify itestflow-harness and its checksum from one release and run setup --dry-run first. Review CLI, imports, hook order, host refresh and rollback.
+- **Recommended** #213 Review [UI readiness](docs/reference/ui-readiness.md). Retire clickUntilRevealed. Use ensureExpanded only for setup with reliable initialized ARIA state. Preserve business transitions under test.
 
-- #214 replaces local API and DB redact flags. [Merge the evidence utilities and reporting settings together](docs/reporting.md#protected-evidence), preserve explicit body suppression, review native artifacts and move CI uploads to verified invocation copies. Never convert a local opt-out to global Off.
+- **Required** #214 replaces local API and DB redact flags. [Merge the evidence utilities and reporting settings together](docs/reporting.md#protected-evidence), preserve explicit body suppression, review native artifacts and move CI uploads to verified invocation copies. Never convert a local opt-out to global Off.
 
-- #223 Review existing query sources and signed requests **before** changing Playwright. Upgrade the consumer's `@playwright/test`, `playwright`, lockfile, browser binaries and copied ApiActions together using the [migration checks](docs/reference/api-replay.md#upgrade-or-roll-back). Setup preserves existing frameworks. Verify generated tests twice with retries off.
-- #212 Merge the [consumer API changes](docs/reference/api-replay.md#upgrade-or-roll-back) into existing copies. Review credential overrides, redirects, implicit 401 recovery and reports that depend on payload attachments. Setup preserves custom files.
+- **Required** #223 Review existing query sources and signed requests **before** changing Playwright. Upgrade the consumer's `@playwright/test`, `playwright`, lockfile, browser binaries and copied ApiActions together using the [migration checks](docs/reference/api-replay.md#upgrade-or-roll-back). Setup preserves existing frameworks. Verify generated tests twice with retries off.
+- **Recommended** #212 Merge the [consumer API changes](docs/reference/api-replay.md#upgrade-or-roll-back) into existing copies. Review credential overrides, redirects, implicit 401 recovery and reports that depend on payload attachments. Setup preserves custom files.
+
+- **Optional** #229 Run `npx --no itestflow-harness check --reassess` to revisit verified upgrade guidance. Without matching history, review current findings and [migration guidance](docs/migration-v6.md) before adopting copied utilities.
 
 ### Changes
 

@@ -1,8 +1,7 @@
 import {spawn, spawnSync} from 'node:child_process';
-import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
 import {existsSync, readFileSync, writeFileSync, mkdirSync} from 'node:fs';
-import {join, dirname} from 'node:path';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {data, fingerprint, requireThat, integer, frozen} from '../execution-core/data.mjs';
 import {transaction, relativeFile, snapshot} from './storage.mjs';
@@ -11,7 +10,7 @@ import {readJson} from '../project-config.mjs';
 import {allureLinkTemplates} from '../convention-source.mjs';
 import {generationBlocker} from './reasons.mjs';
 import {reserveAllureReport} from '../reporting/history.mjs';
-import {GENERATION_PLAYWRIGHT} from './runner-version.mjs';
+import {GENERATION_PLAYWRIGHT, resolveRunner} from './runner-version.mjs';
 
 const reporter = fileURLToPath(new URL('./reporter.cjs', import.meta.url));
 const reportingReporter = fileURLToPath(new URL('../reporting/verification-reporter.mjs', import.meta.url));
@@ -62,11 +61,9 @@ export function assessVerification(handoff, selected, report, invocation, exitCo
 }
 
 function nativeRunner(roots) {
-  const require = createRequire(join(roots.projectRoot, 'package.json'));
-  const testPackage = require.resolve('@playwright/test/package.json'), nativePackage = require.resolve('playwright/package.json');
-  const versions = [testPackage, nativePackage].map(path => JSON.parse(readFileSync(path, 'utf8')).version);
+  const {cli, versions} = resolveRunner(roots.projectRoot);
   requireThat(versions.every(version => version === GENERATION_PLAYWRIGHT), `The generation verification adapter requires the validated Playwright Test ${GENERATION_PLAYWRIGHT} installation.`);
-  return {cli: join(dirname(nativePackage), 'cli.js'), version: versions[0]};
+  return {cli, version: versions[0]};
 }
 
 async function command(roots, cli, args, environment, timeoutMs) {

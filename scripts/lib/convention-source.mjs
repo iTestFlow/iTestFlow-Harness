@@ -243,10 +243,12 @@ export function pageNavigationFindings(text, {spec = false} = {}) {
   return findings;
 }
 
-function fields(tokens) {
+function fields(tokens, allowEarlierSpread = false) {
   if (tokens[0]?.value !== '{' || expressionEnd(tokens, 0) !== tokens.length - 1) return undefined;
   const result = new Map();
   for (const part of expressions(tokens.slice(1, -1))) {
+    // The starter spreads output options before its explicit reporter. Later spreads can override it.
+    if (allowEarlierSpread && !result.has('reporter') && part.slice(0, 3).map(token => token.value).join('') === '...') continue;
     if (!['identifier', 'string'].includes(part[0]?.kind) || part[1]?.value !== ':' || result.has(part[0].value)) return undefined;
     result.set(part[0].value, part.slice(2));
   }
@@ -269,8 +271,7 @@ export function validateAllureLinks(value) {
   return links;
 }
 
-/** Read the literal tms/issue options of one reporter entry. Dynamic config remains supported by normal Playwright runs. */
-export function allureLinkTemplates(text) {
+function literalReporters(text, forReadiness = false) {
   const tokens = sourceTokens(text), exports = [];
   for (let index = 0; index < tokens.length; index++) {
     if (tokens[index].value === 'export' && tokens[index].kind === 'identifier' && tokens[index + 1]?.value === 'default') exports.push(index + 2);
@@ -297,17 +298,34 @@ export function allureLinkTemplates(text) {
   // CommonJS exports remain mutable after assignment. Only a terminal literal is
   // statically conclusive; do not resolve later assignments or other expressions.
   if (tokens[start - 1]?.value === '=' && tokens.slice(exportEnd + 1).some(token => token.value !== ';')) return {state: 'UNRESOLVED'};
-  const config = fields(configTokens);
+  const config = fields(configTokens, forReadiness);
   if (!config) return {state: 'UNRESOLVED'};
   if (!config.has('reporter')) return {state: 'NONE'};
   const reporter = config.get('reporter');
+  // A single literal path requires the file but supplies no link-template evidence.
+  if (forReadiness && reporter.length === 1 && reporter[0].kind === 'string') return {entries: [[reporter]]};
   if (reporter[0]?.value !== '[' || expressionEnd(reporter, 0) !== reporter.length - 1) return {state: 'UNRESOLVED'};
-  const entries = expressions(reporter.slice(1, -1)), matches = [];
+  const entries = [];
 
-  for (const entry of entries) {
+  for (const entry of expressions(reporter.slice(1, -1))) {
     if (entry[0]?.value !== '[' || expressionEnd(entry, 0) !== entry.length - 1) return {state: 'UNRESOLVED'};
     const parts = expressions(entry.slice(1, -1));
     if (parts[0]?.length !== 1 || parts[0][0].kind !== 'string') return {state: 'UNRESOLVED'};
+    entries.push(parts);
+  }
+  return {entries};
+}
+
+export function requiresAllureReporter(text) {
+  return literalReporters(text, true).entries?.some(parts => parts[0][0].value === './src/utils/AllureReport.ts') ?? false;
+}
+
+/** Read the literal tms/issue options of one reporter entry. Dynamic config remains supported by normal Playwright runs. */
+export function allureLinkTemplates(text) {
+  const {entries, state} = literalReporters(text);
+  if (!entries) return {state};
+  const matches = [];
+  for (const parts of entries) {
     // Legacy AllureReport entries had no options and only generated HTML.
     if (parts[0][0].value === 'allure-playwright'
       || (parts[0][0].value === './src/utils/AllureReport.ts' && parts.length > 1)) matches.push(parts);

@@ -3,8 +3,8 @@ import {gunzipSync} from 'node:zlib';
 import {createHash} from 'node:crypto';
 
 const text = bytes => bytes.toString('utf8').replace(/\0[\s\S]*$/, '');
-/** Read package.json in memory. Only identical reinstalls also collect regular skill files. */
-export function archiveManifest(path, skillNames) {
+/** Read package.json in memory. Optionally collect regular skills and selected starter entries in the same pass. */
+export function archiveManifest(path, skillNames, starter) {
   let manifest;
   const tar = gunzipSync(readFileSync(path), {maxOutputLength: 256 * 1024 * 1024});
   for (let offset = 0; offset + 512 <= tar.length;) {
@@ -16,11 +16,12 @@ export function archiveManifest(path, skillNames) {
     const entry = prefix ? `${prefix}/${name}` : name;
     if (entry === 'package/package.json') {
       manifest = JSON.parse(tar.subarray(offset + 512, offset + 512 + size).toString('utf8'));
-      if (!skillNames) return manifest;
+      if (!skillNames && !starter) return manifest;
     }
-    if (skillNames && (!header[156] || header[156] === 0x30)) { // tar regular file (NUL or '0')
+    if (!header[156] || header[156] === 0x30) { // tar regular file (NUL or '0')
       const skill = /^package\/\.agents\/skills\/([a-z][a-z0-9-]*)\/SKILL\.md$/.exec(entry);
-      if (skill) skillNames.add(skill[1]);
+      if (skill) skillNames?.add(skill[1]);
+      if (starter && entry.startsWith('package/examples/')) starter(entry.slice(17), tar.subarray(offset + 512, offset + 512 + size));
     }
     offset += 512 + Math.ceil(size / 512) * 512;
   }

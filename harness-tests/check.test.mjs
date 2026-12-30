@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
+import {symlinkSync, mkdtempSync, realpathSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, readlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, dirname, relative, isAbsolute} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -97,9 +97,56 @@ test('an unadopted project reports what is missing without failing',t=>{
  assert.equal(status(result,'Work-item links'),undefined);
 });
 
+test('generation needs the native package metadata export without loading consumer code',t=>{
+ const root=project(t),devDependencies={'@playwright/test':'1.66.1',playwright:'1.66.1'};
+ const packages={'':{devDependencies}};
+ for(const [name,version] of Object.entries(devDependencies)){
+  packages['node_modules/'+name]={version};
+  put(root,'node_modules/'+name+'/package.json',JSON.stringify({name,version,exports:{}}));
+ }
+ put(root,'node_modules/playwright/cli.js','throw Error("never execute")');
+ put(root,'package.json',JSON.stringify({devDependencies}));put(root,'package-lock.json',JSON.stringify({packages}));
+ const report=check(root);assert.deepEqual(report.errors,[]);assert.equal(status(report,'generation').status,UNAVAILABLE);
+});
+
+test('consumer runner and reporter declarations must agree with the lock before reporting readiness', t => {
+ const root=project(t),devDependencies={'@playwright/test':'1.66.1',playwright:'1.66.1',allure:'3.19.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'};
+ const packages={'':{devDependencies:{...devDependencies}}};
+ for(const [name,version] of Object.entries(devDependencies)){
+  packages['node_modules/'+name]={version};
+  put(root,'node_modules/'+name+'/package.json',JSON.stringify({name,version}));
+ }
+ const run=()=>{
+  put(root,'package.json',JSON.stringify({devDependencies}));
+  put(root,'package-lock.json',JSON.stringify({packages}));
+  const result=check(root);assert.deepEqual(result.errors,[]);return result;
+ };
+ assert.equal(status(run(),'generation').status,UNAVAILABLE,'No native CLI');
+ put(root,'node_modules/playwright/cli.js','throw Error("never execute")');
+ assert.equal(status(run(),'generation').status,READY);assert.equal(status(run(),'Allure').status,READY);
+ delete devDependencies.playwright;delete packages[''].devDependencies.playwright;
+ assert.equal(status(run(),'generation').status,READY,'Hoisted runtime from @playwright/test');
+ packages[''].devDependencies.playwright='1.66.1';
+ devDependencies.playwright='1.63.0';devDependencies.allure='3.0.0';
+ const stale=run();
+ for(const feature of ['generation','Allure']){
+  assert.equal(status(stale,feature).status,UNAVAILABLE);assert.match(status(stale,feature).detail,/reconcile/);
+ }
+ devDependencies.playwright=packages[''].devDependencies.playwright='^1.66.0';
+ assert.equal(status(run(),'generation').status,READY);
+ for(const name of Object.keys(devDependencies).filter(name=>name.startsWith('allure'))){
+  delete devDependencies[name];delete packages[''].devDependencies[name];
+ }
+ assert.equal(status(run(),'Allure').status,OPTIONAL);
+});
+
 test('work-item link readiness reuses coordinates without requiring credentials or changing Azure DevOps readiness', t => {
  const root=project(t);
  put(root,'.harness/integrations.json',JSON.stringify({version:1,ado:{organizationUrl:'https://dev.azure.com/example-org',project:'Example Project',credentialRef:'SYN_LINK_PAT'}}));
+ const external=project(t);
+ symlinkSync(external,join(root,'playwright.config.js'),process.platform==='win32'?'junction':'dir');
+ assert.equal(status(check(root),'Work-item links').status,'unresolved');assert.deepEqual(check(root).errors,[]);
+ put(root,'playwright.config.ts','export default {}');
  const ado=status(check(root),'Azure DevOps');
  assert.equal(status(check(root),'Work-item links').status,WAITING);
  assert.match(status(check(root),'Work-item links').detail,/Example%20Project/);
