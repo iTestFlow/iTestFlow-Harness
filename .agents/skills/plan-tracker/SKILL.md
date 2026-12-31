@@ -11,6 +11,7 @@ workflow and gates; select native adapters and preserve the captured source iden
 
 Resolve this skill to its real path before following references. Read the
 [package and consumer boundaries](../ROOTS.md); mutable state belongs to the consumer.
+Clarify an unqualified tracker update when neither progress nor work-item context is established.
 
 One self-contained HTML dashboard — donuts, per-suite trees, filters, bug/manual
 panels — for the automation status of your selected source. The page is a disposable

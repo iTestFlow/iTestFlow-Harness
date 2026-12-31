@@ -1,6 +1,6 @@
 ---
 name: tracker-ops
-description: Look up selected Azure DevOps or Jira items, test cases and discussions, or preview and verify independent comments, defect edits, administrative transitions and testing links. Use for standalone tracker work. Retesting and automation progress have separate owners.
+description: Look up selected Azure DevOps or Jira items, test cases and discussions, or preview and verify independent comments, defect edits, administrative transitions and testing links. Use for standalone tracker work, including task retrieval; task creation and field changes are unsupported. Retesting and automation progress have separate owners.
 ---
 
 # Tracker operations
@@ -26,4 +26,5 @@ execution and results to execute-test, automation to
 automate-test, diagnosis to maintain-test and progress to plan-tracker.
 Use the existing `edit-cases` command for supported case edits.
 Independent comments may target tasks, sub-tasks and custom types.
-Never change task fields, estimates, parents or workflow. No deletes or business editing.
+Reject task creation and changes to task fields, estimates, parents or workflow; do not hand off to another skill. No deletes or business editing.
+For an ambiguous tracker update, clarify whether the user means automation progress or a native work-item change before running commands.
