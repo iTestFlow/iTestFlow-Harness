@@ -295,8 +295,8 @@ test('local proof fixtures reject arbitrary database routing before provisioning
   await assert.rejects(hostDatabases({dockerHost: 'external.example'}), /Unsupported local fixture route/);
 });
 
-test('only the serialized Windows test suite gets a twenty-minute deadline', () => {
-  assert.deepEqual(testSuiteOptions('win32'), {concurrency: 1, timeout: 1_200_000});
+test('only the serialized Windows test suite gets a twenty-five-minute deadline', () => {
+  assert.deepEqual(testSuiteOptions('win32'), {concurrency: 1, timeout: 1_500_000});
   assert.deepEqual(testSuiteOptions('linux'), {timeout: 900_000});
   assert.deepEqual(testSuiteOptions('darwin'), {timeout: 900_000});
 });

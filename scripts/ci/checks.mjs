@@ -15,7 +15,7 @@ import {RUNTIME_BUNDLE_RECORD} from '../lib/package-validation.mjs';
 // extra time for the serial suite without changing individual test deadlines.
 export function testSuiteOptions(platform) {
   return platform === 'win32'
-    ? {concurrency: 1, timeout: 20 * 60_000}
+    ? {concurrency: 1, timeout: 25 * 60_000}
     : {timeout: 15 * 60_000};
 }
 
