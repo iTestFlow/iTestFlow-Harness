@@ -3,8 +3,8 @@
 For consequential UI flows verify a fresh operation-specific result through Expects. Never retry the trigger inside a validation. See [UI migration](../../../../docs/reference/ui-readiness.md).
 
 Numbered practices for validation methods in `pages/`, `apis/`, and `dbs/` classes.
-All examples are quoted from this repository, except those marked *(illustrative counterexample)* —
-quoted verbatim from the legacy practice repo as patterns to migrate away from. Seed ✅ examples are shown in the 2026-09-08 Expects-wrapper grammar (§13) — generation pattern-matches on them. Shared law:
+Canonical examples follow the current starter; illustrative examples show patterns
+to apply or avoid, including historical practice-repo counterexamples. Seed ✅ examples are shown in the 2026-09-08 Expects-wrapper grammar (§13) — generation pattern-matches on them. Shared law:
 [design-conventions](../../pom-architecture/references/design-conventions.md).
 
 ---
@@ -17,16 +17,15 @@ states what is true after the check passes, in business words — not the mechan
 ✅ Canonical — `src/pages/LoginPage.ts` and `src/dbs/DbsUserManagement.ts`:
 
 ```ts
-async verifyErrorMessage(expectedMessage: string) { … }
-async verifyThatUserIsNavigatedToLoginPage() { … }
+async verifyLoginErrorMessage(expectedMessage: string) { … }
+async verifyLoginSuccessful(expectedWelcomeMessage: string) { … }
 async verifyUserExistsInDb(email: string) { … }
 ```
 
-❌ Legacy — `src/pages/HeaderPage.ts` has `assertUserLoggedinSuccessfully(username)` and
-`src/apis/ApisUserManagement.ts` has `assertCreateUserSuccess` / `assertLoginUserSuccess` /
-`assertDeleteUserSuccess`. Do not copy the `assert*` prefix into new code. Rename to
-`verify*` only opportunistically — when you are already editing that file for another
-reason ("refine, don't rewrite", iron law 10) — and update every call site in the same change.
+❌ Legacy examples: `assertUserLoggedinSuccessfully(username)` and
+`assertCreateUserSuccess`. Do not copy the `assert*` prefix into new code. Rename only
+opportunistically when already editing the file ("refine, don't rewrite", iron law 10)
+and update all call sites in the same change.
 
 Three legacy prefixes to migrate — none is valid in new code:
 
@@ -38,7 +37,7 @@ Three legacy prefixes to migrate — none is valid in new code:
   and `validateProductNameExistsInList` in one class.
 
 The Allure step title migrates with the rename: it opens with `Verify` and interpolates
-the expected value (a legacy `Validate Products List Returned Successfully …` title is
+the expected value only when safe (a legacy `Validate Products List Returned Successfully …` title is
 retitled in the same change).
 
 Typos are defects, not protected legacy: a misspelled identifier — ❌ (illustrative counterexample)
@@ -53,10 +52,8 @@ Design-conventions §3 fixes the member order: fields → constructor → dynami
 methods → `///// Actions` → `///// Validations`. Validation methods are always the
 final section, one empty line between methods.
 
-`src/apis/ApisUserManagement.ts` currently carries a stray `/////////Assertions` banner
-above its `///// Validations` banner — that is legacy. When you next touch the file,
-fold the `assert*` methods under the single `///// Validations` banner (§3); do not
-create a second banner in new classes.
+A legacy `/////////Assertions` banner must not create a second validation section;
+fold its methods under the single `///// Validations` banner when next touching the file.
 
 Other drift forms to reject: a plain `//Assertions` comment, bannerless files where
 validations merely trail the actions, and step-less bare-expect validations (practice 3)
@@ -69,11 +66,10 @@ duplicate it.
 
 Iron law 6: every validation method is exactly one `step()` / `allure.step()` from
 `allure-js-commons`, and every `expect` lives inside it. The title starts with
-`Verify`, reads as a business check, and interpolates the meaningful parameters —
-never secrets (iron law 7; see the `LoginPage.login()` password-leak counterexample
-owned by [action-methods](../../action-methods/SKILL.md)).
+`Verify`, reads as a business check, and interpolates meaningful non-sensitive parameters where useful. Never include
+secrets or confidential identities (iron law 7; see [action-methods](../../action-methods/SKILL.md)).
 
-✅ Canonical — `src/dbs/DbsUserManagement.ts` (parameter interpolated into the title):
+✅ Illustrative DB verification (with a synthetic identity safe to show in the title):
 
 ```ts
 async verifyUserExistsInDb(email: string) {
@@ -84,19 +80,8 @@ async verifyUserExistsInDb(email: string) {
 }
 ```
 
-❌ Legacy — `src/apis/ApisUserManagement.ts` `assertCreateUserSuccess` has **no step at
-all**; its expects land unlabeled in the Allure report:
-
-```ts
-async assertCreateUserSuccess(response: APIResponse, expectedMessage: string) {
-  expect(response.status()).toBe(200);
-  const body = await response.json();
-  expect(body.message).toBe(expectedMessage);
-}
-```
-
-The canonical form in the same file is `verifyUserCreatedSuccessfully`, which wraps
-both expects in `allure.step('Verify User Created Successfully', …)`.
+❌ A step-less legacy validation leaves its expects unlabeled. For the canonical
+API shape, see practice 8.
 
 ## 4. Use web-first assertions on the GUI layer
 
@@ -109,7 +94,7 @@ get flakes. Assertion budgets come from `expect.timeout` in `playwright.config.t
 only for a surface measured to need more than the default
 (the `timeout-below-default` lint flags redundant ones).
 
-✅ Canonical — `src/pages/HomePage.ts`:
+✅ Illustrative arrival validation:
 
 ```ts
 async verifyHomePageVisible() {
@@ -124,7 +109,7 @@ async verifyHomePageVisible() {
 
 ```ts
 await this.page.waitForTimeout(2000);
-const text = await this.login_Error_Message.textContent(); // one-shot read, no retry
+const text = await this.loginError_msg.textContent(); // one-shot read, no retry
 expect(text).toBe(expectedMessage);
 ```
 
@@ -147,7 +132,7 @@ Default to `toHaveText(expected)` with the full expected string from test data �
 exact oracle that fails on any extra rendered text. Reach for `toContainText(expected)`
 only when the element legitimately renders MORE than the tested value.
 
-✅ Canonical — `src/pages/HeaderPage.ts`: the username sits inside a composite
+✅ Illustrative composite-label validation: the username sits inside a composite
 `Logged in as …` label, so contains is the honest matcher:
 
 ```ts
@@ -165,14 +150,13 @@ A validation method checks one business-level condition; several technical expec
 that together prove it belong in the same step. Do not split them into micro-methods,
 and do not merge unrelated conditions into one mega-verify.
 
-✅ Canonical — `src/pages/LoginPage.ts`, two expects proving one condition ("user landed
-on the login page"):
+✅ Canonical — `examples/src/pages/LoginPage.ts`, two expects proving login success:
 
 ```ts
-async verifyThatUserIsNavigatedToLoginPage() {
-  await step(`Verify that user is navigated to login page`, async () => {
-    await expectToHaveURL(this.page, this.url);
-    await expectToBeVisible('the login form header', this.login_header);
+async verifyLoginSuccessful(expectedWelcomeMessage: string) {
+  await step(`Verify login succeeded with welcome message: ${expectedWelcomeMessage}`, async () => {
+    await expectToBeVisible('the welcome message', this.welcome_txt);
+    await expectToHaveText('the welcome message', this.welcome_txt, expectedWelcomeMessage);
   });
 }
 ```
@@ -197,24 +181,21 @@ a test-data parameter (practice 4; design-conventions, Decision records).
 
 ```ts
 // spec
-await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPasswordMsg);
+await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg);
 ```
 
 ```json
-"errorMessages": {"incorrcetEmailAndPasswordMsg":"Your email or password is incorrect!"}
+"errorMessages": {"wrongPasswordMsg":"Your email or password is incorrect!"}
 ```
 
-❌ Anti-pattern: `await expect(this.login_Error_Message).toHaveText('Your email or password is incorrect!');`
+❌ Anti-pattern: `await expect(this.loginError_msg).toHaveText('Your email or password is incorrect!');`
 inside the page class — the expected value is now invisible to test data review and
 unusable across environments.
 
-Legacy-to-parameterize: the inline `expect(response.status()).toBe(200)` in
-`src/apis/ApisUserManagement.ts` is a hardcoded expected value too — iron law 5 records no
-exception for scenario status codes. Stable lifecycle cleanup postconditions follow
-§4a and may be defined beside the domain cleanup method. New code takes the expected status as a parameter (or a
-second intent-named method for negative scenarios, per the design-conventions §5
-method-variant row — never a branch inside the method); tighten the inline `200` when
-you next touch the file.
+Scenario-specific HTTP status expectations are parameters too, as in practice 8.
+Stable lifecycle cleanup postconditions follow design-conventions §4a and may be
+defined beside the domain cleanup method; use a second intent-named validation
+for negative scenarios rather than branching inside the method.
 
 Pass the condition's explicit inputs/expectations under [§4a](../../pom-architecture/references/design-conventions.md#4a-test-data-ownership-method-contracts-and-disposable-inputs):
 
@@ -237,21 +218,18 @@ The action returns the `APIResponse`; the spec passes it to the validation. This
 action and oracle visible as two calls in the test. Assert status first, then the body
 field(s) — all inside the one step.
 
-✅ Canonical — `src/apis/ApisUserManagement.ts`:
+✅ Canonical — `examples/src/apis/ApisUserManagement.ts`:
 
 ```ts
-async verifyUserCreatedSuccessfully(createResponse: APIResponse, createUserConfirmationMessage: string) {
-  await allure.step(`Verify User Created Successfully`, async () => {
-    expectToBe('the create-user response status', createResponse.status(), 200);
-    expectToBe('the response confirmation message', (await createResponse.json()).message, createUserConfirmationMessage);
+async verifyUserCreatedSuccessfully(createResponse: APIResponse, expectedStatus: number, expectedMessage: string) {
+  await allure.step(`Verify User Created Successfully with message: ${expectedMessage}`, async () => {
+    expectToBe('the creation response status', createResponse.status(), expectedStatus);
+    expectToBe('the creation response message', (await createResponse.json()).message, expectedMessage);
   });
 }
 ```
 
-❌ Legacy in the same file: `assertLoginUserSuccess(response: any, …)` — `any` hides
-the contract. Type the parameter `APIResponse` (import from `@playwright/test`). The
-inline `toBe(200)` above is also legacy-to-parameterize (practice 7): a new method
-takes the expected status as a parameter.
+Use Playwright's `APIResponse` (import from `@playwright/test`), not `any`.
 
 **Body-embedded status codes:** some services answer HTTP 200 to everything and tunnel
 the outcome in a body field — the practice AUT's `responseCode`. A validation against
@@ -274,7 +252,8 @@ facade with `@param` binding and assert on the row count (or a column value). Ne
 build SQL by string interpolation, and never touch the pool directly — those rules are
 owned by [service-classes](../../service-classes/SKILL.md).
 
-✅ Canonical — `src/dbs/DbsUserManagement.ts` (positive and negative pair):
+✅ Illustrative absence validation, using the same query shape as the starter's
+`verifyUserExistsInDb`:
 
 ```ts
 async verifyUserNotInDb(email: string) {
@@ -405,26 +384,11 @@ classes carry NO direct `expect()` at all. `expect.poll` keeps
 its own failure-sentence `message` option (it doubles as the timeout text) — the
 option is mandatory; its grammar migrates fix-when-touched only.
 
-✅ Canonical — `src/apis/ApisUserManagement.ts` shape after the ruling:
+See the canonical API example in practice 8: both status and message are
+parameterized and the wrappers supply the assertion titles.
 
-```ts
-async verifyUserCreatedSuccessfully(createResponse: APIResponse, expectedStatus: number, confirmationMessage: string) {
-  await allure.step(`Verify User Created Successfully with status: ${expectedStatus}`, async () => {
-    expectToBe('the create-user response status', createResponse.status(), expectedStatus);
-    expectToBe('the response confirmation message', (await createResponse.json()).message, confirmationMessage);
-  });
-}
-// Allure children: "Expect the create-user response status to be 200" /
-// "Expect the response confirmation message to be \"User created!\""
-```
-
-❌ The pre-ruling form this retires — indistinguishable children (`Expect "toBe"`,
-`Expect "toBe"`):
-
-```ts
-expect(createResponse.status()).toBe(expectedStatus);
-expect((await createResponse.json()).message).toBe(confirmationMessage);
-```
+❌ Pre-wrapper form: `expect(createResponse.status()).toBe(expectedStatus)` —
+use `expectToBe` instead to preserve the business subject in the title.
 
 Subject-phrase rules: a business noun, never the code expression; the expected value
 is interpolated by the wrapper from the same argument the matcher receives (iron
@@ -463,7 +427,7 @@ This skill does NOT cover:
 - [ ] Validation layer chosen deliberately (2026-09-01 ruling): the check sits at the lowest layer that can prove it — DB state → `Dbs<Domain>`, API contract → `Apis<Domain>`, GUI `verify*` only for what only the GUI proves; relocated proofs preserve every expected result, and deliberate E2E journey checkpoints stay in the GUI
 - [ ] Method name starts with `verify` and states the business condition — no `assert*`, `assertOn*`, or `validate*` in new code; typo'd identifiers fixed together with their call sites
 - [ ] Sits last in the class under a single `///// Validations` banner (no `Assertions` banner or plain `//Assertions` comment in new code)
-- [ ] Entire body wrapped in one `step()`/`allure.step()` titled `Verify …` with meaningful params interpolated
+- [ ] Entire body wrapped in one `step()`/`allure.step()` titled `Verify …` with meaningful safe params when appropriate
 - [ ] No secrets in the step title
 - [ ] GUI checks use awaited web-first assertions (`toBeVisible`, `toHaveText`, `toHaveTitle`, `toHaveURL`, `toHaveCount`) — no `textContent()` + generic expect, no `waitForTimeout`
 - [ ] Arrival checks assert `toHaveURL(this.url)` against the page's own `url` field — never a string literal or a test-data URL (the recorded iron-law-5 exception); RegExp when query params vary

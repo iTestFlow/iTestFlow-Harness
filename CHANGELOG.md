@@ -16,6 +16,8 @@
 
 ### Changes
 
+- #225 allows readonly arrays, tuples and frozen collections in existing collection assertions without copying them. Existing copied utilities need no mandatory migration; adopt the signature improvements selectively. Corrects stale API validation and service guidance to match canonical examples.
+
 - #223 pins the starter and generation verifier to Playwright Test 1.66.1. Request details and bearer recovery now account for native appending of encoded params to an existing query. A redirect that drops the inline tenant and returns 401 no longer causes a second payment in the loopback regression.
 
 - Restore the original message and inline call log in Request error alongside attempt metadata. Omit generic outcome labels and unrecognized categories. Identify attempts that never reached dispatch. Structured redaction does not cover this text. Restrict report access.

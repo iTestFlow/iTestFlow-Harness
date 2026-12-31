@@ -111,8 +111,8 @@ Keep the DB facade’s selected key masking. Console tags name the subsystem
 (`UI`, `API`, `DB`, `Expect`). Use fixed transport categories or driver codes.
 
 Redaction here does not license carelessness upstream: business step titles must still
-never interpolate secrets (the known `LoginPage.login()` violation is
-[action-methods](../../action-methods/SKILL.md)' counterexample).
+never interpolate secrets or confidential identities. The starter uses a value-free
+login title; see [action-methods](../../action-methods/SKILL.md) for illustrative legacy leaks.
 
 ## 7. Keep the facade usable outside a running test
 

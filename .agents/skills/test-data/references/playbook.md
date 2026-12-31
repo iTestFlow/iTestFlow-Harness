@@ -71,22 +71,19 @@ receive operation inputs under [design-conventions §4a](../../pom-architecture/
 **Why:** data changes must never require touching code, and reviewers can audit all
 expectations in one small file.
 
-✅ Verbatim from `tests/LoginTests.spec.ts` — both the input and the expected message
-come from the JSON:
+✅ From `examples/tests/LoginTests.spec.ts` after disposable user setup — both the
+wrong password and expected message come from the JSON:
 
 ```ts
-await loginPage.login(testData.invalidEmail, testData.invalidPassword);
-await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPasswordMsg);
+await loginPage.login(email, testData.tc12346.wrongPassword);
+await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg);
 ```
 
-❌ `await loginPage.verifyErrorMessage('Your email or password is incorrect!');` — the
+❌ `await loginPage.verifyLoginErrorMessage('Your email or password is incorrect!');` — the
 expected value is invisible to data review and duplicated wherever it is asserted.
 
-**Legacy note:** `src/apis/ApisUserManagement.ts#createUser` builds its `userData` payload
-from literals (`title: 'mr'`, `firstname: 'Mahmoud'`, `company: 'Giza Systems'`, …).
-That violates iron law 5 and is legacy — when you next touch that method, feed the
-payload from the paired JSON (and an enum for `title`, see practice 5). Do not copy the
-literal-payload pattern into new service classes.
+The starter's `createUser(name, email, password)` receives scenario data from
+the spec's paired JSON. Do not hardcode varying payload fields in service classes.
 
 ## 4. Cluster related values into nested objects
 
@@ -99,13 +96,8 @@ noise and invite duplicates.
 ✅ Verbatim from `resources/testData/LoginTestJsonFile.json`:
 
 ```json
-"errorMessages": {"incorrcetEmailAndPasswordMsg":"Your email or password is incorrect!"}
+"errorMessages": {"wrongPasswordMsg":"Your email or password is incorrect!"}
 ```
-
-The flat `"deletedAccountExpectedMessage"` key in the same file predates the clustering
-pattern; as confirmation messages accumulate, gather them into a
-`confirmationMessages` cluster — but only when you are already editing that file
-(refine, don't rewrite).
 
 ❌ `"loginError1"`, `"loginError2"`, `"signupError"` as top-level keys.
 
@@ -223,8 +215,7 @@ place.
 enum UserTitle { Mr = 'mr', Mrs = 'mrs' }
 ```
 
-❌ `title: 'mr'` hardcoded inside `src/apis/ApisUserManagement.ts#createUser` (legacy — see
-practice 3). JSON stays for values that vary per test; enums cover values fixed by the
+❌ `title: 'mr'` hardcoded inside a service action (illustrative legacy pattern). JSON stays for values that vary per test; enums cover values fixed by the
 application.
 
 ## 6. Environment access, synthetic inputs and disposable credentials
@@ -250,20 +241,13 @@ consumer synthetic provenance or evaluate arbitrary generation expressions.
 Java properties files → config TS + `process.env`), and committed secrets are
 unrecoverable once pushed.
 
-✅ Verbatim from `src/config/databases.ts` — connection data as a typed config
-module, credentials from the environment:
+✅ Verbatim from `examples/src/config/databases.ts` — connection data as a typed
+config module; the shared target resolver gets credentials from the environment:
 
 ```ts
 export const databases = {
-  applicationDb: {
-    name: 'applicationDb',
-    server: process.env.APP_DB_SERVER ?? '',
-    port: Number(process.env.APP_DB_PORT ?? '1433'),
-    database: process.env.APP_DB_NAME ?? '',
-    user: process.env.DB_USER ?? '',
-    password: process.env.DB_PASSWORD ?? '',
-  },
-  // ...
+  appDb: databaseTarget('appDb'),
+  otherDb: databaseTarget('otherDb'),
 } satisfies Record<string, DBConnectionConfig>;
 ```
 
@@ -282,10 +266,9 @@ read by its runtime too), with a per-machine override named after the target
 target's `connectionRef` names — still only `process.env`. `databases.ts` then reads
 `appDb: databaseTarget('appDb')`. A project with its own config modules keeps them.
 
-✅ `baseURL: process.env.APP_BASE_URL` lives in `playwright.config.ts`, so
-specs and pages navigate relatively. Per-environment selection is wired for dotenv —
-the `dotenv.config(...)` lines sit commented at the top of `playwright.config.ts` —
-so environment switching happens via env vars/`.env`, never by editing test JSON.
+✅ The starter loads dotenv from `.env` in `playwright.config.ts`. It uses
+absolute URLs from configured application targets rather than a global `baseURL`;
+switch environments through target configuration or env overrides, not test JSON.
 
 ❌ `"baseUrl": "https://staging.example.com"` or `"dbPassword": "<password-placeholder>"` inside a
 `*TestJsonFile.json` — the same string that is fine as an invented signup password
@@ -331,8 +314,8 @@ Separate case bases remain required alongside §4a's ownership and isolation rul
 - Every record-creating case composes from its OWN `tc<id>` base — never from a
   sibling's cluster, never from a shared file-level base.
 - The pre-ruling shape — one shared base key composed identically by every test and
-  one record seeded in `beforeEach` for all of them (`tests/LoginTests.spec.ts`,
-  base `"emailAddress": "m.elsharkawy"`) — is now a **legacy pattern**: with
+  one record seeded in `beforeEach` for all of them (historical login example,
+  a single shared `emailAddress` base) — is now a **legacy pattern**: with
   `fullyParallel: true`, two tests in one worker share the timestamp, so a shared
   base means both address the SAME record — an ordering race and a re-run collision.
   Migrate to per-case clusters when you next touch the file.
@@ -403,8 +386,8 @@ run (created emails, passwords, IDs and responses) stay test-local under §4a.
 **Why:** `playwright.config.ts` sets `fullyParallel: true` with `workers: process.env.CI
 ? 1 : 3` — spec files execute concurrently, so any shared mutable data is a race.
 
-✅ `const deleteResponse = await apisUserManagement.deleteUser(email);`
-(`tests/LoginTests.spec.ts`) — retain run-produced state locally or in reset per-attempt spec state.
+✅ The starter's `examples/tests/LoginTests.spec.ts` retains `createResponse`
+locally and resets `userToClean` per attempt; never write them into test data.
 
 ❌ `fs.writeFileSync('./resources/testData/LoginTestJsonFile.json', ...)` to "remember"
 a created id — the file is shared by every worker and by version control.
@@ -427,7 +410,7 @@ registration/cancellation plumbing. A justified public lifecycle fixture remains
 | Kind | Home | Example |
 |---|---|---|
 | Business input / expected value (environment-agnostic) | paired `*TestJsonFile.json` | `"invalidEmail"`, `errorMessages.*` |
-| Environment data (varies per env, not secret) | `playwright.config.ts` / `src/config/*.ts` | `baseURL`, `databases.applicationDb.server` |
+| Environment data (varies per env, not secret) | `playwright.config.ts` / `src/config/*.ts` | configured application URL, `databases.appDb.server` |
 | Externally provisioned access | `process.env`/CI secrets | `DB_USER`, `DB_PASSWORD` |
 | Disposable generated input | Owning per-attempt variable/test-scoped fixture | Generated account password, email, returned ID |
 | Reporting metadata ID | Literal Allure call in the spec | Known case ID or real associated bug ID |

@@ -9,10 +9,9 @@ that file wins on any apparent conflict.
 The method name is the API a spec reads — it must say what the user/system does,
 not how (design-conventions §2). Start with a verb; use real words, no acronyms.
 
-✅ Real examples: `login()`, `navigate()`, `openSignupPage()` (`src/pages/LoginPage.ts`);
-`clickOnCartLink()`, `clickOnProductsLink()` (`src/pages/HeaderPage.ts`);
+✅ Real examples: `login()`, `navigate()` (`src/pages/LoginPage.ts`);
 `createUser()`, `deleteUser()` (`src/apis/ApisUserManagement.ts`);
-`getUserByEmail()`, `deleteUserByEmail()` (`src/dbs/DbsUserManagement.ts`).
+`getUserByEmail()` (`src/dbs/DbsUserManagement.ts`).
 
 ❌ Anti-patterns: noun names (`userLogin()`), mechanics names (`fillAndClick()`),
 abbreviations (`delUsr()`), or names promising more than the body does
@@ -49,7 +48,7 @@ async navigate() {
 }
 ```
 
-❌ Legacy violation — `login()` in `src/apis/ApisUserManagement.ts` has no step at
+❌ Illustrative legacy API action — `login()` has no step at
 all, so the report shows only the facade's technical `POST /api/verifyLogin`
 step — the business intent ('Login via API…') is missing from the step tree:
 
@@ -62,7 +61,7 @@ async login(email: string, password: string) {
 }
 ```
 
-Canonical repair: wrap the body in `allure.step('Login via API with email: ...')`
+Canonical repair: wrap the body in `allure.step('Log in via API')`
 and `return await` it (see practice 6). Fix opportunistically when already
 touching the file (design-conventions preamble; §4.10 — verify the report after).
 
@@ -76,21 +75,17 @@ Never a public step-less action. ❌ (illustrative counterexample `src/pages/Sig
 `this.page.locator('#country').selectOption({ label: countryName })` —
 callable from specs yet invisible in the report.
 
-## 3. Interpolate the meaningful business parameters into the step title — never secrets
+## 3. Use meaningful business step titles — never secrets
 
-A step title should let a reader replay the action from the report. "Meaningful"
-means the 1–3 inputs that identify what the action operated on (email, name, id,
-quantity) — never the full payload (with a typed-object parameter, practice 11,
-interpolate selected fields), and never zero when the action takes
-distinguishing inputs: `ApisUserManagement.login()` (practice 2) takes an email,
-so its repaired title must carry it. Iron law §4.7: passwords, tokens, and
-credentials must stay out of authored titles/metadata and unnecessary attachments.
-Facade redaction has a limited scope; see utility-classes §20. Lifecycle cleanup
-uses a value-free title even when receiving identities/credentials. Payment-card numbers and CVC
-are title-secrets too: card data may live in test-data JSON as synthetic
-business input ([test-data](../../test-data/SKILL.md)), but never in a title.
+A step title identifies the business action. Interpolate only useful non-sensitive
+parameters (typically 1–3); never the full payload. A value-free business title
+is appropriate for credential-bearing or sensitive actions and lifecycle cleanup.
+Never include confidential identities, passwords, tokens, card numbers or CVC
+in authored titles/metadata or unnecessary attachments (§4.7); email interpolation
+is never required. Facade redaction
+has a limited scope; see utility-classes §20.
 
-✅ Canonical (`src/dbs/DbsUserManagement.ts`) — identifies the row, leaks nothing:
+✅ Illustrative affected-row action (for a synthetic identity safe to show in the title):
 
 ```ts
 async deleteUserByEmail(email: string): Promise<number> {
@@ -101,24 +96,23 @@ async deleteUserByEmail(email: string): Promise<number> {
 }
 ```
 
-❌ Known violation, cited by design-conventions §4.7 (`src/pages/LoginPage.ts`) —
-the password lands in every Allure report:
+❌ Illustrative legacy violation (design-conventions §4.7) — the password lands in the report:
 
 ```ts
 await step(`User Login with: Username: ${username} and Password: ${password}`, async () => {
 ```
 
-Canonical form: `` `User Login with Username: ${username}` `` — drop the
-password entirely (do not print a placeholder that implies the value is shown).
+The current starter uses `step('Log in with configured credentials', …)` —
+keep credentials out of the title entirely.
 
-❌ Second violation (`src/apis/ApisUserManagement.ts` `createUser()`) — leaks the
+❌ Illustrative legacy create action — leaks the
 password *and* mislabels the parameters:
 
 ```ts
 return await allure.step(`Create User Account with name: ${name}, First Name: ${email} and Last Name: ${password}`,
 ```
 
-Canonical form: `` `Create User Account with name: ${name} and email: ${email}` ``.
+The starter uses the value-free title `Create the synthetic user account`.
 
 ❌ Full-payload echo (illustrative counterexample `src/pages/SignupPage.ts`) — `createNewAccount`'s
 title interpolates all 13 signup parameters, starting
@@ -127,14 +121,14 @@ the password leads, and the identifying inputs drown in noise.
 
 ❌ Card data in a title (illustrative counterexample `src/pages/PaymentPage.ts`) — `pay()`
 interpolates `` `Card Number ${cardNumber}, CVC ${cvc}` `` into every report;
-canonical form names only the cardholder.
+use a value-free payment title.
 
 ## 4. Make the step title say exactly what the method does
 
 Copy-paste drift produces reports that lie. When duplicating an action as a
 starting point, the title is the first thing to update.
 
-❌ Real bug (`src/pages/HeaderPage.ts`) — the method clicks Contact Us, the report
+❌ Illustrative legacy bug — the method clicks Contact Us, the report
 says Delete Account:
 
 ```ts
@@ -173,7 +167,7 @@ Everything assertion-shaped routes to
 [validation-methods](../../validation-methods/SKILL.md).
 
 ✅ `LoginPage.login()` only fills and clicks; the spec then calls
-`verifyErrorMessage(...)` or `HeaderPage`'s logged-in validation as the test
+the owning page's `verifyLoginErrorMessage(...)` or `verifyLoginSuccessful(...)` as the test
 demands — same action, both polarities.
 
 ## 6. Return `Promise<void>` unless the value is genuinely consumed — never `return this`
@@ -186,18 +180,19 @@ inside a step, return the step itself: `return await allure.step(...)`, and
 `return` the value from the step callback, so the value flows through the step
 without executing anything outside it.
 
-✅ Value consumed (`src/dbs/DbsUserManagement.ts`):
+✅ Row-returning shape (`src/dbs/DbsUserManagement.ts`); the starter retains this as a
+demonstration, not a reason to create unused actions:
 
 ```ts
 async getUserByEmail(email: string): Promise<Record<string, unknown> | undefined> {
-  return await allure.step(`Get User from DB with email: ${email}`, async () => {
+  return await allure.step('Retrieve the synthetic user from the database', async () => {
     const { rows } = await this.dbActions.query(this.selectUserByEmail_query, { email });
     return rows[0];
   });
 }
 ```
 
-✅ No consumer, so void: every action in `src/pages/HeaderPage.ts`.
+✅ No return value is needed: the starter's `LoginPage.navigate()` and `login()`.
 
 ❌ Returning `this` for chaining; returning a response "just in case" nobody
 reads (iron law §4.11 — build only what the current test needs).
@@ -210,10 +205,10 @@ mechanical interactions, one business step:
 
 ```ts
 async login(username: string, password: string) {
-  await step(`...`, async () => {
-    await this.ui.fill(this.loginEmail_Input, username);
-    await this.ui.fill(this.loginPassword_Input, password);
-    await this.ui.click(this.login_Button);
+  await step('Log in with configured credentials', async () => {
+    await this.ui.fill(this.loginUsername_input, username);
+    await this.ui.fill(this.loginPassword_input, password);
+    await this.ui.click(this.login_button);
   });
 }
 ```
@@ -258,8 +253,8 @@ already covers the intent
 
 A second copy of the same intent is redundancy — a blocking review finding
 (`duplicate-action-method`). Two intent-named methods over the *same*
-mechanics are fine when the business meanings differ: `src/pages/HeaderPage.ts`
-deliberately has both `clickOnSignupLoginLink()` and `clickOnLogoutButton()` clicking
+mechanics are fine when the business meanings differ: an illustrative shared header
+may have both `clickOnSignupLoginLink()` and `clickOnLogoutButton()` clicking
 `signupLoginLogout_link`, because a spec calling "logout" should read as logout. What
 is never fine is two methods with the same name-meaning and diverging bodies.
 
@@ -280,7 +275,7 @@ An action receives what varies as arguments; the spec feeds it from the paired
 JSON/config/enums (iron law §4.5; ownership in
 [test-data](../../test-data/SKILL.md)).
 
-❌ Legacy violation (`src/apis/ApisUserManagement.ts` `createUser()`): the body
+❌ Illustrative legacy create action: the body
 hardcodes `firstname: 'Mahmoud'`, `company: 'Giza Systems'`, `country: 'India'`,
 a mobile number, and more. Canonical form: take a typed user-details object (or
 individual parameters) fed from `resources/testData/`, with fixed option lists
@@ -358,30 +353,25 @@ Allure, and no file name, so no run is distinguishable from another.
 A scroll a test depends on is a business action with a business title. Prefer
 `await targetElement.scrollIntoViewIfNeeded()` on a real locator;
 `page.evaluate(() => window.scrollTo(...))` only for viewport-level scrolls
-with no target element — the canonical shape is `src/pages/HeaderPage.ts`
-`scrollToHeader()`: `window.scrollTo(0, 0)` inside `step('Scroll to Header', ...)`.
+with no target element — an illustrative `scrollToHeader()`: `window.scrollTo(0, 0)` inside `step('Scroll to Header', ...)`.
 
 ❌ (illustrative counterexample `src/pages/FooterPage.ts`) — `scrollToFooter()` is public and
 step-less: invisible in the report for the very tests that verify scrolling.
 
 ## 16. Hygiene: spacing and JSDoc restraint
 
-One empty line between methods (iron law §4.12) — `src/pages/HeaderPage.ts` is
-missing it between `clickOnDeleteAccountLink()` and `clickOnContactUsFormLink()`;
-add it when touching the file. Do not JSDoc an action whose name already carries
+One empty line between methods (iron law §4.12); repair missing spacing when
+touching a consumer file. Do not JSDoc an action whose name already carries
 the meaning (`clickOnCartLink()` needs nothing). Document only a genuine
 contract the name cannot express — the model is
 `src/dbs/DbsUserManagement.ts`:
 
 ```ts
-/** Closes the underlying connection pool — call from afterAll/afterEach. */
+/** Closes the underlying connection pool — call from afterAll. */
 async close(): Promise<void> {
 ```
 
-(The afterEach mention is legacy drift — pools close in `afterAll` only, per
-[test-classes](../../test-classes/SKILL.md); fix the wording when touching the file.
-The quote stays as the JSDoc-restraint example: one line, a contract the name
-cannot carry.)
+Pools close in `afterAll` only, per [test-classes](../../test-classes/SKILL.md).
 
 ## Boundaries
 
@@ -411,8 +401,8 @@ This skill does NOT cover:
 - [ ] Public ⇔ step-wrapped; private helper ⇔ step-less — no public step-less
       action, no step-opening private helper
 - [ ] Step title reads as a business step, matches what the body does, and
-      interpolates the 1–3 identifying business parameters — never the full
-      payload; credential-free cleanup titles follow §4a and utility-classes §20
+      interpolates useful non-sensitive parameters when appropriate — never the full
+      payload; value-free titles for sensitive actions and cleanup follow §4a and utility-classes §20
 - [ ] No secrets (passwords, tokens, payment-card numbers/CVC) anywhere in the
       step title; upload titles carry the file name, never the path
 - [ ] Scenario assertions live in `verify*` methods; focused cleanup methods may assert lifecycle postconditions under §4a

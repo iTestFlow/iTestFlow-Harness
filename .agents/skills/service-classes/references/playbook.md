@@ -36,8 +36,7 @@ Same top-to-bottom order every time (design-conventions §3); empty line between
 ```
 
 Why: a reviewer finds the endpoint list, the wiring, and the assertions in the same
-place in every service class. A `/////////Assertions` banner (as still present in
-`src/apis/ApisUserManagement.ts`) is legacy — fold those methods under `///// Validations`
+place in every service class. A `/////////Assertions` banner is legacy — fold those methods under `///// Validations`
 when you next touch the file.
 
 ## 3. Declare endpoints and queries as constant fields
@@ -50,16 +49,14 @@ method body.
 ✅ `src/apis/ApisUserManagement.ts`:
 
 ```ts
-readonly createUser_serviceName = '/api/createAccount';
-readonly login_serviceName = '/api/verifyLogin';
-readonly deleteUser_serviceName = '/api/deleteAccount';
+readonly createUser_serviceName = `${applications.app.url}/api/users`;
+readonly deleteUser_serviceName = `${applications.app.url}/api/users/delete`;
 ```
 
 ✅ `src/dbs/DbsUserManagement.ts`:
 
 ```ts
 readonly selectUserByEmail_query = 'SELECT Id, Name, Email FROM Users WHERE Email = @email';
-readonly deleteUserByEmail_query = 'DELETE FROM Users WHERE Email = @email';
 ```
 
 ❌ Inlining `'/api/deleteAccount'` or a SQL string inside a method body — the operation
@@ -161,10 +158,9 @@ constructor(dbConfig: DBConnectionConfig) {
 DB config comes from the named catalog in `src/config/databases.ts` (credentials
 via `process.env` — the variable the database target names, or the shared `DB_USER` /
 `DB_PASSWORD` keys), picked by the spec:
-`new DbsUserManagement(databases.applicationDb)` (`tests/User Management/DbUserManagementTests.spec.ts`).
-❌ Hardcoding a base URL in the class — the commented-out
-`readonly baseURL = 'https://api.example.test'` in `src/apis/ApisUserManagement.ts` is
-the flagged anti-pattern; the base URL belongs in `playwright.config.ts` / config files.
+`new DbsUserManagement(databases.appDb)` (`tests/User Management/DbUserManagementTests.spec.ts`).
+❌ Hardcoding `readonly baseURL = 'https://api.example.test'` in the class is
+an anti-pattern; use the authoritative configured API base (practice 3).
 ❌ (illustrative counterexample) `src/apis/ApisProductsList.ts` constructs `ApiActions` in its constructor
 and never uses it — every call goes `this.request.get(...)`, losing the step, the
 Request/Response attachments, and redaction:
@@ -179,32 +175,24 @@ bypass exists somewhere in the class.
 ## 5. Wrap every action in one `allure.step` — business title, no secrets
 
 Each action method is exactly one `allure.step(...)` whose title reads as a business
-step and interpolates the meaningful parameters (design-conventions §4.6). Facade calls
+step and interpolates useful non-sensitive parameters when appropriate (design-conventions §4.6). Facade calls
 inside it nest as sub-steps with request/query attachments automatically.
 
 ✅ `src/dbs/DbsUserManagement.ts`:
 
 ```ts
 async getUserByEmail(email: string): Promise<Record<string, unknown> | undefined> {
-  return await allure.step(`Get User from DB with email: ${email}`, async () => {
+  return await allure.step('Retrieve the synthetic user from the database', async () => {
     const { rows } = await this.dbActions.query(this.selectUserByEmail_query, { email });
     return rows[0];
   });
 }
 ```
 
-❌ Secret leak (design-conventions §4.7) — `src/apis/ApisUserManagement.ts` `createUser()`
-interpolates the password into its step title (and mislabels the parameters):
-
-```ts
-return await allure.step(`Create User Account with name: ${name}, First Name: ${email} and Last Name: ${password}`,
-```
-
-Canonical title: `` `Create User Account with name: ${name} and email: ${email}` `` —
-the facade already redacts the password in attachments; never re-leak it upstream.
-❌ Missing step — `login()` in the same file calls `apiActions.post` with no
-`allure.step` wrapper: legacy, wrap it when you touch it (report shows only the raw
-`POST …` facade step instead of the business intent).
+❌ Do not interpolate passwords into business step titles or omit the business
+step around a facade call. See [action-methods](../../action-methods/SKILL.md)
+for title and wrapping rules; `examples/src/apis/ApisUserManagement.ts` uses
+a value-free synthetic-account title and passes the password only in the request.
 
 ## 6. Return what the test consumes
 
@@ -213,7 +201,7 @@ validation; DB actions return the row(s) or the affected-row count. Validations 
 `Promise<void>`. No `return this` — fluent chaining was a Java-era rule, retired in
 design-conventions §5.
 
-✅ `src/dbs/DbsUserManagement.ts`:
+✅ Illustrative affected-row return (only where the scenario requires this action):
 
 ```ts
 async deleteUserByEmail(email: string): Promise<number> {
@@ -225,8 +213,7 @@ async deleteUserByEmail(email: string): Promise<number> {
 ```
 
 Type returns honestly: `Promise<APIResponse>`, `Promise<Record<string, unknown> | undefined>`,
-`Promise<number>`. The `response: any` parameter on `assertLoginUserSuccess` in
-`src/apis/ApisUserManagement.ts` is legacy — use `APIResponse`.
+`Promise<number>`. Model API validation parameters with Playwright's `APIResponse`.
 
 ## 7. Parameterize every query — never interpolate values into SQL
 
@@ -263,16 +250,14 @@ The service-specific delta:
   an API whose status lives in the body is checked the same way by every sibling
   (❌ illustrative counterexample: `ApisProductsList` checks `data.responseCode` in one validation and
   `response.status()` in the next; shape canon → validation-methods).
-- Step titles: a re-invocable validation interpolates its parameter — ❌ (illustrative counterexample)
+- Step titles: a re-invocable validation interpolates its non-sensitive parameter when useful — ❌ (illustrative counterexample)
   the static title `Verify Product Name Exists In The Available Products List` called
   N times produces N indistinguishable Allure steps; the interpolation rule lives in
   [validation-methods](../../validation-methods/SKILL.md) practice 3.
 - The `///// Validations` section exists in service classes too, always last (practice 2).
-- `src/apis/ApisUserManagement.ts` still carries a legacy `/////////Assertions` banner with
-  `assert*` methods (`assertCreateUserSuccess` / `assertLoginUserSuccess` /
-  `assertDeleteUserSuccess`) — fold them under `///// Validations` and rename to
-  `verify*` when you next touch the file. Its inline `expect(response.status()).toBe(200)`
-  is likewise legacy-to-parameterize (scenario status expectations stay explicit; §4a permits stable cleanup contract checks).
+- Follow the canonical API validation example in validation-methods practice 8;
+  scenario status expectations stay explicit and parameterized (§4a permits stable
+  cleanup contract checks).
 - Keep scenario create actions and validations separate. Focused cleanup methods may
   contain lifecycle postcondition assertions and small guards under §4a and practice 12.
 
@@ -287,20 +272,15 @@ alive after the run.
 ✅ `src/dbs/DbsUserManagement.ts` + `tests/User Management/DbUserManagementTests.spec.ts`:
 
 ```ts
-/** Closes the underlying connection pool — call from afterAll/afterEach. */
+/** Closes the underlying connection pool — call from afterAll. */
 async close(): Promise<void> {
   await this.dbActions.close();
 }
 ```
 
-Note: the "/afterEach" half of this legacy JSDoc contradicts hook canon — DB services
-opened in `beforeAll` are closed in `afterAll` only (closing per test defeats pooling;
-see [test-classes](../../test-classes/SKILL.md)); tighten the doc-string when next
-touching the file.
-
 ```ts
 test.afterAll(async () => {
-  await dbsUserManagement.close();
+  await dbsUserManagement?.close();
 });
 ```
 
@@ -310,11 +290,9 @@ No explicit `connect()` call needed — `DbActions.query()` connects lazily.
 
 A service method's data arrives through its parameters, sourced upstream from the
 spec's JSON test data (data-file rules → [test-data](../../test-data/SKILL.md)).
-Hardcoding payload fields violates iron law §4.5. Known legacy violation:
-`createUser()` in `src/apis/ApisUserManagement.ts` hardcodes a full `userData` object
-(names, address, `mobile_number`, …) — canonical form takes those values as a typed
-parameter object that the spec fills from `resources/testData/*.json`, with fixed
-option lists (like the `title: 'mr'` field) modeled as enums.
+Hardcoding payload fields violates iron law §4.5. The starter's
+`createUser(name, email, password)` takes individual values; larger payloads use a
+typed parameter object populated from test data, with fixed option lists as enums.
 
 Parameter/response ownership follows [design-conventions §4a](../../pom-architecture/references/design-conventions.md#4a-test-data-ownership-method-contracts-and-disposable-inputs).
 

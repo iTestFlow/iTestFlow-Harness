@@ -20,33 +20,22 @@ journey with one reason to fail conceptually.
 
 **Why:** A failing test should name the broken behavior without archaeology.
 
-✅ Single-focus negative test — `tests/LoginTests.spec.ts`:
+✅ Single-focus negative test — the action and validation excerpt from
+`examples/tests/LoginTests.spec.ts` (after its owned user setup):
 
 ```ts
-test('Test Case 3: Login User with incorrect email and password', async () => {
-  allure.feature('Automation Exercise Login Test Cases');
-  allure.tms('137183053');
-  // allure.issue('#link');
-
-  await homePage.navigate();
-  await headerPage.clickOnSignupLoginLink();
-  await loginPage.login(testData.invalidEmail, testData.invalidPassword);
-  await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPasswordMsg);
-});
+await loginPage.navigate();
+await loginPage.login(email, testData.tc12346.wrongPassword);
+await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg);
 ```
 
-✅ E2E exception — `Test Case 2` in the same file is one journey (login → verify
-logged in → delete account via API → verify deletion) with multiple validations along
-the way. That is allowed; three unrelated scenarios stuffed into one test is not.
+✅ E2E exception — a deliberately connected journey with meaningful validations
+along the way is allowed; three unrelated scenarios stuffed into one test is not.
 
-✅ Long-journey shape worth adopting — (illustrative counterexample)
-`Test Case 14: Place Order: Register while Checkout` chains 13 business calls as ONE
-journey with a checkpoint validation after each irreversible leg — account created
-(`assertTextAccountCreatedIsVisiable`), logged in (`assertUserLoggedinSuccessfully`),
-address correct (`assertOnAddressDetails`), payment confirmed — and closes with the
-business outcome (`assertSuccessPaymentMessage(testData.orderPlacedMessage)`). A
-failure names the leg that broke. Litmus: if you can describe two independent reasons
-the test exists, it is two tests.
+✅ Illustrative checkout journey: account creation, login, address and payment
+are checkpoints of one connected order-placement behavior. Use intent-named
+`verify*` validations at each required checkpoint and finish by verifying the
+order outcome. If two independent reasons for the test exist, split it.
 
 ❌ Anti-pattern: one test that checks valid login, then invalid login, then logout —
 three behaviors, three tests.
@@ -64,7 +53,7 @@ meaning on its own.
 ✅ `tests/LoginTests.spec.ts`:
 
 ```ts
-test('Test Case 2: Login User with correct email and password then delete user account', async () => {
+test('Test Case 12345: Login with valid email and password shows the welcome message', { tag: ['@smoke'] }, async () => {
 ```
 
 ❌ Anti-patterns: `test('TC2', …)`, `test('loginTest', …)`, `test('WFDT-1234', …)`
@@ -125,8 +114,9 @@ whichever side is wrong:
 - A test missing `allure.feature` entirely, landing ungrouped — (illustrative counterexample)
   `'Test Case 2:API Create user account'` in `tests/SignupTests.spec.ts`.
 
-**Legacy note:** `tests/User Management/DbUserManagementTests.spec.ts` sets `allure.feature` but no
-`allure.tms` — it is a marked example spec (`test.describe.skip`). New tests await `feature` and source-matching metadata: matching native `tms`, explicit native links plus site-qualified `testCaseId`, or local `testCaseId` (§6 checklist).
+The marked DB starter spec has both feature and native TMS metadata. New tests
+await `feature` and source-matching metadata: matching native `tms`, explicit native
+links plus site-qualified `testCaseId`, or local `testCaseId` (§6 checklist).
 
 ## 4. The body is business-method calls only
 
@@ -145,13 +135,12 @@ preserve authentication/data prerequisites and the existing context. Steps testi
 links, menus, redirects or other journeys keep those interactions and validations under
 [page-classes practice 3](../../page-classes/references/playbook.md#3-every-directly-routable-page-exposes-navigate).
 
-✅ `tests/LoginTests.spec.ts` — every line is a business call:
+✅ From `examples/tests/LoginTests.spec.ts` after owned account setup — every line is a business call:
 
 ```ts
-await homePage.navigate();
-await headerPage.clickOnSignupLoginLink();
-await loginPage.login(email, testData.password);
-await headerPage.assertUserLoggedinSuccessfully(testData.username);
+await loginPage.navigate();
+await loginPage.login(email, testData.tc12345.password);
+await loginPage.verifyLoginSuccessful(testData.confirmationMessages.welcomeMsg);
 ```
 
 ❌ Anti-pattern in a test body:
@@ -171,24 +160,23 @@ test's need (§4 iron law 11: one test does not justify a speculative abstractio
 
 **Rule:** Every test ends its logical arc with at least one validation-method call
 (§4 iron law 9). Validations are business methods too — the spec calls
-`loginPage.verifyErrorMessage(…)`, never inline `expect()`.
+`loginPage.verifyLoginErrorMessage(…)`, never inline `expect()`.
 
 **Why:** A test without an oracle proves nothing; an inline `expect` hides the check
 from the Allure step timeline.
 
-✅ Canonical: `await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPasswordMsg);`
-and the DB shape from `tests/User Management/DbUserManagementTests.spec.ts`:
+✅ Canonical: `await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg);`
+and the API-create/DB-verify shape from
+`examples/tests/User Management/DbUserManagementTests.spec.ts`:
 
 ```ts
-await dbsUserManagement.deleteUserByEmail(email);
-await dbsUserManagement.verifyUserNotInDb(email);
+const createResponse = await apisUserManagement.createUser(testData.tc12347.username, email, testData.tc12347.password);
+await apisUserManagement.verifyUserCreatedSuccessfully(createResponse, testData.userCreatedResponse.status, testData.userCreatedResponse.message);
+await dbsUserManagement.verifyUserExistsInDb(email);
 ```
 
-**Legacy note:** `headerPage.assertUserLoggedinSuccessfully(…)` and
-`apisUserManagement.assertDeleteUserSuccess(…)` in `tests/LoginTests.spec.ts` are
-`assert*`-named legacy validations (§5: `verify*` is canon). Call methods by their
-current names; rename to `verify*` only when already touching that class, per
-[validation-methods](../../validation-methods/SKILL.md).
+**Legacy note:** Existing consumer `assert*` validation names remain callable;
+rename opportunistically per [validation-methods](../../validation-methods/SKILL.md).
 
 ## 6. Consume return values only when a later call needs them
 
@@ -197,18 +185,17 @@ business return values, unique inputs composed under practice 7, or disposable v
 generated under design-conventions §4a. Business methods return `void` unless the
 value is genuinely consumed (§5); generation and cleanup follow §4a.
 
-✅ `tests/LoginTests.spec.ts` — both constants are consumed downstream:
+✅ `examples/tests/LoginTests.spec.ts` — both constants are consumed downstream:
 
 ```ts
-const email = testData.emailAddress + timestamp + '@example.test';
-…
-const deleteResponse = await apisUserManagement.deleteUser(email);
-await apisUserManagement.assertDeleteUserSuccess(deleteResponse, testData.deletedAccountExpectedMessage);
+const email = testData.tc12345.email + timestamp + '@example.test';
+userToClean = email;
+const createResponse = await apisUserManagement.createUser(testData.tc12345.username, email, testData.tc12345.password);
+await apisUserManagement.verifyUserCreatedSuccessfully(createResponse, testData.userCreatedResponse.status, testData.userCreatedResponse.message);
 ```
 
-❌ Anti-patterns: an unused `const user = …`; and debug output in a spec —
-`console.log('User row from DB:', user);` in `tests/User Management/DbUserManagementTests.spec.ts` is
-example-only, not canon. Evidence belongs in Allure steps/attachments produced by the
+❌ Anti-patterns: an unused `const user = …` and debug output in a spec such as
+`console.log('User row from DB:', user);`. Evidence belongs in Allure steps/attachments produced by the
 lower layers, not stdout.
 
 ❌ Invented and transformed values — literals include numbers: (illustrative counterexample)
@@ -256,20 +243,18 @@ in the owning test attempt. External access still uses env/CI references.
 ✅ `tests/LoginTests.spec.ts` feeds even the expected error text from data:
 
 ```ts
-await loginPage.verifyErrorMessage(testData.errorMessages.incorrcetEmailAndPasswordMsg);
+await loginPage.verifyLoginErrorMessage(testData.errorMessages.wrongPasswordMsg);
 ```
 
 backed by `resources/testData/LoginTestJsonFile.json`:
 
 ```json
-"errorMessages": {"incorrcetEmailAndPasswordMsg":"Your email or password is incorrect!"}
+"errorMessages": {"wrongPasswordMsg":"Your email or password is incorrect!"}
 ```
 
-**Legacy note:** `const email = 'someuser@example.test';` in
-`tests/User Management/DbUserManagementTests.spec.ts` is a hardcoded literal in a marked example spec —
-do not copy it. Canonical form reads the value from that spec's own
-`<Feature>TestJsonFile.json`. File shape and clustering rules →
-[test-data](../../test-data/SKILL.md).
+The DB starter derives its disposable email from `testData.tc12347.email`, the
+timestamp and the reserved `@example.test` domain (§4a). File shape and clustering
+rules → [test-data](../../test-data/SKILL.md).
 
 ## 9. Tag tests for group runs
 
@@ -279,11 +264,10 @@ is CLOSED (Decision records, 2026-08-21): `@smoke` (critical-path subset, every
 build) and `@regression` (full functional sweep); a new tag requires a new ruling,
 never an ad-hoc invention. Run them with `--grep @smoke`.
 
-✅ Canonical form (no tagged tests exist in the project yet — this is the settled
-syntax for `@playwright/test` ^1.62 when the need arises):
+✅ Canonical form from `examples/tests/LoginTests.spec.ts`:
 
 ```ts
-test('Test Case 2: Login User with correct email and password then delete user account',
+test('Test Case 12345: Login with valid email and password shows the welcome message',
   { tag: ['@smoke'] }, async () => {
 ```
 
@@ -310,8 +294,7 @@ assertion-free business calls — full rule in the
 itself verifies still belongs in the body.
 
 **Why:** A reader (and the Allure step list) should reconstruct the scenario from the
-test body alone. Test Case 3 above is the model: navigate → open login → act → verify,
-four lines, zero indirection.
+test body alone.
 
 ❌ (illustrative counterexample) `tests/PlaceOrderRegisterWhileCheckoutTests.spec.ts` walks half the
 journey in `beforeEach` — `homePage.navigate()` → `clickViewProduct` →

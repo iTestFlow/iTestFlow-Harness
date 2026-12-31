@@ -130,11 +130,11 @@ load. Scripts, CI steps, and pipeline phases must always invoke Playwright from 
 repo root.
 
 **b) Init services that hold long-lived connections** (a DB pool outlives any single
-test) — ✅ `tests/User Management/DbUserManagementTests.spec.ts` (verbatim):
+test) — ✅ From `examples/tests/User Management/DbUserManagementTests.spec.ts` (after loading its JSON):
 
 ```ts
 test.beforeAll(async () => {
-  dbsUserManagement = new DbsUserManagement(databases.applicationDb);
+  dbsUserManagement = new DbsUserManagement(databases.appDb);
 });
 ```
 
@@ -225,13 +225,10 @@ sequence of business calls. If you feel the need to branch or retry, push it dow
 business variation → an intent-named method on the page/service class; technical
 complexity → `utils/` ([utility-classes](../../utility-classes/SKILL.md)).
 
-❌ Also banned: `console.log` debugging left in a spec. `tests/User Management/DbUserManagementTests.spec.ts`
-line 19 (`console.log('User row from DB:', user)`) is example scaffolding, not canon —
-the Allure step and attachments already tell the story.
-
-❌ Hardcoded values: `const email = 'someuser@example.test'` in the DB spec is likewise
-example-only (the suite is `.skip`-gated). Canonical form reads every input and
-expected value from the paired JSON / config / enums (iron law 5).
+❌ Illustrative anti-patterns: `console.log('User row from DB:', user)` and a
+hardcoded `const email = 'someuser@example.test'`. The current DB starter instead
+derives its disposable email from `testData.tc12347.email`, records the cleanup
+candidate and uses business validations. Allure steps and attachments provide evidence.
 
 ## 12. Gate an unrunnable suite with `.skip` plus a reason — never comment tests out
 
