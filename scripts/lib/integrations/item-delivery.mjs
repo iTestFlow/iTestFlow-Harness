@@ -108,7 +108,7 @@ function requireAcknowledged(roots, state) {
   requireThat(copy.status === 'acknowledged' && same(copy.identity ?? null, state.identity ?? null), 'Missing verified receipt.');
 }
 // A crash may leave an old terminal batch label beside a newer dispatch.
-function settledItem(roots, row) {
+export function settledItem(roots, row) {
   if (!['COMPLETED', 'REJECTED', 'REVIEW'].includes(row?.state) ||
       row.effects?.length !== row.plan.plans[0].effects.length || fingerprint(row.plan) !== row.approval) return false;
   try {

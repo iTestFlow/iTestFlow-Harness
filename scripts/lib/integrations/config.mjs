@@ -38,11 +38,14 @@ export function workItemUrlTemplate(organizationUrl, project) {
 }
 
 export function validateAdoConfiguration(input) {
-  keys(input, ['organizationUrl', 'project', 'credentialRef', 'repository', 'planId', 'automationField', 'timeoutMs', 'maxResponseBytes', 'bugs', 'testCases', 'context'], 'ADO configuration');
+  keys(input, ['organizationUrl', 'project', 'credentialRef', 'repository', 'planId', 'automationField', 'timeoutMs', 'maxResponseBytes', 'bugs', 'testCases', 'testingFields', 'context'], 'ADO configuration');
   const organizationUrl = adoCoordinates(input.organizationUrl, input.project);
   if (input.context !== undefined) validateAdoContextConfiguration(input.context);
   requireValue(typeof input.credentialRef === 'string' && /^[A-Z_][A-Z0-9_]{0,99}$/.test(input.credentialRef), 'ADO credentials must use an environment-variable reference.');
   if (input.repository !== undefined) requireValue(typeof input.repository === 'string' && /^[^/\\?#%\x00-\x1f]{1,150}$/.test(input.repository) && !['.', '..'].includes(input.repository), 'Invalid configured repository.');
+  if (input.testingFields !== undefined) requireValue(Array.isArray(input.testingFields) && input.testingFields.length <= 32 &&
+    input.testingFields.every(id => typeof id === 'string' && /^Custom\.[A-Za-z][A-Za-z0-9_.]{0,149}$/.test(id) && id !== input.automationField),
+    'Select existing custom testing fields.');
   if (input.automationField !== undefined) requireValue(/^Custom\.[A-Za-z][A-Za-z0-9_]*$/.test(input.automationField), 'Optional automation field must be a Custom field reference.');
   if (input.planId !== undefined) adoId(input.planId);
   if (input.testCases !== undefined) {

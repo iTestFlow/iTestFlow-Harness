@@ -21,8 +21,9 @@ supplied API routes and keep secrets out of inputs and outputs.
 
 Keep snapshot Q&A explicitly invoked. Capture and refresh belong to project-context
 and context-update. Route review comments to requirements-analysis, new defects to
-bug-report, reproduction and verdicts to retest-bug, design to test-case-design,
-case edits to edit-cases, execution and results to execute-test, automation to
+bug-report, reproduction and verdicts to retest-bug, design and case edits to test-case-design,
+execution and results to execute-test, automation to
 automate-test, diagnosis to maintain-test and progress to plan-tracker.
+Use the existing `edit-cases` command for supported case edits.
 Independent comments may target tasks, sub-tasks and custom types.
 Never change task fields, estimates, parents or workflow. No deletes or business editing.

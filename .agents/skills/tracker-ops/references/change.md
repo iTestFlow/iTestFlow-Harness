@@ -18,10 +18,12 @@ unchanged through preview, delivery and recovery.
 - `transition` without a target lists eligible choices. Supply an available
   `transition` (Azure destination state or Jira transition ID) and any required
   custom `fields`. Hold ambiguous or lifecycle moves for retest-bug.
-- `testing` adds `tags` beginning with `qa-` to mapped requirements.
+- `testing` adds reviewed testing `tags` or sets native custom `fields` listed
+  in the selected project’s optional `testingFields` array.
   `link` uses `kind` of `case-requirement`, `bug-requirement` or `related-defects`
   and one `to` endpoint. Select native Jira `linkType` ID when ambiguous.
-  Azure uses process categories. Jira requires the reviewed requirement type ID
+  Azure uses process categories. For Jira supply a reviewed numeric type ID string as
+  `requirementType` or configure it
   in `jira.issueTypes.requirement`. Never infer hierarchy from a label.
 
 Review permissions and limitations. Azure uses validateOnly with a revision test

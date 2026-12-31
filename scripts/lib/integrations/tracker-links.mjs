@@ -4,11 +4,12 @@ import {revisionTest} from './item-workflow.mjs';
 import {check, jira, numeric, readSelected, related} from './tracker-read.mjs';
 import {defect, fieldPlan, permission} from './tracker-fields.mjs';
 
-export async function requirement(client,current) {
+export async function requirement(client,current,selection) {
   const {target} = current.item;
   if (jira(client)) {
     const type = current.fields.issuetype;
-    check(client.configuration.issueTypes?.requirement === target.typeId && type.hierarchyLevel === 0 && type.subtask === false &&
+    const configured = client.configuration.issueTypes?.requirement;
+    check((!selection || !configured || configured === selection) && (configured ?? selection) === target.typeId && type.hierarchyLevel === 0 && type.subtask === false &&
       target.typeId !== client.configuration.testManagement?.testIssueTypeId && !await defect(client,current),'select-mapped-requirement');
   } else {
     const category = await client.read('wit/workitemtypecategories/Microsoft.RequirementCategory?api-version=7.1');
@@ -18,8 +19,14 @@ export async function requirement(client,current) {
 }
 
 export async function testingPlan(client,current,input) {
-  await requirement(client,current);
-  return fieldPlan(client,current,{[jira(client) ? 'labels' : 'System.Tags']:input.tags},{testing:true});
+  await requirement(client,current,input.requirementType);
+  const fields = input.fields === undefined ? {} : input.fields;
+  check(fields && typeof fields === 'object' && !Array.isArray(fields) &&
+    Object.keys(fields).every(id => client.configuration.testingFields?.includes(id)), 'unmapped-testing-field');
+  const values = {...fields};
+  if (input.tags !== undefined) values[jira(client) ? 'labels' : 'System.Tags'] = input.tags;
+  check(Object.keys(values).length,'select-testing-metadata');
+  return fieldPlan(client,current,values);
 }
 
 async function relation(client,kind,id) {
@@ -68,19 +75,27 @@ export async function linkPlan(client,current,input,management) {
     } else check((await adoTestCaseType(client))(target.type),'native-case-required');
   } else check(await defect(client,current),'configured-defects-only');
   if (input.kind === 'related-defects') check(await defect(client,to),'expected-defect');
-  else await requirement(client,to);
+  else await requirement(client,to,input.requirementType);
   await permission(client,target.key,'LINK_ISSUES');
   await permission(client,other.key,'LINK_ISSUES');
   const {rules,...definition} = await relation(client,input.kind,input.linkType);
-  const existing = edges(current), pair = existing.filter(link => link.key === other.key);
-  const reverse = edges(to).filter(link => link.key === target.key);
+  const existing = edges(current), destination = edges(to);
+  function relevant(links,key) {
+    return links.filter(link => {
+      if (link.key !== key) return false;
+      check(!['parent','child'].includes(link.type) && !String(link.type).startsWith('System.LinkTypes.Hierarchy-'),
+        'conflicting-hierarchy');
+      return String(link.type) === definition.type || !j && coverage && String(link.type).startsWith('Microsoft.VSTS.Common.TestedBy-');
+    });
+  }
+  const pair = relevant(existing,other.key), reverse = relevant(destination,target.key);
   check(pair.length === reverse.length && pair.length <= 1 && pair.every(l => String(l.type) === definition.type &&
     (!j || !coverage || l.direction === 'outward')) && reverse.every(l => String(l.type) ===
     (!j && coverage ? 'Microsoft.VSTS.Common.TestedBy-Forward' : definition.type) && (!j || !coverage || l.direction === 'inward')),
   'conflicting-or-incomplete-relationship');
   const after = {from:target.key,to:other.key,...definition};
   const result = {endpoint:other,caseRevision,before:pair.length ? after : null,after,changes:['link'],rules,
-    preserved:existing.map(link => fingerprint(link))};
+    preserved:existing.map(link => fingerprint(link)), preservedTarget:destination.filter(l => l.key === target.key).map(l => fingerprint(l))};
   if (pair.length) return {...result,skip:'already-linked'};
   const request = j ? {route:'issueLink',method:'POST',body:{type:{id:definition.type},inwardIssue:{key:target.key},outwardIssue:{key:other.key}}}
     : {route:`wit/workitems/${target.key}?api-version=7.1`,method:'PATCH',body:[revisionTest(revision),{op:'add',path:'/relations/-',
@@ -95,7 +110,7 @@ export async function linkPlan(client,current,input,management) {
 export async function zephyrLink(client,management,key,input) {
   check(management.provider === 'zephyr-scale' && !input.linkType,'unsupported-link-type');
   const test = await management.readCase(key), to = await readSelected(client,input.to);
-  await requirement(client,to);
+  await requirement(client,to,input.requirementType);
   const endpoint = to.item.target;
   await permission(client,endpoint.key,'LINK_ISSUES');
   check(Number.isSafeInteger(Number(endpoint.id)) && test.id === key,'case-identity-mismatch');
@@ -114,6 +129,6 @@ export async function verifyLink(client,management,input,plan) {
   const fresh = native ? await zephyrLink(client,management,plan.key,input) :
     await linkPlan(client,source,input,management);
   check(fresh.skip && fingerprint(fresh.endpoint) === fingerprint(plan.endpoint) && fingerprint(fresh.after) === fingerprint(plan.after) &&
-    plan.preserved.every(hash => fresh.preserved.includes(hash)) && (!native || fresh.item.id === plan.item.id),'link-readback-mismatch');
+    (plan.preservedTarget ?? []).every(hash => fresh.preservedTarget.includes(hash)) && plan.preserved.every(hash => fresh.preserved.includes(hash)) && (!native || fresh.item.id === plan.item.id),'link-readback-mismatch');
   return {workItemId:plan.endpoint.id,sourceId:native ? plan.item.id : plan.item.target.id};
 }

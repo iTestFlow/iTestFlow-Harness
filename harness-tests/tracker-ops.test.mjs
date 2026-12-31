@@ -191,8 +191,8 @@ for (const provider of ['ado','jira']) {
   });
   test(provider + ' testing tags require mapped requirement and additive scope',async t => {
     const {run,writes} = setup(t,provider);
-    const input = {items:[to],tags:['qa-covered']};
-    assert.equal((await run('testing',{...input,tags:['business']})).mode,'blocked');
+    const input = {items:[to],tags:['Regression']};
+    assert.equal((await run('testing',{...input,fields:{summary:'business'}})).mode,'blocked');
     assert.equal((await run('testing',{...input,items:[j ? 'QA-4' : 4]})).mode,'blocked');
     const preview = await run('testing',input);
     assert.ok(preview.fingerprint,JSON.stringify(preview));
@@ -210,12 +210,15 @@ for (const provider of ['ado','jira']) {
     assert.equal(writes.length,1);
   });
   test(provider + ' acknowledgement before readback recovers without repeating, then resumes unsent',async t => {
-    const {run,state,writes} = setup(t,provider,{unreadable:1});
+    const {run,state,writes,roots} = setup(t,provider,{unreadable:1});
     const input = {items:[...items,j ? 'QA-2' : 2],fields:j ? {summary:'New title'} : {'System.Title':'New title'}};
     const {fingerprint} = await run('update',input);
     assert.deepEqual((await run('update',input,fingerprint)).rows.map(r => r.status),['uncertain','unsent']);
     delete state.unreadable;
-    assert.equal((await run('update',input,fingerprint)).mode,'verified');
+    const resumed = await run('update',input,fingerprint);
+    assert.equal(resumed.mode,'verified');
+    const events = readFileSync(join(roots.projectRoot,resumed.rows[0].receipt),'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(events.slice(-2).map(e => e.event),['verified','completed']);
     assert.equal(writes.length,2);
   });
 }
@@ -368,4 +371,145 @@ test('Azure assignment resolves the native roster ID and verifies the validated 
   assert.ok(preview.fingerprint,JSON.stringify(preview));
   assert.equal((await run('update',input,preview.fingerprint)).mode,'verified');
   assert.equal(writes[0].body[1].value,guid);
+});
+test('Jira lost comment response requires the unique delivery marker and finishes the original receipt',async t => {
+  const {roots,run,writes,state} = setup(t,'jira',{lost:1});
+  const input = {items:['QA-1'],text:'Investigate'};
+  const {fingerprint} = await run('comment',input);
+  const send = () => run('comment',input,fingerprint);
+  assert.equal((await send()).rows[0].status,'uncertain');
+  const marker = state[1].comment.properties;
+  state[1].comment.properties = [];
+  assert.equal((await send()).rows[0].status,'uncertain');
+  state[1].comment.properties = marker;
+  const result = await send();
+  assert.equal(result.mode,'verified',JSON.stringify(result));
+  assert.equal(result.rows[0].identity.commentId,'77');
+  const events = readFileSync(join(roots.projectRoot,result.rows[0].receipt),'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(events.slice(-2).map(e => e.event),['verified','completed']);
+  delete state.lost;
+  const next = {...input,text:'Next'};
+  const review = await run('comment',next);
+  assert.equal((await run('comment',next,review.fingerprint)).mode,'verified');
+  assert.equal(writes.length,2);
+});
+
+for (const provider of ['ado','jira']) {
+  const j = provider === 'jira', key = n => j ? 'QA-' + n : n;
+  test(provider + ' shared item coordination blocks overlapping retest and tracker intents both ways',async t => {
+    const {nativeActions} = await import('../scripts/lib/integrations/native-actions.mjs');
+    for (const trackerFirst of [true,false]) {
+      const {run,writes,roots} = setup(t,provider,{lost:1});
+      const input = {items:[key(1),key(2)],text:'Review'};
+      const preview = await run('comment',input);
+      const target = preview.rows[1].item.target;
+      const retest = approval => nativeActions(roots,{kind:'existing-item',binding:{target,executionId:'test-1'},
+        input:{decision:'review'},execute:!!approval,approval,prepare:async () => [{problems:[],effects:[]}],
+        results:async () => ({mode:'interrupted'}),lockOptions:{inventory:async () => [{pid:process.pid,identity:'fixture'}]}});
+      const before = await retest();
+      if (trackerFirst) {
+        assert.equal((await run('comment',input,preview.fingerprint)).rows[0].status,'uncertain');
+        assert.equal((await retest(before.fingerprint)).mode,'reconciliation-required');
+        assert.equal(writes.length,1);
+      } else {
+        assert.equal((await retest(before.fingerprint)).mode,'interrupted');
+        assert.equal((await run('comment',input,preview.fingerprint)).mode,'reconciliation-required');
+        assert.ok((await run('comment',{...input,items:[key(1)]})).fingerprint);
+        assert.equal(writes.length,0);
+      }
+    }
+  });
+  test(provider + ' select only requested supporting content and validate URLs',async t => {
+    const {run,calls,roots} = setup(t,provider);
+    if (!j) writeFileSync(join(roots.projectRoot,'.harness/integrations.json'),JSON.stringify({...config,ado:{...config.ado,project:guid}}));
+    for (const option of ['links','attachments']) {
+      calls.length = 0;
+      const read = await run('read',{items:[key(1)],[option]:true});
+      const url = read.rows[0].url;
+      assert.ok(url,JSON.stringify(read));
+      const requests = calls.filter(c => c.path === (j ? 'issue/QA-1' : 'wit/workitems/1'));
+      const fields = new URLSearchParams(requests[0].params).get('fields').split(',');
+      if (j) {
+        assert.equal(fields.includes('attachment'),option === 'attachments');
+        assert.equal(fields.includes('issuelinks'),option === 'links');
+      } else {
+        assert.ok(fields.includes('System.Title'));
+        assert.match(requests[1].params,/\$expand=relations/);
+        assert.equal((await run('read',{items:[url]})).rows[0].url,url);
+        await assert.rejects(run('read',{items:[url.replace('/Demo/','/Other/')]}));
+      }
+    }
+  });
+}
+
+test('Azure discovery uses one type list and one catalog without per-field reads',async t => {
+  const {run,calls} = setup(t,'ado');
+  const result = await run('fields',{item:1});
+  assert.equal(result.fields.length,4);
+  assert.equal(calls.filter(c => c.path.startsWith('wit/fields')).length,1);
+  assert.equal(calls.length,4);
+  t.diagnostic('Azure discovery calls ' + calls.length + ', JSON bytes ' + Buffer.byteLength(JSON.stringify(result)));
+});
+test('Jira explicit stable requirement selection and reviewed testing fields work without a requirement default',async t => {
+  const {roots,run,writes} = setup(t);
+  writeFileSync(join(roots.projectRoot,'.harness/integrations.json'),JSON.stringify({...config,jira:{...config.jira,issueTypes:{bug:'8'},testingFields:['customfield_1']}}));
+  const input = {items:['QA-5'],requirementType:'5',fields:{customfield_1:2},tags:['Regression']};
+  assert.equal((await run('testing',{...input,requirementType:'6'})).mode,'blocked');
+  assert.equal((await run('testing',{...input,fields:{priority:{id:'2'}}})).mode,'blocked');
+  const {fingerprint} = await run('testing',input);
+  assert.equal((await run('testing',input,fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+});
+test('Azure Tests can coexist with Related while hierarchy and inverted links hold',async t => {
+  const {run,state,writes} = setup(t,'ado');
+  const input = {items:[6],to:5,kind:'case-requirement'};
+  await run('link',input);
+  const edge = (id,rel) => ({url:config.ado.organizationUrl + '/_apis/wit/workitems/' + id,rel});
+  for (const rel of ['System.LinkTypes.Hierarchy-Reverse','Microsoft.VSTS.Common.TestedBy-Forward']) {
+    state[6].relations = [edge(5,rel)];
+    assert.equal((await run('link',input)).mode,'blocked');
+  }
+  state[6].relations = [edge(5,'System.LinkTypes.Related')];
+  state[5].relations = [edge(6,'System.LinkTypes.Related')];
+  const preview = await run('link',input);
+  assert.equal((await run('link',input,preview.fingerprint)).mode,'verified');
+  assert.equal(state[6].relations.length,2);
+  assert.equal(writes.length,1);
+});
+test('Azure testing fields are limited to explicitly mapped existing metadata',async t => {
+  const {roots,run,writes} = setup(t,'ado',{extraFields:['Custom.Coverage','Custom.Business']});
+  writeFileSync(join(roots.projectRoot,'.harness/integrations.json'),JSON.stringify({...config,ado:{...config.ado,testingFields:['Custom.Coverage']}}));
+  const input = {items:[5],fields:{'Custom.Coverage':'Integration'}};
+  assert.equal((await run('testing',{...input,fields:{'Custom.Business':'Change'}})).mode,'blocked');
+  const review = await run('testing',input);
+  assert.equal((await run('testing',input,review.fingerprint)).mode,'verified');
+  assert.equal(writes[0].body[1].path,'/fields/Custom.Coverage');
+});
+test('Jira scoped search requests only the selected relation fields',async t => {
+  const {run,calls} = setup(t);
+  for (const option of ['links','attachments']) {
+    calls.length = 0;
+    await run('read',{query:'status = New',[option]:true});
+    const fields = calls.find(c => c.path === 'search/jql').body.fields;
+    assert.equal(fields.includes('issuelinks'),option === 'links');
+    assert.equal(fields.includes('attachment'),option === 'attachments');
+  }
+});
+for (const verb of ['update','link']) test('Azure lost ' + verb + ' needs exact revision, actor, delta and current readback',async t => {
+  const {state,run,writes} = setup(t,'ado',{lost:1});
+  const input = verb === 'link' ? {items:[1],to:5,kind:'bug-requirement'} : {items:[1],fields:{'System.Title':'New title'}};
+  const preview = await run(verb,input);
+  const execute = () => run(verb,input,preview.fingerprint);
+  assert.equal((await execute()).rows[0].status,'uncertain');
+  const approved = writes[0].body[1].value;
+  state.update = {workItemId:1,rev:2,revisedBy:{id:'other'},...(verb === 'link' ?
+    {relations:{added:[approved]}} : {fields:{'System.Title':{oldValue:'Checkout',newValue:approved}}})};
+  assert.equal((await execute()).rows[0].status,'uncertain');
+  state.update.revisedBy.id = guid;
+  state.update.rev = 3;
+  assert.equal((await execute()).rows[0].status,'uncertain');
+  state.update.rev = 2;
+  assert.equal((await execute()).mode,'verified');
+  assert.equal((await execute()).mode,'verified');
+  assert.equal(writes.length,1);
 });

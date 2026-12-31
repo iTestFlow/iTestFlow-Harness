@@ -25,25 +25,35 @@ export function fieldNames(client, names) {
   return names;
 }
 
-export function selectedKey(client, value) {
+export function selectedKey(client, value, identity) {
   check(typeof value === 'string' || integer(value, 1), 'invalid-id-or-url');
   const {siteUrl, organizationUrl, project} = client.configuration;
   const prefix = siteUrl ? siteUrl + '/browse/' : organizationUrl + '/' + encodeURIComponent(project) + '/_workitems/edit/';
+  if (!siteUrl && identity && String(value).startsWith(organizationUrl + '/')) {
+    const parts = value.slice(organizationUrl.length + 1).split('/');
+    check(parts.length === 4 && parts[1] === '_workitems' && parts[2] === 'edit' &&
+      [identity.id,identity.name].some(alias => encodeURIComponent(alias).toLowerCase() === parts[0].toLowerCase()),'invalid-project-id-or-url');
+    return adoId(parts[3]);
+  }
   const key = String(value).startsWith(prefix) ? value.slice(prefix.length) : value;
   try {checkItemKey(client, key);} catch {check(false,'invalid-project-id-or-url');}
   return siteUrl ? key : adoId(key);
 }
 
+function jiraExtras(links,attachments) {
+  return [...(links ? ['issuelinks','parent','subtasks'] : []), ...(attachments ? ['attachment'] : [])];
+}
+
 /** Shared selected-item evidence. Callers retain native values only in memory. */
-export async function readSelected(client, selection, names = [], links = false, supplied) {
+export async function readSelected(client, selection, names = [], links = false, supplied, attachments = false) {
   const j = jira(client), project = await client.projectIdentity();
   const byId = j && numeric(selection);
-  const key = byId ? String(selection) : selectedKey(client, selection);
-  const required = j ? ['project','issuetype','status','updated', ...(links ? ['issuelinks','parent','subtasks','attachment'] : [])]
+  const key = byId ? String(selection) : selectedKey(client, selection, project);
+  const required = j ? ['project','issuetype','status','updated', ...jiraExtras(links,attachments)]
     : ['System.TeamProject','System.WorkItemType','System.State'];
   const fields = [...new Set([...required, ...fieldNames(client, names)])].join(',');
   const row = supplied ?? await client.read(j ? `issue/${key}?fields=${fields}` :
-    `wit/workitems/${key}?${links ? '$expand=relations' : 'fields=' + fields}&api-version=7.1`);
+    `wit/workitems/${key}?fields=${fields}&api-version=7.1`);
   if (j) await client.requireIssueProject(row);
   else await client.requireWorkItemProject(row);
   const f = row.fields, type = reviewedText(j ? f.issuetype.name : f['System.WorkItemType'], 150);
@@ -54,7 +64,15 @@ export async function readSelected(client, selection, names = [], links = false,
     typeId: j ? String(f.issuetype.id) : type};
   const url = j ? site + '/browse/' + target.key : site + '/' + encodeURIComponent(project.name) + '/_workitems/edit/' + key;
   const item = {target, url, revision, state: reviewedText(j ? f.status.name : f['System.State'], 150)};
-  return {item, project, fields: f, relations: row.relations ?? []};
+  let relations = [];
+  if (!j && (links || attachments)) {
+    // Azure expansion and a fields projection are separate request shapes.
+    const detail = await client.read(`wit/workitems/${key}?$expand=relations&api-version=7.1`);
+    await client.requireWorkItemProject(detail);
+    check(detail.id === key && detail.rev === revision && Array.isArray(detail.relations ?? []),'stale-relations');
+    relations = detail.relations ?? [];
+  }
+  return {item, project, fields:f, relations};
 }
 
 export function related(current) {
@@ -152,7 +170,7 @@ async function projectItem(client, current, input, names) {
     if (j && !Array.isArray(fields.issuelinks)) omitted.push('Issue links unavailable');
     const selection = input.links === true ? {} : input.links;
     keys(selection,['items','types'],'links');
-    const wanted = selection.items && list(selection.items,10).map(value => selectedKey(client,value));
+    const wanted = selection.items && list(selection.items,10).map(value => selectedKey(client,value,current.project));
     const types = selection.types && list(selection.types,10).map(value => reviewedText(value,150));
     const links = related(current).filter(link => !wanted || wanted.includes(link.key));
     if (wanted?.some(id => !links.some(link => link.key === id))) omitted.push('requested link absent or inaccessible');
@@ -200,20 +218,20 @@ async function search(client, query, limit, names) {
 export async function trackerRead(client, input) {
   keys(input, ['items','query','limit','fields','comments','history','links','attachments'], 'read');
   const j = jira(client), names = fieldNames(client, input.fields ?? [j ? 'summary' : 'System.Title']);
-  const expand = Boolean(input.links || input.attachments), limit = input.limit ?? 10;
+  const project = await client.projectIdentity(), limit = input.limit ?? 10;
   check(integer(limit, 1, 20) && (input.links === undefined || input.links === true || input.links && typeof input.links === 'object'));
   check(input.query !== undefined ? input.items === undefined : input.limit === undefined);
   check(input.comments === undefined || input.comments && typeof input.comments === 'object');
   check(input.history === undefined || input.history && typeof input.history === 'object');
   check(input.attachments === undefined || input.attachments === true || Array.isArray(input.attachments));
-  const normalize = value => j && numeric(value) ? String(value) : selectedKey(client,value);
+  const normalize = value => j && numeric(value) ? String(value) : selectedKey(client,value,project);
   const selection = input.query === undefined ? {issues:list(input.items).map(value => ({key:normalize(value)})), complete:true}
-    : await search(client, input.query, limit, [...names, ...(expand && j ? ['issuelinks','parent','subtasks','attachment'] : [])]);
+    : await search(client, input.query, limit, [...names, ...jiraExtras(input.links,input.attachments)]);
   const rows = [], ids = selection.issues.map(issue => normalize(issue.key ?? issue.id));
   unique(ids, 'tracker items');
   for (const [i, key] of ids.entries()) {
     try {
-      const current = await readSelected(client, key, names, expand, j && input.query ? selection.issues[i] : undefined);
+      const current = await readSelected(client, key, names, Boolean(input.links), j && input.query ? selection.issues[i] : undefined, Boolean(input.attachments));
       rows.push(await projectItem(client, current, input, names));
     } catch (error) {rows.push({key, complete:false, problem:problem(error)});}
   }
@@ -230,7 +248,10 @@ export async function trackerCases(roots, client, input, options) {
   if (j && !adapter.capabilities.remoteCases) return {mode:'unsupported', detail:'Local cases use load-source.'};
   const cases = [];
   if (j) for (const id of ids) cases.push(await adapter.readCase(adapter.provider === 'xray' ? selectedKey(client,id) : id));
-  else cases.push(...await adapter.selectedCases(ids.map(id => selectedKey(client, id))));
+  else {
+    const project = await client.projectIdentity();
+    cases.push(...await adapter.selectedCases(ids.map(id => selectedKey(client,id,project))));
+  }
   unique(cases.map(c => String(c.id)),'native cases');
   const text = value => value ? reviewedText(value,16000) : '';
   for (const item of cases) rows.push({id:item.id,nativeId:item.nativeId ?? item.id, title:reviewedText(item.title), revision:item.fingerprint ?? item.rev,

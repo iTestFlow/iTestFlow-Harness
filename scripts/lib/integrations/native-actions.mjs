@@ -52,12 +52,48 @@ function pendingItem(roots, target, activePath, settled) {
   }
 }
 
+function trackerTargets(plan) {
+  return plan.plans.flatMap(p => [p.item?.target,p.endpoint].filter(Boolean));
+}
+
+async function pendingTracker(roots,target) {
+  const {provider,site,projectId} = target, binding = {provider,site,projectId};
+  const active = readOptional(consumerPath(roots,activeFile(roots,'tracker-ops',binding)));
+  if (!active) return false;
+  requireValue(/^[a-f0-9]{64}$/.test(active.inputFingerprint) &&
+    active.path === directory + '/compat-tracker-ops-' + active.inputFingerprint + '.json','Invalid tracker pointer.');
+  const row = readOptional(consumerPath(roots,active.path),16 * 1024 * 1024);
+  requireValue(row?.inputFingerprint === active.inputFingerprint && fingerprint(row.plan) === row.approval &&
+    fingerprint(row.plan.binding) === fingerprint(binding),'Invalid tracker intent.');
+  if (!trackerTargets(row.plan).some(t => itemKey(t) === itemKey(target))) return false;
+  const {trackerSettled} = await import('./tracker-delivery.mjs');
+  return !trackerSettled(roots,binding,row);
+}
+
+async function coordinateTracker(roots, plan, execute, options, run) {
+  const targets = new Map(trackerTargets(plan).map(t => [itemKey(t),t]));
+  // The destination lock is already held. Take every endpoint lock in one stable order.
+  const keys = [...targets.keys()].sort();
+  const {settledItem} = await import('./item-delivery.mjs');
+  async function next(index) {
+    if (execute && index < keys.length) return withTransition(roots,() => next(index+1),
+      {...options,key:'compat-existing-item-' + keys[index]});
+    for (const target of targets.values()) {
+      const executionId = pendingItem(roots,target,null,row => settledItem(roots,row));
+      if (executionId) return {mode:'reconciliation-required',fingerprint:null,executionId};
+    }
+    return run();
+  }
+  return next(0);
+}
+
 /** One approved batch: recover verified effects, resume only proven undispatched requests. */
 export async function nativeActions(roots, {kind, binding, input, execute, approval, prepare, delivery, write, verify, completion, results, settled, beforeWrite, lockOptions = {}}) {
   const inputFingerprint = fingerprint({binding, input}), path = `.harness/state/integrations/compat-${kind}-${inputFingerprint}.json`;
   const activePath = activeFile(roots, kind, binding);
   async function run() {
     if (kind === 'existing-item') {
+      if (input !== null && await pendingTracker(roots,binding.target)) return {mode:'reconciliation-required',fingerprint:null,owner:'tracker-ops'};
       if (input === null) {
         // Recovery can only read the original payload under its original lock.
         const owner = owningBatch(roots, binding, approval);
@@ -94,6 +130,10 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
     if (reviewed && plan.plans.some(item => item.problems.length)) return {...preview, mode: 'blocked', fingerprint: null};
     if (!execute && kind === 'tracker-ops' && row) return {mode:'recorded', fingerprint:null, approval:approved,
       state:settled(row) ? row.state : 'RECONCILE', detail:'Existing intent. Reconcile only with the original input and approval.'};
+    const send = () => dispatch(row, plan, approved, preview, reviewed, replace);
+    return kind === 'tracker-ops' ? coordinateTracker(roots,plan,execute,lockOptions,send) : send();
+  }
+  async function dispatch(row, plan, approved, preview, reviewed, replace) {
     if (!execute) return preview;
     requireValue(approval === approved, 'Execute needs --approval matching the exact reviewed preview fingerprint.');
     if (row?.state === 'COMPLETED' && !results) return {...preview, mode: 'resumed', receipt: row.receipt};

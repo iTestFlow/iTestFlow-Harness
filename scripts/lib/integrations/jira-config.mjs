@@ -10,7 +10,7 @@ const projectKey = value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,99}$
 export const jiraIssueKey = value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{1,99}-[1-9]\d{0,19}$/.test(value);
 
 export function validateJiraConfiguration(input) {
-  keys(input, ['siteUrl', 'project', 'emailRef', 'credentialRef', 'authType', 'cloudId', 'timeoutMs', 'maxResponseBytes', 'fields', 'issueTypes', 'testManagement', 'context', 'bugs'], 'Jira configuration');
+  keys(input, ['siteUrl', 'project', 'emailRef', 'credentialRef', 'authType', 'cloudId', 'timeoutMs', 'maxResponseBytes', 'fields', 'issueTypes', 'testManagement', 'context', 'testingFields', 'bugs'], 'Jira configuration');
   let site; try {site = new URL(input.siteUrl);} catch {throw new Error('Configure an explicit Jira Cloud site URL.');}
   requireValue(site.protocol === 'https:' && /^[a-z0-9][a-z0-9-]*\.atlassian\.net$/.test(site.hostname) && !site.port && !site.username && !site.password && !site.search && !site.hash && site.pathname === '/', 'Jira Cloud site must be an HTTPS atlassian.net origin without credentials, port or path.');
   requireValue(projectKey(input.project), 'Jira project must be an explicit project key.');
@@ -21,6 +21,9 @@ export function validateJiraConfiguration(input) {
   const timeoutMs = input.timeoutMs ?? 30000, maxResponseBytes = input.maxResponseBytes ?? 2 * 1024 * 1024;
   requireValue(Number.isInteger(timeoutMs) && timeoutMs >= 10 && timeoutMs <= 60000, 'Jira timeout must be 10–60000 ms.');
   requireValue(Number.isInteger(maxResponseBytes) && maxResponseBytes >= 128 && maxResponseBytes <= 8 * 1024 * 1024, 'Invalid Jira response bound.');
+  if (input.testingFields !== undefined) requireValue(Array.isArray(input.testingFields) && input.testingFields.length <= 32 &&
+    input.testingFields.every(id => typeof id === 'string' && /^customfield_[1-9]\d*$/.test(id) && id !== input.fields?.acceptanceCriteria),
+    'Select existing custom testing fields.');
   if (input.fields !== undefined) {
     keys(input.fields, ['acceptanceCriteria'], 'Jira field mappings');
     requireValue(Object.values(input.fields).every(value => typeof value === 'string' && /^(?:[a-z][a-zA-Z0-9]*|customfield_[1-9]\d*)$/.test(value)), 'Jira mappings require stable field IDs.');

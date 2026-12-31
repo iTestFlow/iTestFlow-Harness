@@ -37,7 +37,7 @@ async function commentPlan(client, current, input) {
 }
 
 const schemas = {comment:['text','mentions'], update:['fields'], 'edit-comment':['commentId','revision','text'],
-  transition:['transition','fields'], link:['to','kind','linkType'], testing:['tags']};
+  transition:['transition','fields'], link:['to','kind','linkType','requirementType'], testing:['tags','fields','requirementType']};
 async function prepare(client, input, key, management, binding, dispatch) {
   try {
     const actor = fingerprint((await client.identity({fresh:true})).accountId);
@@ -46,7 +46,7 @@ async function prepare(client, input, key, management, binding, dispatch) {
     if (input.verb === 'transition') check(!names.includes('System.State') && !names.includes('resolution'),'restricted-lifecycle');
     if (management?.provider === 'zephyr-scale') return data({actor,key,problems:[],limitations:['Zephyr permission enforced at dispatch. No conditional write.'],
       ...await zephyrLink(client,management,key,input)});
-    if (input.verb === 'testing') names.push(jira(client) ? 'labels' : 'System.Tags');
+    if (input.verb === 'testing' && input.tags !== undefined) names.push(jira(client) ? 'labels' : 'System.Tags');
     if (input.verb === 'transition') names.push(jira(client) ? 'resolution' : 'System.Reason');
     const current = await readSelected(client,key,names,input.verb === 'link');
     const base = {key,actor,item:current.item,problems:[],limitations:jira(client) ? ['Fresh read before dispatch. Jira offers no atomic revision guard.'] : []};
@@ -75,9 +75,51 @@ async function prepare(client, input, key, management, binding, dispatch) {
   } catch (error) {return {key,problems:[problem(error)]};}
 }
 
-async function verify(client, plan, identity, input, management) {
+async function markedComment(client,key,request) {
+  const [property] = request.body.properties;
+  const candidates = await client.list('issue/' + key + '/comment?expand=properties',
+    {itemsKey:'comments',maxPages:5,maxItems:500});
+  const matches = candidates.filter(row => row.properties?.some(p =>
+    p.key === property.key && fingerprint(p.value) === fingerprint(property.value)));
+  check(matches.length === 1,'ambiguous-or-missing-delivery-marker');
+  return matches[0].id;
+}
+
+// The revision test pins a single possible successor. Require the authenticated
+// actor and every approved delta there, then still verify current native state.
+async function proveAzureEffect(client,{item,actor,request,before,after}) {
+  const {revision,target} = item;
+  const [guard,...patch] = request.body;
+  check(guard.op === 'test' && guard.path === '/rev' && guard.value === revision && patch.length,'missing-revision-guard');
+  const page = await client.read('wit/workitems/' + target.id + '/updates?$skip=' + revision + '&$top=1&api-version=7.1');
+  const update = page.value?.[0];
+  check(page.value?.length === 1 && update?.workItemId === target.id && update.rev === revision + 1 &&
+    update.revisedBy?.id && fingerprint(update.revisedBy.id) === actor,'unattributed-update');
+  for (const change of patch) {
+    if (change.path === '/relations/-') {
+      const added = update.relations?.added;
+      check(added?.length === 1 && added[0].rel === change.value.rel && added[0].url === change.value.url &&
+        !update.relations.removed?.length && !update.relations.updated?.length,'unproven-link');
+    } else {
+      const name = change.path.slice('/fields/'.length), delta = update.fields?.[name];
+      check(delta && change.path.startsWith('/fields/') && Object.hasOwn(delta,'newValue') &&
+        fingerprint(delta.oldValue ?? null) === fingerprint(before[name]) &&
+        fingerprint(delta.newValue) === fingerprint(after[name]),'unproven-field');
+    }
+  }
+}
+
+async function verify(client, plan, identity, input, management, uncertain) {
   const {key,item,actor,request} = plan;
   check(fingerprint((await client.identity({fresh:true})).accountId) === actor, 'actor-changed');
+  if (uncertain) {
+    if (!jira(client) && ['link-items','update-item'].includes(request.operation)) await proveAzureEffect(client,plan);
+    else {
+      check(jira(client) && request.operation === 'create-comment' &&
+        request.body.properties?.[0]?.key === 'pom-harness.delivery','no-native-attribution');
+      identity = {commentId:await markedComment(client,key,request)};
+    }
+  }
   if (input.verb === 'link') return verifyLink(client,management,input,plan);
   const names = plan.types?.map(s => s.fieldId) ?? [];
   if (plan.transition) names.push(jira(client) ? 'resolution' : 'System.Reason');
@@ -85,7 +127,7 @@ async function verify(client, plan, identity, input, management) {
   if (plan.transition) verifyTransition(client,current,plan.transition);
   check(fingerprint(current.item.target) === fingerprint(item.target),'target-changed');
   if (request.operation === 'create-comment') {
-    const adapter = comments(client,item.target), commentId = adapter.id(identity.commentId);
+    const adapter = comments(client,item.target), commentId = adapter.id(identity?.commentId);
     const row = await adapter.verify(request,commentId,plan.people);
     const author = jira(client) ? row.author?.accountId : row.createdBy?.id;
     check(author && fingerprint(author) === actor && !row.visibility, 'comment-author-or-visibility-mismatch');
@@ -112,26 +154,29 @@ export async function trackerOps(roots, verb, raw, options = {}) {
   check(Object.hasOwn(schemas,verb),'unsupported-operation');
   keys(input,['items','requestId',...schemas[verb]],'tracker operation');
   check(input.requestId === undefined || typeof input.requestId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(input.requestId));
+  const project = await client.projectIdentity();
   let management;
   if (verb === 'update' || verb === 'transition' && input.fields !== undefined)
     check(input.fields && typeof input.fields === 'object' && !Array.isArray(input.fields),'invalid-fields');
   if (verb === 'edit-comment') check(input.items?.length === 1,'select-one-comment');
+  if (input.requirementType !== undefined) check(jira(client) && input.kind !== 'related-defects' &&
+    typeof input.requirementType === 'string' && /^[1-9]\d{0,19}$/.test(input.requirementType),'invalid-requirement-type');
   if (verb === 'link') {
     check(['case-requirement','bug-requirement','related-defects'].includes(input.kind),'invalid-testing-relation');
-    input.to = selectedKey(client,input.to);
+    input.to = selectedKey(client,input.to,project);
     check(input.linkType === undefined || jira(client) && typeof input.linkType === 'string' && /^[1-9]\d{0,19}$/.test(input.linkType));
     if (jira(client) && input.kind === 'case-requirement') management = selectedTestManagement(roots,client,options);
   }
   const zephyr = management?.provider === 'zephyr-scale';
   const items = list(input.items).map(id => {
-    if (!zephyr) return selectedKey(client,id);
+    if (!zephyr) return selectedKey(client,id,project);
     check(typeof id === 'string' && id.startsWith(client.configuration.project + '-T') && /^[A-Z][A-Z0-9_]+-T[1-9]\d{0,18}$/.test(id));
     return id;
   });
   unique(items,'native IDs');
   const binding = {provider:trackerProvider(client),site:client.configuration.siteUrl ?? client.configuration.organizationUrl,
-    projectId:(await client.projectIdentity()).id};
+    projectId:project.id};
   const batch = {...input,verb,items};
   return deliverTracker(roots,zephyr ? management : client,{binding,input:batch,execute,approval,inventory,
-    prepare:(key,dispatch) => prepare(client,batch,key,management,binding,dispatch),verify:(plan,id) => verify(client,plan,id,batch,management)});
+    prepare:(key,dispatch) => prepare(client,batch,key,management,binding,dispatch),verify:(plan,id,uncertain) => verify(client,plan,id,batch,management,uncertain)});
 }

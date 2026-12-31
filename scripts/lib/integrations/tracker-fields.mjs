@@ -39,13 +39,23 @@ async function metadata(client, current, selected) {
   const entries = list(result.value.map(field => field.referenceName), 1000);
   check(result.count === undefined || result.count === entries.length, 'incomplete-fields');
   const fields = [];
+  let catalog;
+  if (!selected) {
+    const definitions = await client.list('wit/fields?api-version=7.1');
+    catalog = new Map(definitions.map(f => [f.referenceName,f]));
+    check(catalog.size === definitions.length,'ambiguous-field');
+  }
   for (const entry of result.value) {
     const id = entry.referenceName;
     if (selected && !selected.includes(id) && !entry.alwaysRequired) continue;
     if (!selected && fields.length === 101) break;
     check(/^[A-Za-z][A-Za-z0-9_.]{0,199}$/.test(id));
-    let detail;
-    try {detail = await client.read(`wit/fields/${id}?api-version=7.1`);}
+    let detail = catalog?.get(id);
+    if (catalog && !detail && !entry.alwaysRequired) {
+      fields.push({fieldId:id,name:entry.name ?? id,metadataUnavailable:true,operations:[]});
+      continue;
+    }
+    try {detail ??= await client.read(`wit/fields/${id}?api-version=7.1`);}
     catch (error) {
       if (error.status !== 404 || error.adoCode !== 'TF51535' || error.fieldReference !== id || !derivedClassificationField(id)) throw error;
       detail = {referenceName:id,readOnly:true};
@@ -146,7 +156,7 @@ export function reviewedValue(value) {
   return value;
 }
 
-export async function fieldPlan(client, current, values, {transition, testing = false} = {}) {
+export async function fieldPlan(client, current, values, {transition} = {}) {
   const {item, fields:existing} = current, {key} = item.target, j = jira(client);
   const names = fieldNames(client,Object.keys(nativeFieldValues(values)));
   if (!transition) await permission(client,key,'EDIT_ISSUES');
@@ -177,7 +187,7 @@ export async function fieldPlan(client, current, values, {transition, testing = 
       if (typeof old === 'string' || old?.type === 'doc') check(!/pom-harness|itestflow|verdict|<img\b|<a\b|mediaSingle|"type":"(?:media|mention)"/i.test(JSON.stringify(old)), 'preserve-existing-evidence');
       if (id === 'labels' || id === 'System.Tags') {
         const tags = list(value,30);
-        check(tags.every(tag => typeof tag === 'string' && /^[\w.-]{1,100}$/.test(tag) && (!testing || /^qa-[\w.-]+$/i.test(tag))), 'invalid-testing-tag');
+        check(tags.every(tag => typeof tag === 'string' && (j ? /^[\w.-]{1,100}$/.test(tag) : tag.trim() === tag && /^[^;\r\n]{1,100}$/.test(tag))), 'invalid-testing-tag');
         const previous = j ? old ?? [] : (old ?? '').split(';').map(x => x.trim()).filter(Boolean);
         check(Array.isArray(previous) && previous.every(t => typeof t === 'string'));
         const merged = [...new Set([...previous,...tags])];

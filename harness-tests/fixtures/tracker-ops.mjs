@@ -29,10 +29,10 @@ export function remote(state = {}, save = () => {}) {
     if (path === 'project/QA/statuses') return json([{id:'8',name:'Fault',statuses:[{id:'10',name:'New'}]}]);
     if (path === 'wit/workitemtypes') return json({value:[{referenceName:'Custom.Fault',name:'Fault'}]});
     if (path === 'project/QA') return json({id:'1',key:'QA',name:'Demo'});
-    if (url.searchParams.get('$skip') === '1') return json({value:[]});
+    if (path.startsWith('projects/') && url.searchParams.get('$skip') === '1') return json({value:[]});
     if (path.endsWith('/teams')) return json({value:[{id:guid,name:'Core',projectId:guid}]});
     if (path.endsWith('/members')) return json({value:[{identity:{id:guid,displayName:'Tester',uniqueName:'tester',isContainer:false}}]});
-    if (path === 'projects/Demo') return json({id:guid,name:'Demo'});
+    if (path === 'projects/Demo' || path === 'projects/' + guid) return json({id:guid,name:'Demo'});
     if (path === 'mypermissions') {
       const name = url.searchParams.get('permissions');
       return json({permissions:{[name]:{havePermission:state.denied !== name}}});
@@ -42,13 +42,16 @@ export function remote(state = {}, save = () => {}) {
     if (path === 'wit/workitemsbatch') return json({value:body.ids.map(id => ({id,rev:3,fields:{'System.TeamProject':'Demo','System.WorkItemType':'Case','System.Title':'Verify',
       'Microsoft.VSTS.TCM.Steps':'<steps><step id="1" type="ValidateStep"><parameterizedString>Buy</parameterizedString><parameterizedString>Done</parameterizedString></step></steps>'}}))});
     if (path === 'wit/wiql') return json({workItems:[{id}]});
+    if (path.endsWith('/updates') && state.update) return json({count:1,value:[state.update]});
     if (path.endsWith('/updates')) return json({count:1,value:[{workItemId:id,rev:1,fields:{'System.Title':{newValue:'Checkout'}}}]});
     if (path === 'attachment/content/7') return new Response('Demo');
     if (path.endsWith('/changelog')) return json({values:[{id:'21',items:[{fieldId:'summary',toString:'Checkout'}]}],total:1,startAt:0});
     if (path.endsWith('/editmeta')) return json({fields:Object.fromEntries(['summary','labels','priority','assignee','customfield_1'].map(name =>
       [name,{name,required:false,operations:['set'],schema:name === 'labels' ? {type:'array',items:'string'} : {type:({priority:'priority',assignee:'user',customfield_1:'number'})[name] ?? 'string'},
         ...(name === 'priority' ? {allowedValues:[{id:'2'}]} : {})}]))});
-    if (path.endsWith('/fields')) return json({value:['System.Title','System.Tags','System.State','System.AssignedTo'].map(referenceName => ({referenceName}))});
+    if (path === 'wit/fields') return json({value:['System.Title','System.Tags','System.State','System.AssignedTo'].map(referenceName =>
+      ({referenceName,type:referenceName.endsWith('AssignedTo') ? 'identity' : 'string',readOnly:false}))});
+    if (path.endsWith('/fields')) return json({value:[...(state.extraFields ?? []),'System.Title','System.Tags','System.State','System.AssignedTo'].map(referenceName => ({referenceName}))});
     if (path.startsWith('wit/fields/')) return json({referenceName:path.slice(11),type:path.endsWith('AssignedTo') ? 'identity' : 'string',readOnly:false});
     if (path === 'comment/77/properties') return json({keys:state.properties ?? []});
     if (path.endsWith('/transitions') && method === 'GET') return json({transitions:[

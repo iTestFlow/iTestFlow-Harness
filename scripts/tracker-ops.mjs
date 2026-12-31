@@ -14,7 +14,7 @@ try {
   const roots = consumerRoots(), input = readBounded(consumerPath(roots,values.input),128 * 1024);
   const result = await trackerOps(roots,positionals[0],input,values);
   console.log(JSON.stringify(result));
-  if (result.mode === 'recorded' && result.state !== 'COMPLETED' || ['partial','blocked','unsupported'].includes(result.mode) || result.rows?.some(row => row.problem)) process.exitCode = 1;
+  if (result.mode === 'recorded' && result.state !== 'COMPLETED' || ['partial','blocked','unsupported','reconciliation-required'].includes(result.mode) || result.rows?.some(row => row.problem)) process.exitCode = 1;
 } catch (error) {
   const detail = /exact reviewed preview/.test(error.message) ? 'approval-mismatch' :
     /prior native batch/.test(error.message) ? 'reconcile-prior-batch' : problem(error);

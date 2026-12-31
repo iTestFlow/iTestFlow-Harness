@@ -27,7 +27,10 @@ for subsequent changes. Search accepts a project-bounded predicate. For example
 `{"query":"[System.State] = 'New'","limit":5}` selects up to five Azure items.
 Check omissions and completeness before drawing conclusions. History offsets
 are zero-based. Comments are newest first unless selected by ID. Paging and
-filtering cover only accessible data. No recursive link or automatic file download.
+filtering cover only accessible data. There is no recursive link or automatic file download.
+Azure relation expansion needs a separate same-revision read and may include
+unselected native fields. Only the requested projection is returned. A bounded
+read can exit successfully with `complete:false`. Per-item errors return nonzero.
 
 For [reviewed changes](../.agents/skills/tracker-ops/references/change.md), give
 one explicit list and one effect. For example
@@ -41,13 +44,17 @@ access, directory access for mentions, issue editing, assignment, transitions or
 issue linking as applicable. Azure comment and Zephyr link authorization can
 still be rejected by the provider at dispatch.
 
-Map Jira requirements with an administrator-reviewed numeric string in
+Select a reviewed Jira requirement type ID string per request with
+`requirementType`, or set the optional project default in
 `jira.issueTypes.requirement` in the existing integrations file. Choose a base
 requirement type distinct from tasks, defects and tests. Jira hierarchy alone
 cannot distinguish task from story. Independent discussion uses native comment access on
 standard and custom types, including tasks and sub-tasks. Comment approval grants
 no authority to change fields, estimates, parents, links or execution results.
-Azure uses the native requirement category. Testing tags are additive.
+Azure uses the native requirement category. Testing tags are additive and use
+the project's terminology. To update existing testing-only custom fields, list
+their native IDs in the selected provider's optional `testingFields` array.
+Use `testing` with `fields` keyed by these IDs. Never map business or verdict fields.
 Xray needs a coverable Jira issue and an unambiguous Tests direction. Zephyr
 uses native case-to-issue links. Local cases stay local. Neither adapter exposes
 an atomic edit guard for a discussion body, so own-comment edits stop at review.
@@ -63,7 +70,10 @@ native identities, relevant values, revisions, rules and requests. Jira cannot
 guarantee atomic freshness between last read and write. Receipts under
 `.harness/state/integrations/` distinguish unsent requests, native acknowledgements
 and verified outcomes. A recorded intent is not a new preview. Reuse the original
-input and approval to reconcile. An unacknowledged dispatch remains uncertain even
+input and approval to reconcile. Retest and tracker changes share item locks. Jira comment
+recovery requires a unique delivery marker and exact native readback.
+Azure field and link recovery requires the next revision, matching actor,
+approved delta and current readback. Without attributable evidence a dispatch remains uncertain even
 if matching content exists. Keep receipts through upgrades and rollback.
 
 Specialists can call `trackerOps`, `readSelected` and the field and relationship
