@@ -105,7 +105,9 @@ test('UI screenshots reach the matching report step and the native failure repor
     const stepImages = images.filter(i => /^(Action|Assertion) (passed|failed)/.test(i.name));
     const distinct = name === 'passing distinct actions';
     const expected = distinct ? (mode === 'always-on' ? 2 : 0) : passing ? {'only-on-failure': 0, 'on-expect': 2, 'always-on': 5}[mode] : 1;
-    assert.equal(stepImages.length, expected);
+    const actionCount = stepImages.filter(image => image.name.startsWith('Action ')).length;
+    // Fixed synthetic scenario and bounded counts only, never attachment names or pixels.
+    assert.equal(stepImages.length, expected, `Screenshot fixture ${mode} ${area} ${annotated} case ${names.indexOf(name) + 1}: expected ${expected}; action ${actionCount}; assertion ${stepImages.length - actionCount}`);
     assert.equal(images.filter(i => i.name === 'screenshot').length, passing ? 0 : 1);
     assert.equal(images.length, expected + Number(!passing) + Number(collection));
     for (const image of images) {
