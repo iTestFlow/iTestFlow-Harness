@@ -46,7 +46,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
   const base = `${config.organizationUrl}/${encodeURIComponent(config.project)}/_apis/`;
   function destination(route, projectLookup = false, teamLookup = false) {
     const scopedBase = projectLookup || teamLookup ? `${config.organizationUrl}/_apis/` : base;
-    if (projectLookup) requireValue(route === 'connectionData?api-version=7.1-preview.1' || route === `projects/${encodeURIComponent(config.project)}?api-version=7.1`, 'Only the configured project identity can be resolved at collection scope.');
+    if (projectLookup) requireValue(route === 'connectionData?api-version=7.1-preview.1' || route === 'wit/workitemrelationtypes?api-version=7.1' || route === `projects/${encodeURIComponent(config.project)}?api-version=7.1`, 'Only configured project, acting identity and relation metadata can be resolved at collection scope.');
     if (teamLookup) {
       const match = /^projects\/([a-f0-9-]{36})\/teams(?:\/([a-f0-9-]{36})\/members)?\?api-version=7\.1&\$skip=\d+&\$top=100$/i.exec(route);
       requireValue(match && identity && match[1].toLowerCase() === identity.id.toLowerCase() && (!match[2] || adoGuid(match[2])), 'Only configured-project teams and members can be read at collection scope.');
@@ -121,7 +121,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
   }
   function delivery(kind, execute, sourceFingerprint) {
     requireValue(execute === true, 'External ADO writes require explicit execution authorization.');
-    requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment', 'existing-item'].includes(kind), 'Unknown ADO delivery kind.');
+    requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment', 'existing-item', 'tracker-ops'].includes(kind), 'Unknown ADO delivery kind.');
     const id = randomUUID(), receipt = `.harness/state/integrations/${id}.jsonl`;
     const file = consumerPath(roots, receipt); mkdirSync(dirname(file), {recursive: true});
     // Recheck after mkdir and use exclusive creation; each event is flushed before dispatch.
@@ -209,6 +209,10 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
       consumerPath(roots, '.harness/state/integrations');
       const {key, file} = await deliveryJournal(kind, scope);
       return withTransition(roots, () => action(readOptional(file, 8 * 1024 * 1024), value => writeJson(file, value, {maximum: 8 * 1024 * 1024, maxNodes: 300000, compact: true})), {key: `ado-${key.slice(0, 32)}`, ...(inventory ? {inventory} : {})});
+    },
+    async relationTypes() {
+      await projectIdentity();
+      return (await request('wit/workitemrelationtypes?api-version=7.1', {projectLookup:true})).data;
     },
     async projectTeams() {const project = await projectIdentity(); return list(`projects/${project.id}/teams?api-version=7.1`, 'offset', true);},
     async teamMembers(teamId) {requireValue(adoGuid(teamId), 'Invalid ADO team identity.'); const project = await projectIdentity(); return list(`projects/${project.id}/teams/${teamId}/members?api-version=7.1`, 'offset', true);},

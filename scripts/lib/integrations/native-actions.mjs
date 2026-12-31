@@ -70,13 +70,19 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
       if (executionId) return {mode: 'reconciliation-required', fingerprint: null, executionId};
     }
     const active = readOptional(consumerPath(roots, activePath));
+    const reviewed = kind === 'existing-item' || kind === 'tracker-ops';
+    if (kind === 'tracker-ops' && active) {
+      requireValue(/^[a-f0-9]{64}$/.test(active.inputFingerprint) &&
+        active.path === directory + '/compat-tracker-ops-' + active.inputFingerprint + '.json', 'Invalid active tracker intent.');
+    }
     let previous;
     if (active && active.inputFingerprint !== inputFingerprint) {
       requireValue(typeof active.path === 'string' && /^\.harness\/state\/integrations\/compat-[a-z-]+-[a-f0-9]{64}\.json$/.test(active.path), 'Invalid active native batch.');
       previous = readOptional(consumerPath(roots, active.path), 16 * 1024 * 1024);
-      requireValue(kind === 'existing-item' ? settled(previous) : previous?.state === 'COMPLETED', 'Reconcile the prior native batch before approving a different operation.');
+      requireValue(reviewed ? settled(previous) : previous?.state === 'COMPLETED', 'Reconcile the prior native batch before approving a different operation.');
     }
     let row = readOptional(consumerPath(roots, path), 16 * 1024 * 1024);
+    if (kind === 'tracker-ops' && active?.path === path) requireValue(row, 'Missing active tracker intent.');
     if (row) requireValue(row.version === 1 && row.inputFingerprint === inputFingerprint && fingerprint(row.plan) === row.approval, 'Stored native approval or plan changed.');
     // A definitive rejection can resume under the original approval only while
     // the same batch is active. A new preview must re-read revision and rules.
@@ -85,12 +91,14 @@ export async function nativeActions(roots, {kind, binding, input, execute, appro
     if (replace) {previous ??= row; row = null;}
     const plan = row?.plan ?? {version: 1, kind, binding, inputFingerprint, plans: await prepare(kind === 'existing-item' ? previous : undefined)}, approved = fingerprint(plan);
     const preview = {...plan, mode: 'dry-run', fingerprint: approved};
-    if (kind === 'existing-item' && plan.plans.some(item => item.problems.length)) return {...preview, mode: 'blocked', fingerprint: null};
+    if (reviewed && plan.plans.some(item => item.problems.length)) return {...preview, mode: 'blocked', fingerprint: null};
+    if (!execute && kind === 'tracker-ops' && row) return {mode:'recorded', fingerprint:null, approval:approved,
+      state:settled(row) ? row.state : 'RECONCILE', detail:'Existing intent. Reconcile only with the original input and approval.'};
     if (!execute) return preview;
     requireValue(approval === approved, 'Execute needs --approval matching the exact reviewed preview fingerprint.');
     if (row?.state === 'COMPLETED' && !results) return {...preview, mode: 'resumed', receipt: row.receipt};
     if (!row) {row = {version: 1, inputFingerprint, approval: approved, plan, state: 'INTENT', identities: [], completed: [], receipts: []}; writeJson(consumerPath(roots, path), row, {exclusive: !replace, maximum: 16 * 1024 * 1024, maxNodes: 200000});}
-    if (kind === 'existing-item' && row.state === 'COMPLETED') return results({row, plan: plan.plans[0], approved, preview});
+    if (reviewed && row.state === 'COMPLETED') return results({row, plan: plan.plans[0], approved, preview});
     writeJson(consumerPath(roots, activePath), {inputFingerprint, path});
     const save = () => writeJson(consumerPath(roots, path), row, {maximum: 16 * 1024 * 1024, maxNodes: 200000});
     if (results) return results({row, save, plan: plan.plans[0], approved, preview});

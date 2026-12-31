@@ -26,7 +26,8 @@ export function validateJiraConfiguration(input) {
     requireValue(Object.values(input.fields).every(value => typeof value === 'string' && /^(?:[a-z][a-zA-Z0-9]*|customfield_[1-9]\d*)$/.test(value)), 'Jira mappings require stable field IDs.');
   }
   if (input.issueTypes !== undefined) {
-    keys(input.issueTypes, ['bug'], 'Jira issue-type mappings');
+    keys(input.issueTypes, ['bug','requirement'], 'Jira issue-type mappings');
+    if (input.issueTypes.requirement !== undefined) requireValue(typeof input.issueTypes.requirement === 'string' && /^[1-9]\d{0,19}$/.test(input.issueTypes.requirement) && input.issueTypes.requirement !== input.issueTypes.bug, 'Select a distinct native requirement type ID.');
     requireValue(Object.values(input.issueTypes).every(value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 150 && !/[\x00-\x1f]/.test(value)), 'Invalid Jira issue-type mapping.');
   }
   if (input.bugs !== undefined) {

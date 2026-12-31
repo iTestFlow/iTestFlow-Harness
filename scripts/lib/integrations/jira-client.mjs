@@ -139,19 +139,21 @@ export function createJiraClient({configuration, roots, resolveEmail, resolveCre
     }
     throw new Error('Jira list exceeds the page limit.');
   }
-  async function search(jql, {fields = ['summary', 'description', 'project', 'issuetype', 'status', 'updated'], maxItems = 10000} = {}) {
+  async function search(jql, {fields = ['summary', 'description', 'project', 'issuetype', 'status', 'updated'], maxItems = 10000, bounded = false} = {}) {
     requireValue(typeof jql === 'string' && jql.trim() && jql.length <= 16000 && !/[\x00-\x1f]/.test(jql), 'Jira search needs bounded selected criteria.');
     requireValue(Array.isArray(fields) && fields.length <= 100 && fields.every(value => typeof value === 'string' && /^[a-zA-Z][a-zA-Z0-9_]*$/.test(value)) && Number.isInteger(maxItems) && maxItems > 0 && maxItems <= 10000, 'Invalid Jira search fields or bound.');
     const boundedJql = projectSearch(config.project, jql);
     await projectIdentity(); const issues = [], seen = new Set(), ids = new Set(); let nextPageToken;
     for (let page = 0; page < 100; page++) {
-      const data = await send('search/jql', {method: 'POST', body: {jql: boundedJql, fields: [...new Set([...fields, 'project'])], maxResults: 100, ...(nextPageToken ? {nextPageToken} : {})}});
+      const data = await send('search/jql', {method: 'POST', body: {jql: boundedJql, fields: [...new Set([...fields, 'project'])], maxResults: bounded ? Math.min(100, maxItems - issues.length) : 100, ...(nextPageToken ? {nextPageToken} : {})}});
       requireValue(Array.isArray(data.issues) && issues.length + data.issues.length <= maxItems, 'Jira search is incomplete or exceeds its bound.');
       for (const value of data.issues) {await requireIssueProject(value); requireValue(!ids.has(String(value.id)), 'Jira search contains duplicate issue identities.'); ids.add(String(value.id)); issues.push(value);}
-      if (data.isLast === true) {requireValue(!data.nextPageToken, 'Jira search completion contradicts pagination.'); return issues;}
+      if (data.isLast === true) {requireValue(!data.nextPageToken, 'Jira search completion contradicts pagination.'); return bounded ? {issues, complete: true} : issues;}
       nextPageToken = data.nextPageToken;
       requireValue(data.isLast === false && data.issues.length > 0 && typeof nextPageToken === 'string' && nextPageToken.length > 0 && nextPageToken.length <= 2048, 'Jira search pagination is incomplete.');
-      requireValue(!seen.has(nextPageToken), 'Jira search pagination did not advance.'); seen.add(nextPageToken);
+      requireValue(!seen.has(nextPageToken), 'Jira search pagination did not advance.');
+      if (bounded && issues.length === maxItems) return {issues, complete: false};
+      seen.add(nextPageToken);
     }
     throw new Error('Jira search exceeds the page limit.');
   }

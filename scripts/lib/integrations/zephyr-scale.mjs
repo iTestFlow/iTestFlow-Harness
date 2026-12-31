@@ -40,6 +40,12 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
       preconditions: raw.precondition ? [{id: `${id}-precondition`, text: raw.precondition}] : [], description: raw.objective ?? '', labels: raw.labels ?? [],
       externalReferences: [{system: provider, id: `${config.siteUrl}/projects/${config.project}?selectedItem=com.kanoah.test-manager__main-project-page#!/testCase/${id}`}], raw: retained};
   }
+  async function issueLinks(id) {
+    key(id);
+    const links = await transport.read(`testcases/${id}/links`);
+    requireThat(Array.isArray(links.issues) && links.issues.length <= 500 && links.issues.every(link => numberId(link.issueId)), 'Incomplete Zephyr issue links.');
+    return links.issues.map(link => String(link.issueId));
+  }
   async function storyCases(storyKey) {
     await jira.issue(storyKey); await projectIdentity(); const linked = await transport.read(`issuelinks/${storyKey}/testcases`);
     requireThat(Array.isArray(linked) && linked.length <= 500 && new Set(linked.map(item => item.key)).size === linked.length, 'Zephyr story-linked cases are incomplete.');
@@ -315,6 +321,6 @@ export function createZephyrScaleAdapter({jira, transport, roots}) {
     await unchangedSchema(plan);
     return {complete: false, requests: plan.requests};
   }
-  return Object.freeze({provider, capabilities, readCase, storyCases, groupCases, prepareCase, writeCase, verifyCase, findCase, caseCompletion, prepareResults, writeResults, verifyResults, findResults, reconcileResults, prepareAutomation, writeAutomation, verifyAutomation, automationCompletion,
+  return Object.freeze({provider, capabilities, readCase, issueLinks, storyCases, groupCases, prepareCase, writeCase, verifyCase, findCase, caseCompletion, prepareResults, writeResults, verifyResults, findResults, reconcileResults, prepareAutomation, writeAutomation, verifyAutomation, automationCompletion,
     delivery: (kind, execute, sourceFingerprint) => testManagementDelivery({jira, transport, roots, provider}, kind, execute, sourceFingerprint)});
 }

@@ -65,6 +65,7 @@ export function adoComments(client, origin, itemId = origin.storyId) {
       requireThat(adoId(after.id ?? after.commentId) === id && after.workItemId === itemId && !after.isDeleted, 'Comment readback mismatch.');
       requireThat(sameCommentHtml(write.body.text, after.text), 'Comment readback does not match the approved text.');
       verifyCommentMentions(after, mentions);
+      return after;
     }
   };
 }

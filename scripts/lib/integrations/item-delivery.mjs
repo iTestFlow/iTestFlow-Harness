@@ -13,7 +13,7 @@ import {readExistingItem, reviewedText, supportingDetails} from './existing-item
 const kind = 'existing-item';
 const same = (a, b) => fingerprint(a) === fingerprint(b);
 const attachmentUrl = (target, id) => `${target.site}/_apis/wit/attachments/${id}`;
-function comments(client, target) {
+export function comments(client, target) {
   return target.provider === 'jira' ? jiraComments(client, {...target, siteUrl: target.site}, target.key)
     : adoComments(client, {...target, organizationUrl: target.site}, target.id);
 }
