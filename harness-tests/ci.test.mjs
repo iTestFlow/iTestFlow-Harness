@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {validateInstalledGraph} from '../scripts/ci/distribution.mjs';
 import {checkContracts} from '../scripts/ci/contracts.mjs';
-import {testCounts, completeTests, completeChecks, requiredChecks, completeNativeProof, browserDiagnostics, executeDiagnostics, testFailureLocations, testFailureDiagnostics, nativeSummaryFields} from '../scripts/ci/results.mjs';
+import {testCounts, completeTests, completeChecks, requiredChecks, completeNativeProof, browserDiagnostics, executeDiagnostics, testFailureLocations, testFailureDiagnostics, nativeSummaryFields, partialTestProgress} from '../scripts/ci/results.mjs';
 import {parallelDiagnostic, parallelFailureDiagnostic, parallelLogDiagnostic} from '../scripts/probes/parallel-diagnostics.mjs';
 
 test('parallel failure diagnostics retain fixed stages and source coordinates while excluding private values', () => {
@@ -190,6 +190,27 @@ test('failed TAP diagnostics identify the actual assertion in real Node test out
   assert(!JSON.stringify(failure).includes('private'));
 });
 
+test('screenshot fixture failures retain only fixed case identifiers and numeric step counts from real TAP', t => {
+  const root = temporary(t), file = join(root, 'ui-screenshots.test.mjs');
+  const diagnostic = 'Screenshot fixture always-on full-page true case 1: expected 5; action 2; assertion 2';
+  const source = message => `import test from 'node:test';\nimport assert from 'node:assert/strict';\ntest('private-test-name', () => assert.equal(4, 5, ${JSON.stringify(message)}));\n`;
+  for (const message of [diagnostic, diagnostic + ' private-text', diagnostic.replace('case 1', 'case 7'), diagnostic.replace('action 2', 'action 12345')]) {
+    writeFileSync(file, source(message));
+    const result = command(['--test', '--test-reporter=tap', file], {cwd: root, env: {NODE_TEST_CONTEXT: undefined}});
+    assert.equal(result.status, 'FAIL');
+    const [failure] = testFailureDiagnostics(result.output, ['ui-screenshots.test.mjs']);
+    assert.deepEqual(failure.screenshotStepCount, message === diagnostic ? {mode: 'always-on', area: 'full-page', annotated: true, case: 1, expected: 5, actions: 2, assertions: 2} : undefined);
+    assert(!JSON.stringify(failure).includes('private'));
+  }
+});
+
+test('incomplete TAP progress exposes only reported top-level records, not private names or a verdict', () => {
+  const partial = 'TAP version 13\r\n    ok 1 - private-child\r\nok 1 - private-parent\r\nnot ok 2 - private-other\r\n# private-unfinished\r\n';
+  assert.deepEqual(partialTestProgress(partial), {reportedTopLevel: 2, ok: 1, failed: 1});
+  assert.equal(completeTests(testCounts(partial)), false);
+  assert.deepEqual(partialTestProgress(''), {reportedTopLevel: 0, ok: 0, failed: 0});
+});
+
 test('failed CLI assertions retain only allow-listed native command categories from real TAP', t => {
   const root = temporary(t), file = join(root, 'synthetic.test.mjs');
   for (const [message, diagnostic] of [
@@ -274,8 +295,8 @@ test('local proof fixtures reject arbitrary database routing before provisioning
   await assert.rejects(hostDatabases({dockerHost: 'external.example'}), /Unsupported local fixture route/);
 });
 
-test('only the serialized Windows test suite gets a twenty-minute deadline', () => {
-  assert.deepEqual(testSuiteOptions('win32'), {concurrency: 1, timeout: 1_200_000});
+test('only the serialized Windows test suite gets a twenty-five-minute deadline', () => {
+  assert.deepEqual(testSuiteOptions('win32'), {concurrency: 1, timeout: 1_500_000});
   assert.deepEqual(testSuiteOptions('linux'), {timeout: 900_000});
   assert.deepEqual(testSuiteOptions('darwin'), {timeout: 900_000});
 });

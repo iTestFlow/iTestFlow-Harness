@@ -185,7 +185,8 @@ jobs:
           - os: windows-2025
             npm: '11'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # Windows consumer flows have reached the former 60-minute job deadline.
+    timeout-minutes: ${{ matrix.os == 'windows-2025' && 75 || 60 }}
     defaults:
       run:
         shell: bash

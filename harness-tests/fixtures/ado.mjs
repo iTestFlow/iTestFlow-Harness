@@ -99,10 +99,11 @@ export async function adoFixture(t, overrides = {}) {
     if (parsed.origin !== new URL(config.organizationUrl).origin || !(parsed.pathname.startsWith(projectPrefix) || parsed.pathname === `/collection/_apis/projects/${encodeURIComponent(config.project)}` || parsed.pathname.startsWith(`/collection/_apis/projects/${project.id}/teams`))) throw new Error('Unexpected fixture destination');
     return fetch(`http://127.0.0.1:${server.address().port}${parsed.pathname}${parsed.search}`, init);
   };
-  const client = createAdoClient({configuration: {...config, ...overrides}, roots: core.roots, resolveCredential: () => credential, fetchImpl, inventory: async () => [{pid: process.pid, identity: 'ado-fixture'}]});
+  const inventory = async () => [{pid: process.pid, identity: 'ado-fixture'}];
+  const client = createAdoClient({configuration: {...config, ...overrides}, roots: core.roots, resolveCredential: () => credential, fetchImpl, inventory});
   const receipts = () => {
     const dir = join(core.roots.projectRoot, '.harness/state/integrations');
     return existsSync(dir) ? readdirSync(dir).map(file => readFileSync(join(dir, file), 'utf8').trim().split('\n').map(line => JSON.parse(line))) : [];
   };
-  return {...core, config, client, state, fetchImpl, credential, receipts};
+  return {...core, config, client, state, fetchImpl, credential, receipts, inventory};
 }

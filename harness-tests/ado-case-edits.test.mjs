@@ -142,8 +142,13 @@ test('approval binds exact proposal, destination, revisions and before/after byt
     const result = await f.management.editCases({input: candidate, execute: true, approval: preview.fingerprint});
     assert.equal(result.mode, 'incomplete'); assert.match(result.cases[0].reason, /fingerprint/);
   }
-  const other = await setup(t), changedDestination = createAdoClient({configuration: {...other.config, organizationUrl: 'https://other.example.test/collection'}, roots: other.roots, resolveCredential: () => other.credential, fetchImpl: (url, init) => other.fetchImpl(url.replace('other.example.test', 'ado.example.test'), init)});
-  assert.equal((await createAdoTestManagement(changedDestination).editCases({input, execute: true, approval: preview.fingerprint})).mode, 'incomplete');
+  let inventoryChecked = false;
+  const other = await setup(t), changedDestination = createAdoClient({configuration: {...other.config, organizationUrl: 'https://other.example.test/collection'}, roots: other.roots, resolveCredential: () => other.credential, fetchImpl: (url, init) => other.fetchImpl(url.replace('other.example.test', 'ado.example.test'), init),
+    inventory: async () => {inventoryChecked = true; return other.inventory();}});
+  const rejected = await createAdoTestManagement(changedDestination).editCases({input, execute: true, approval: preview.fingerprint});
+  assert.equal(rejected.mode, 'incomplete');
+  assert.match(rejected.cases[0].reason, /Preview fingerprint changed/);
+  assert(inventoryChecked, 'Changed-destination fixture must use synthetic process ownership.');
   assert.equal(writes(f).length + writes(other).length, 0);
 });
 

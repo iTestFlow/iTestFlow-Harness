@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {command, npmPath} from './process.mjs';
 import {packageRoot} from '../lib/consumer-paths.mjs';
-import {testCounts, completeTests, completeChecks, testFailureLocations, testFailureDiagnostics} from './results.mjs';
+import {testCounts, completeTests, completeChecks, testFailureLocations, testFailureDiagnostics, partialTestProgress} from './results.mjs';
 import {realFuture, within} from '../lib/skill-roots.mjs';
 import {packRuntimeArchive} from './archive.mjs';
 import {RUNTIME_BUNDLE_RECORD} from '../lib/package-validation.mjs';
@@ -15,7 +15,7 @@ import {RUNTIME_BUNDLE_RECORD} from '../lib/package-validation.mjs';
 // extra time for the serial suite without changing individual test deadlines.
 export function testSuiteOptions(platform) {
   return platform === 'win32'
-    ? {concurrency: 1, timeout: 20 * 60_000}
+    ? {concurrency: 1, timeout: 25 * 60_000}
     : {timeout: 15 * 60_000};
 }
 
@@ -44,10 +44,13 @@ export function runChecks(root, audit) {
     ['tests', ['--test', '--test-reporter=tap', ...(testConcurrency ? [`--test-concurrency=${testConcurrency}`] : []), ...tests.map(file => `harness-tests/${file}`)]]
   ];
   const checks = definitions.map(([id, args]) => {
+    const started = performance.now();
     const result = command(args, {cwd: root, env, log: join(audit, `${id}.log`), ...(id === 'tests' ? {timeout: testTimeout} : {})});
+    const elapsedMs = Math.round(performance.now() - started);
     const counts = id === 'tests' ? testCounts(result.output) : undefined;
     const check = {id, status: result.status === 'PASS' && (!counts || completeTests(counts)) ? 'PASS' : 'FAIL', exitCode: result.exitCode, diagnostic: result.diagnostic, log: `${id}.log`, sha256: result.sha256,
-      ...(counts ? {counts, ...(!completeTests(counts) ? {failureLocations: testFailureLocations(result.output, tests), failures: testFailureDiagnostics(result.output, tests)} : {})} : {})}; console.log(JSON.stringify(check)); return check;
+      ...(counts ? {counts, ...(!completeTests(counts) ? {failureLocations: testFailureLocations(result.output, tests), failures: testFailureDiagnostics(result.output, tests)} : {}),
+        ...(result.diagnostic === 'ETIMEDOUT' ? {timeoutProgress: {timeoutMs: testTimeout, elapsedMs, ...partialTestProgress(result.stdout)}} : {})} : {})}; console.log(JSON.stringify(check)); return check;
   });
   const summary = {version: 1, status: completeChecks(checks) ? 'PASS' : 'FAIL', platform: process.platform, node: process.version, testFiles: tests.length, ...(testConcurrency ? {testConcurrency} : {}), checks};
   writeFileSync(join(audit, 'checks.json'), JSON.stringify(summary, null, 2), {flag: 'wx', mode: 0o600}); return summary;

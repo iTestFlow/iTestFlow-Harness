@@ -59,6 +59,13 @@ export function testFailureDiagnostics(output, files) {
     const stack = block.match(/^\s+stack: \|[^\r\n]*\r?\n([\s\S]*)/m)?.[1] ?? '';
     const stackLocation = stack.split(/\r?\n/).map(line => coordinate(line.trim())).find(Boolean);
     if (stackLocation) failure.stackLocation = stackLocation;
+    if (location.file === 'ui-screenshots.test.mjs' && failure.code === 'ERR_ASSERTION' && failure.operator === 'strictEqual') {
+      const screenshot = block.match(/^[ \t]+error: \|-\r?\n[ \t]+Screenshot fixture (only-on-failure|on-expect|always-on) (viewport|full-page) (true|false) case ([1-4]): expected ([0125]); action (\d{1,4}); assertion (\d{1,4})\r?$/m);
+      if (screenshot) {
+        const [, mode, area, annotated, scenario, expected, action, assertion] = screenshot;
+        failure.screenshotStepCount = {mode, area, annotated: annotated === 'true', case: Number(scenario), expected: Number(expected), actions: Number(action), assertions: Number(assertion)};
+      }
+    }
     const native = block.match(/^\s+Owned process inspection failed: (TIMEOUT|SPAWN_FAILURE|OUTPUT_LIMIT|CANCELLED|EXIT_FAILURE)\.\s*$/m)?.[1];
     if (native) failure.nativeDiagnostic = `process-inspection-${native.toLowerCase().replaceAll('_', '-')}`;
     else if (/^\s+spawnSync whoami ETIMEDOUT\s*$/m.test(block)) failure.nativeDiagnostic = 'acl-owner-timeout';
@@ -78,6 +85,15 @@ export const requiredChecks = Object.freeze(['syntax', 'json', 'links', 'privacy
 export const requiredConsumerFlows = Object.freeze(['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'C8', 'C9', 'C10', 'F1', 'F2', 'F3']);
 export function testCounts(output) {
   return Object.fromEntries(['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'].map(name => [name, Number(output.match(new RegExp(`^# ${name} (\\d+)$`, 'm'))?.[1] ?? NaN)]));
+}
+/** Partial top-level TAP records are progress, never a complete test count or verdict. */
+export function partialTestProgress(output) {
+  let ok = 0, failed = 0;
+  for (const match of output.matchAll(/^(ok|not ok) \d+ - [^\r\n]*\r?$/gm)) {
+    if (match[1] === 'ok') ok++;
+    else failed++;
+  }
+  return {reportedTopLevel: ok + failed, ok, failed};
 }
 export function completeTests(counts) {
   return Object.values(counts).every(Number.isSafeInteger) && counts.tests > 0 && counts.pass === counts.tests && ['fail', 'cancelled', 'skipped', 'todo'].every(name => counts[name] === 0);
