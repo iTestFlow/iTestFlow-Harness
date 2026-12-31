@@ -419,9 +419,15 @@ test('legacy ownership, mixed install, recognized hook boundaries and protected 
 
 });
 
+function catalogSkillNames(){
+ return readdirSync(join(packageRoot,'.agents/skills')).filter(n=>existsSync(join(packageRoot,'.agents/skills',n,'SKILL.md')));
+}
+function assertCurrentSkillLinks(links){
+ const expected=['.agents','.claude'].flatMap(host=>catalogSkillNames().map(name=>host+'/skills/'+name));
+ assert.deepEqual([...links].sort(),expected.sort());
+}
 function catalogArchive(root){
- const names=readdirSync(join(packageRoot,'.agents/skills')).filter(n=>existsSync(join(packageRoot,'.agents/skills',n,'SKILL.md')));
- return archive(join(root,archiveName),undefined,Object.fromEntries(names.map(n=>['.agents/skills/'+n+'/SKILL.md',n])));
+ return archive(join(root,archiveName),undefined,Object.fromEntries(catalogSkillNames().map(n=>['.agents/skills/'+n+'/SKILL.md',n])));
 }
 
 test('archive catalog missing from the verified repeat archive stops before npm or journal writes',t=>{
@@ -449,12 +455,12 @@ test('archive catalog restores required coverage: '+mode,t=>{
  const options={archive:join(root,'.harness/vendor',archiveName),handoff:({run})=>configureInstalled({projectRoot:root,packageRoot:installedFixture(root),run,skipBrowsers:true})};
  assert.equal(setup(root,{...options,dryRun:true}).status,'PLANNED');
  const result=setup(root,options);assert.equal(result.status,'DONE',JSON.stringify(result.stops));
- assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+ assertCurrentSkillLinks(JSON.parse(readFileSync(file)).links);
  const restore=()=>restoreLastRun(root,{packageRoot:installed,npm:args=>{
   const response=npmStub(root)(args);if(existsSync(file))restoreLinks(root,installed);return response;
  }});
  const restored=restore();assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
- const after=JSON.parse(readFileSync(file));assert.equal(after.links.length,50);
+ const after=JSON.parse(readFileSync(file));assertCurrentSkillLinks(after.links);
  if(mode!=='clean absent')assert.equal(after.team,'retain');
  for(const path of after.links)assert.equal(realpathSync(join(root,path)),join(installed,'.agents/skills',path.split('/').pop()));
  assert.equal(restore().status,'STOPPED');
@@ -485,7 +491,7 @@ test('archive catalog survives interrupted npm '+phase+' before registration ado
  assert.equal(existsSync(join(root,'node_modules')),false);
  if(original)writeFileSync(file,original);else rmSync(file);
  const restored=restore();assert.equal(restored.journal,blocked.journal);assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
- const after=JSON.parse(readFileSync(file));assert.equal(after.links.length,50);
+ const after=JSON.parse(readFileSync(file));assertCurrentSkillLinks(after.links);
  if(original)assert.equal(after.team,'retain');
  for(const path of after.links)assert.equal(realpathSync(join(root,path)),join(root,'node_modules/itestflow-harness/.agents/skills',path.split('/').pop()));
  assert.equal(restore().status,'STOPPED');
@@ -519,7 +525,7 @@ test('registration repair survives restore and retry: '+(repeat?'archive ':'inst
  const result=repeat?setup(root,{archive:join(root,'.harness/vendor',archiveName),handoff:repair}):repair();
  assert.equal(result.status,'DONE',JSON.stringify(result.stops));
  const repaired=readFileSync(file),restore=()=>restoreLastRun(root,{packageRoot:installed,npm:npmStub(root)});
- assert.equal(JSON.parse(repaired).links.length,50);
+ assertCurrentSkillLinks(JSON.parse(repaired).links);
  if(mode!=='absent')assert.equal(JSON.parse(repaired).team,'retain');
  writeFileSync(file,Buffer.concat([repaired,Buffer.from(' ')]));
  assert.equal(restore().status,'FAILED');assert.equal(readFileSync(file,'utf8'),repaired.toString()+' ');
@@ -531,11 +537,11 @@ test('registration repair survives restore and retry: '+(repeat?'archive ':'inst
   const skill=join(installed,'.agents/skills/test-data/SKILL.md'),bytes=readFileSync(skill);
   const failed=restoreLastRun(root,{packageRoot:installed,npm:()=>{rmSync(skill);return {status:1};}});
   assert.equal(failed.status,'FAILED');assert.match(failed.stops[0],/npm ci/);
-  assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+  assertCurrentSkillLinks(JSON.parse(readFileSync(file)).links);
   restored=restoreLastRun(root,{packageRoot:installed,npm:args=>{writeFileSync(skill,bytes);return npmStub(root)(args);}});
  }else restored=restore();
  assert.equal(restored.status,'RESTORED',JSON.stringify(restored.stops));
- const after=JSON.parse(readFileSync(file));assert.equal(after.links.length,50);
+ const after=JSON.parse(readFileSync(file));assertCurrentSkillLinks(after.links);
  if(mode!=='absent')assert.equal(after.team,'retain');
  for(const path of after.links)assert.equal(realpathSync(join(root,path)),join(installed,'.agents/skills',path.split('/').pop()));
  assert.equal(restore().status,'STOPPED');
@@ -556,7 +562,7 @@ test('interrupted registration repair retains recovery through a failed readines
  const shim=join(root,'node_modules/.bin/itestflow-harness'+(process.platform==='win32'?'.cmd':''));
  rmSync(shim);
  assert.equal(restoreLastRun(root,{packageRoot:installed}).status,'FAILED');
- assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+ assertCurrentSkillLinks(JSON.parse(readFileSync(file)).links);
  assert.equal(realpathSync(join(root,rel)),join(installed,'.agents/skills/test-data'));
  installShim(root,name);
  assert.equal(restoreLastRun(root,{packageRoot:installed}).status,'RESTORED');
@@ -574,7 +580,7 @@ test('a stopped repair before link capture keeps the registration usable for ret
  assert.throws(()=>adoptProject({projectRoot:root,installedRoot:installed,journal:{...journal,link(){throw Error('before capture');}}}),/before capture/);
  const failed=restoreLastRun(root,{packageRoot:installed});assert.equal(failed.status,'FAILED');
  assert.match(failed.stops.join(' '),/npm ci/);
- assert.equal(JSON.parse(readFileSync(file)).links.length,50);
+ assertCurrentSkillLinks(JSON.parse(readFileSync(file)).links);
  assert(restoreLinks(root,installed).restored.includes(rel));
  assert.equal(restoreLastRun(root,{packageRoot:installed}).status,'RESTORED');
 });
