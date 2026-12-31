@@ -1,6 +1,6 @@
 # Documentation
 
-For a quick introduction, see the [harness workflow and phases](../README.md#harness-workflow-and-phases)
+For a quick introduction, see the [testing lifecycle](../README.md#the-testing-lifecycle)
 in the main README.
 
 Start with [getting started](getting-started.md) to install and configure the
