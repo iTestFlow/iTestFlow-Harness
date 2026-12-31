@@ -2,37 +2,74 @@
 
 The harness is a reusable package of conventions, workflow skills and execution tools.
 Your consumer project contains the application-specific Playwright automation it helps
-you author. The two annotated layouts are shown in the [main README](../README.md).
+you author. The annotated layouts below distinguish reusable harness files from
+consumer-owned files.
 
 ## Harness source
 
-| Location | Responsibility |
-|---|---|
-| `.agents/skills/` | Canonical routing, conventions, specialist playbooks and templates |
-| `.claude/skills/` | Compatibility entrypoints to the canonical library |
-| `.claude-plugin/plugin.json` | Native Claude plugin packaging used in proofs |
-| `scripts/cli.mjs` | Installed `itestflow-harness` command entrypoint |
-| `scripts/lib/` | Shared adoption, execution, generation and reporting workflows with separate Azure/Jira/plugin adapters |
-| `scripts/hooks/` | Optional advisory host hooks |
-| `scripts/ci/` | Package, contract and installed-consumer checks |
-| `scripts/probes/`, `scripts/spikes/` | Opt-in live proofs and focused experiments |
-| `harness-tests/` | Synthetic regression fixtures and tests for the harness |
-| `examples/` | Minimal starter source plus illustrative POM code |
-| `resources/` | Team collection/query library contracts |
-| `docs/` | Current guides and dated [archive](archive/README.md) |
+This repository supplies the reusable harness. Its internal tests and examples
+are separate from the application tests in your project.
+
+```text
+iTestFlow-Harness/
+├── .agents/skills/                 # Canonical routing, conventions and workflow skills
+│   └── <skill>/                    # SKILL.md, references and optional templates
+├── .claude/skills/                 # Compatibility entrypoints for the same library
+├── .claude-plugin/plugin.json      # Native Claude plugin packaging for proofs
+├── scripts/
+│   ├── cli.mjs                     # itestflow-harness command entrypoint
+│   ├── lib/                        # Adoption, execution, generation, reporting and provider adapters
+│   ├── hooks/                      # Optional advisory host hooks
+│   ├── ci/                         # Package, contract and installed-consumer gates
+│   ├── spikes/                     # Focused experiments
+│   └── probes/                     # Opt-in live validation fixtures
+├── harness-tests/                  # Harness regression tests and fixtures
+├── examples/                       # Starter source and illustrative POM code
+├── resources/                      # Team-library contracts
+├── docs/                           # Task guides, references and historical archive
+├── .github/workflows/              # Automatic validation and on-demand draft releases
+├── AGENTS.md / CLAUDE.md            # Repository and agent instructions
+├── package.json / npm-shrinkwrap.json # Package interface and locked dependencies
+└── VERSION / CHANGELOG.md          # Release version and upgrade actions
+```
+
+The [documentation archive](archive/README.md) preserves dated records beside the current guides.
 
 ## Consumer POM layers
 
-| Location | What belongs here |
-|---|---|
-| `tests/` | Specs that orchestrate business flows and metadata; optionally grouped one folder deep |
-| `src/pages/` | Page/skeleton-area locators, actions and `verify*` validations |
-| `src/apis/` | Optional `Apis<Domain>` API business services |
-| `src/dbs/` | Optional `Dbs<Domain>` DB business services |
-| `src/utils/` | Technical interaction, transport, assertions, reporting and lifecycle mechanics |
-| `src/config/` | Environment coordinates, timeouts and reporting configuration |
-| `resources/testData/` | One paired JSON per spec: `LoginTests.spec.ts` → `LoginTestJsonFile.json` |
-| `resources/apisCollections/`, `resources/Queries/` | Team knowledge used as immutable derive-only input |
+This is the POM structure the harness helps you author in **your project**. Names
+are illustrative; API/DB layers and team libraries are used only when needed.
+
+```text
+your-test-project/
+├── tests/                          # Specs orchestrate business flows
+│   └── LoginTests.spec.ts          # May also be grouped one folder deep
+├── src/
+│   ├── pages/                      # UI page/skeleton-area locators, actions and verify* validations
+│   │   └── LoginPage.ts
+│   ├── apis/                       # Optional API business services: Apis<Domain>
+│   ├── dbs/                        # Optional DB business services: Dbs<Domain>
+│   ├── utils/                      # Technical interaction, transport, assertions, reporting and lifecycle
+│   └── config/                     # Environment coordinates, timeouts and reporting settings
+├── resources/
+│   ├── testData/
+│   │   └── LoginTestJsonFile.json  # One paired JSON per spec
+│   ├── apisCollections/            # Team API knowledge; derive-only
+│   └── Queries/                    # Team SQL knowledge; derive-only
+├── .harness/                       # Consumer-owned configuration and workflow state
+│   ├── vendor/                     # Committed release archive
+│   ├── sources/                    # Versioned local scenarios
+│   ├── project.json                # Selected environments
+│   ├── targets.json                # Destinations and secret references
+│   └── runs/                       # Generated evidence (ignored)
+├── .agents/skills/                 # Codex links to the installed skills
+├── .claude/skills/                 # Claude Code links to the same skills
+├── AGENTS.md / CLAUDE.md           # Your instructions plus a managed harness block
+├── playwright.config.ts           # Test runner and reporters
+├── global-setup.ts                 # Run hygiene, not business setup
+├── .env                           # Local secrets (ignored)
+└── reports/                        # Generated reports (ignored)
+```
 
 Specs call business methods on page/service objects; those methods delegate technical
 work to utilities. Business classes stay readable and straight-line. Shared behavior
@@ -55,8 +92,9 @@ their checklists. Start framework work with the
 
 ## Package and consumer ownership
 
-Setup installs an exact archive dependency under the consumer's `node_modules` and
-links each skill for both hosts. The package's skills, templates and scripts remain
+Setup installs an exact archive development dependency under the consumer's `node_modules`
+and links each skill for both hosts. Hooks are optional and setup does not enable them.
+The package's skills, templates and scripts remain
 immutable. The consumer owns code, configuration, local sources, reviewed knowledge,
 candidate observations, reports and workflow state. Native discovery links share one
 rule library; do not maintain host-specific copies.
