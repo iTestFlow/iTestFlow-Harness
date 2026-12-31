@@ -44,11 +44,12 @@ access, directory access for mentions, issue editing, assignment, transitions or
 issue linking as applicable. Azure comment and Zephyr link authorization can
 still be rejected by the provider at dispatch.
 
-Select a reviewed Jira requirement type ID string per request with
-`requirementType`, or set the optional project default in
-`jira.issueTypes.requirement` in the existing integrations file. Choose a base
-requirement type distinct from tasks, defects and tests. Jira hierarchy alone
-cannot distinguish task from story. Independent discussion uses native comment access on
+Jira requirement links and testing metadata changes need a reviewed
+`jira.issueTypes.requirement` in `.harness/integrations.json`. Verify the numeric
+ID string against the project's native type and role with the project owner.
+Level zero includes tasks. Missing hierarchy or conflicting roles block changes.
+`requirementType` can only confirm that mapping. Reads and unrelated operations
+need no mapping. Independent discussion uses native comment access on
 standard and custom types, including tasks and sub-tasks. Comment approval grants
 no authority to change fields, estimates, parents, links or execution results.
 Azure uses the native requirement category. Testing tags are additive and use

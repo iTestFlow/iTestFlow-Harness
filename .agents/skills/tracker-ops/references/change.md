@@ -22,9 +22,9 @@ unchanged through preview, delivery and recovery.
   in the selected project’s optional `testingFields` array.
   `link` uses `kind` of `case-requirement`, `bug-requirement` or `related-defects`
   and one `to` endpoint. Select native Jira `linkType` ID when ambiguous.
-  Azure uses process categories. For Jira supply a reviewed numeric type ID string as
-  `requirementType` or configure it
-  in `jira.issueTypes.requirement`. Never infer hierarchy from a label.
+  Azure uses process categories. For Jira requirement changes and links, verify
+  `jira.issueTypes.requirement` with the project owner. Hold missing or conflicting
+  mappings. Never auto-configure. `requirementType` only confirms the mapped ID.
 
 Review permissions and limitations. Azure uses validateOnly with a revision test
 for item patches. Jira rechecks updated time and content without atomic version

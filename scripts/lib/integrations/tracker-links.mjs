@@ -9,8 +9,13 @@ export async function requirement(client,current,selection) {
   if (jira(client)) {
     const type = current.fields.issuetype;
     const configured = client.configuration.issueTypes?.requirement;
-    check((!selection || !configured || configured === selection) && (configured ?? selection) === target.typeId && type.hierarchyLevel === 0 && type.subtask === false &&
-      target.typeId !== client.configuration.testManagement?.testIssueTypeId && !await defect(client,current),'select-mapped-requirement');
+    // Tasks and requirements share level zero. Names can veto a mapping, never establish one.
+    check(configured && configured === target.typeId && (selection === undefined || selection === configured),
+      'verify-jira-requirement-mapping');
+    const excluded = /^(?:task|sub[- ]?task|epic|feature|bug|defect|case|test(?:[- ]?(?:case|plan|set|execution|precondition))?|precondition)$/i;
+    check(type.hierarchyLevel === 0 && type.subtask === false && !excluded.test(target.type.trim()) &&
+      target.typeId !== client.configuration.testManagement?.testIssueTypeId && !await defect(client,current),
+      'ambiguous-or-excluded-jira-requirement');
   } else {
     const category = await client.read('wit/workitemtypecategories/Microsoft.RequirementCategory?api-version=7.1');
     check(category.referenceName === 'Microsoft.RequirementCategory' && Array.isArray(category.workItemTypes) &&

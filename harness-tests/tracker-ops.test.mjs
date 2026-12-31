@@ -450,9 +450,41 @@ test('Azure discovery uses one type list and one catalog without per-field reads
   assert.equal(calls.length,4);
   t.diagnostic('Azure discovery calls ' + calls.length + ', JSON bytes ' + Buffer.byteLength(JSON.stringify(result)));
 });
-test('Jira explicit stable requirement selection and reviewed testing fields work without a requirement default',async t => {
+for (const requirement of [undefined,'4']) {
+  test('Jira Task cannot become a requirement with ' + (requirement ? 'conflicting mapping' : 'selection alone'),async t => {
+    const {roots,run,writes} = setup(t);
+    const jira = {...config.jira,issueTypes:{bug:'8',requirement}};
+    writeFileSync(join(roots.projectRoot,'.harness/integrations.json'),JSON.stringify({...config,jira}));
+    const input = {items:['QA-4'],requirementType:'4',tags:['testing']};
+    const preview = await run('testing',input);
+    assert.equal(preview.mode,'blocked');
+    assert.deepEqual(preview.rows[0].problems,[requirement ? 'ambiguous-or-excluded-jira-requirement' : 'verify-jira-requirement-mapping']);
+    if (!requirement) {
+      assert.equal((await run('testing',{items:['QA-5'],tags:['testing']})).mode,'blocked');
+      assert.equal((await run('comment',{items:input.items,text:'Please review'})).mode,'dry-run');
+    }
+    assert.equal((await run('link',{items:['QA-1'],to:'QA-4',kind:'bug-requirement',requirementType:'4'})).mode,'blocked');
+    assert.equal((await run('read',{items:input.items})).rows[0].target.type,'Task');
+    assert.equal(writes.length,0);
+  });
+}
+test('Jira reviewed custom requirements still need unambiguous native metadata',async t => {
+  const issuetype = {id:'5',name:'Besoin',hierarchyLevel:0,subtask:false};
+  const {run,writes} = setup(t,'jira',{5:{rev:1,values:{issuetype}}});
+  const input = {items:['QA-5'],tags:['testing']};
+  assert.equal((await run('testing',input)).mode,'dry-run');
+  for (const name of ['Epic','Feature','Sub-task','Defect','Test Case']) {
+    issuetype.name = name;
+    assert.equal((await run('testing',input)).mode,'blocked',name);
+  }
+  issuetype.name = 'Besoin';
+  delete issuetype.hierarchyLevel;
+  assert.equal((await run('testing',input)).mode,'blocked');
+  assert.equal(writes.length,0);
+});
+test('Jira selection can only confirm the reviewed requirement mapping',async t => {
   const {roots,run,writes} = setup(t);
-  writeFileSync(join(roots.projectRoot,'.harness/integrations.json'),JSON.stringify({...config,jira:{...config.jira,issueTypes:{bug:'8'},testingFields:['customfield_1']}}));
+  writeFileSync(join(roots.projectRoot,'.harness/integrations.json'),JSON.stringify({...config,jira:{...config.jira,testingFields:['customfield_1']}}));
   const input = {items:['QA-5'],requirementType:'5',fields:{customfield_1:2},tags:['Regression']};
   assert.equal((await run('testing',{...input,requirementType:'6'})).mode,'blocked');
   assert.equal((await run('testing',{...input,fields:{priority:{id:'2'}}})).mode,'blocked');
