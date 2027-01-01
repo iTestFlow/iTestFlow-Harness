@@ -212,7 +212,7 @@ for (const provider of ['ado','jira']) {
 }
 
 test('Jira standard tasks under a level-one parent and independent non-keyword titles',async t => {
-  const {run,writes,state} = setup(t,'jira');
+  const {run,writes,state,calls} = setup(t,'jira');
   const rows = ['Prepare staging environment','Review API documentation','Prepare SQL queries','Investigate payment failures',
     'Configure test data','Update automation scripts'].map(summary => ({type:'4',parent:'QA-12347',fields:{summary,customfield_12:{id:'2'}}}));
   const preview = await run({rows});
@@ -220,6 +220,10 @@ test('Jira standard tasks under a level-one parent and independent non-keyword t
   const done = await run({rows},preview.fingerprint);
   assert.equal(done.mode,'verified',JSON.stringify(done));
   assert.equal(writes.length,6);
+  // Every verified Epic sibling is read once at each subsequent dispatch.
+  const siblings = calls.filter(c => /^issue\/QA-(?:5[0-9])$/.test(c.path) && c.method === 'GET' &&
+    new URLSearchParams(c.params).get('fields') === 'project,issuetype,status,updated,parent');
+  assert.equal(siblings.length,rows.length * (rows.length - 1) / 2);
   assert.equal(state[12347].values.subtasks,undefined);
   assert.doesNotMatch(JSON.stringify(writes),/timetracking|labels/);
 });
@@ -399,5 +403,54 @@ test('Jira original-only preservation preview rejects material remaining/work ef
   assert.ok(refreshed.fingerprint);
   state[45].values.timetracking.timeSpentSeconds = 60;
   await assert.rejects(run(input,refreshed.fingerprint));
+  assert.equal(writes.length,0);
+});
+
+for (const fault of ['missing','detached','reparented','type','parent']) test('Jira Epic sibling or parent changes hold later dispatch: ' + fault,async t => {
+  const {run,writes,state} = setup(t,'jira');
+  const rows = ['One','Two','Three'].map(summary => ({type:'4',parent:'QA-12347',fields:{summary,customfield_12:{id:'2'}}}));
+  const input = {rows}, preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  state.afterWrite = id => {
+    if (id !== 51) return;
+    if (fault === 'missing') delete state[50];
+    else if (fault === 'detached') delete state[50].values.parent;
+    else if (fault === 'reparented') state[50].values.parent = {key:'QA-12345',id:'12445'};
+    else if (fault === 'type') state[50].values.issuetype = {id:'5',name:'Story',subtask:false,hierarchyLevel:0};
+    else {state[12347].values.summary = 'Unrelated concurrent change'; state[12347].rev++;}
+  };
+  const done = await run(input,preview.fingerprint);
+  assert.equal(done.mode,'partial',JSON.stringify(done));
+  assert.deepEqual(done.rows.map(r => r.status),['verified','verified','unsent']);
+  assert.equal(writes.length,2);
+  assert.equal((await run(input,preview.fingerprint)).mode,'partial');
+  assert.equal(writes.length,2);
+});
+
+for (const sameParent of [true,false]) test('Azure category evidence shared only within each preparation: ' + sameParent,async t => {
+  const {run,writes,calls} = setup(t,'ado'), input = batch(false);
+  if (sameParent) input.rows[3].parent = input.rows[0].parent;
+  const categoryReads = () => calls.filter(c => c.path === 'wit/workitemtypecategories').length;
+  const preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  assert.equal(categoryReads(),input.rows.length);
+  const done = await run(input,preview.fingerprint);
+  assert.equal(done.mode,'verified',JSON.stringify(done));
+  assert.equal(writes.length,4);
+  // Recomputed preview, dispatch preparation, post-validate-only check, and
+  // independent effect verification each get fresh category evidence.
+  assert.equal(categoryReads(),input.rows.length * 5);
+});
+
+for (const fault of ['incompleteCategories','taskCategoryChanged']) test('Azure category change after validate-only blocks dispatch: ' + fault,async t => {
+  const {run,writes,state} = setup(t,'ado'), input = batch(false);
+  input.rows = input.rows.slice(0,1);
+  const preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  let validations = 0;
+  state.afterValidateOnly = () => {if (++validations === 2) state[fault] = true;};
+  const done = await run(input,preview.fingerprint);
+  assert.equal(validations,2);
+  assert.notEqual(done.mode,'verified',JSON.stringify(done));
   assert.equal(writes.length,0);
 });

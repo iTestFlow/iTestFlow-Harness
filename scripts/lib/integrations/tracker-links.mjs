@@ -41,12 +41,12 @@ export async function jiraTypeHierarchy(client,type) {
   return detail;
 }
 
-export async function taskTypeFor(client,row,current,project) {
+export async function taskTypeFor(client,row,current,project,roles) {
   const existing = current?.item.target;
   const id = row.type ?? existing?.typeId;
   check(row.type !== null && (!existing || id === existing.typeId),'task-type-mismatch');
   if (!jira(client)) {
-    const role = (await adoTaskRoles(client))(id);
+    const role = (roles ?? await adoTaskRoles(client))(id);
     check(role.task && !role.defect && !role.testCase && !role.requirement && typeof id === 'string' && !/[\\/?#]/.test(id),'select-native-task-category');
     return {id:reviewedText(id,150),level:0};
   }

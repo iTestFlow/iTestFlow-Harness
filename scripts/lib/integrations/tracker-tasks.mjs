@@ -1,5 +1,5 @@
 import {data,fingerprint,keys,unique} from '../execution-core/data.mjs';
-import {taskTypeFor} from './tracker-links.mjs';
+import {adoTaskRoles,taskTypeFor} from './tracker-links.mjs';
 import {validateFieldMetadata,nativeFieldValues} from './native-fields.mjs';
 import {check,fieldNames,jira,readSelected,related,selectedKey,problem,numeric} from './tracker-read.mjs';
 import {adoPatch,describe,fieldPlan,matches,metadata,permission} from './tracker-fields.mjs';
@@ -151,7 +151,8 @@ export async function prepareTask(client,batch,key,binding,dispatch,prior,journa
     const read = () => readSelected(client,row.item,projection(j,names),true);
     const current = creating ? {project,item:{target:{type:row.type}},fields:{}} : await read();
     const snapshot = dispatch && j && !creating ? fingerprint(current) : null;
-    const taskType = await taskTypeFor(client,row,creating ? null : current,project);
+    const roles = j ? undefined : await adoTaskRoles(client);
+    const taskType = await taskTypeFor(client,row,creating ? null : current,project,roles);
     const previous = creating ? undefined : parentKey(current);
     check(!previous || row.parent === undefined || row.parent === previous,'parent-replacement-forbidden');
     const parent = row.parent ?? previous, attach = !!parent && !previous;
@@ -181,7 +182,15 @@ export async function prepareTask(client,batch,key,binding,dispatch,prior,journa
       plan.preservedTarget = unchangedLinks(current);
       if (!choice && !attach && sameValues(client,plan,current.fields)) plan.skip = 'already-set';
     }
-    if (parent) Object.assign(plan,await taskParent(client,parent,taskType,actor,prior?.parent,journal,{attach,child:creating ? undefined : current.item.target}));
+    // Jira has no validate-only step. Read parent and verified siblings once,
+    // after other fresh dispatch checks, rather than repeating identical reads.
+    if (dispatch && j) {
+      check(fingerprint((await client.identity({fresh:true})).accountId) === actor &&
+        (await client.projectIdentity()).id === binding.projectId,'actor-or-project-changed');
+      if (snapshot) check(fingerprint(await read()) === snapshot,'stale-content');
+    }
+    const parentOptions = {attach,child:creating ? undefined : current.item.target,roles};
+    if (parent) Object.assign(plan,await taskParent(client,parent,taskType,actor,prior?.parent,journal,parentOptions));
     plan.request = requestFor(client,current,plan,creating);
     if (!j && !plan.skip) {
       const checked = creating ? await client.validateWorkItem(taskType.id,plan.request.body,{fresh:true}) :
@@ -189,12 +198,17 @@ export async function prepareTask(client,batch,key,binding,dispatch,prior,journa
       check((creating || checked.id === row.item && plan.preserved === preserved(false,checked.fields,plan)) &&
         sameValues(client,plan,checked.fields) && (!choice || checked.fields['System.State'] === choice.to),'validate-only-mismatch');
     }
-    if (dispatch) {
+    if (dispatch && !j) {
       check(fingerprint((await client.identity({fresh:true})).accountId) === actor &&
         (await client.projectIdentity()).id === binding.projectId,'actor-or-project-changed');
-      if (snapshot) check(fingerprint(await read()) === snapshot,'stale-content');
-      if (parent) check(fingerprint(await taskParent(client,parent,taskType,actor,prior?.parent,journal,{attach,child:creating ? undefined : current.item.target})) ===
-        fingerprint({endpoint:plan.endpoint,parent:plan.parent}),'stale-parent');
+      // Keep the independent post-validation boundary; share only its own
+      // fresh category evidence between task eligibility and parent checks.
+      if (parent) {
+        const freshRoles = attach ? await adoTaskRoles(client) : undefined;
+        if (freshRoles) check(fingerprint(await taskTypeFor(client,row,creating ? null : current,project,freshRoles)) === fingerprint(taskType),'task-type-changed');
+        check(fingerprint(await taskParent(client,parent,taskType,actor,prior?.parent,journal,{...parentOptions,roles:freshRoles})) ===
+          fingerprint({endpoint:plan.endpoint,parent:plan.parent}),'stale-parent');
+      }
     }
     return data(plan,256*1024);
   } catch (error) {return {key,problems:[problem(error)]};}

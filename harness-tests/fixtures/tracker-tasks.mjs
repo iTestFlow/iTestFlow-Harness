@@ -42,7 +42,7 @@ export function taskResponse({j,path,url,method,body,options,id,item,state,write
   if (path === 'wit/workitemtypecategories') {
     if (state.categoryDenied) return new Response('',{status:403});
     const category = (name,types) => ({referenceName:'Microsoft.'+name+'Category',workItemTypes:types.map(name => ({name}))});
-    const value = [category('Task',['Travail',...(state.roleOverlap ? ['Fault'] : [])]),category('Requirement',[state.basic ? 'Issue' : 'Story'])];
+    const value = [category('Task',[...(state.taskCategoryChanged ? [] : ['Travail']),...(state.roleOverlap ? ['Fault'] : [])]),category('Requirement',[state.basic ? 'Issue' : 'Story'])];
     if (!state.basic) value.push(category('Bug',state.roleOverlap ? ['PrimaryBug','Fault'] : ['Fault']),category('TestCase',['Case']));
     return json({value,count:value.length+(state.incompleteCategories ? 1 : 0)});
   }
@@ -118,8 +118,11 @@ export function taskResponse({j,path,url,method,body,options,id,item,state,write
       if (patch.path.startsWith('/fields/')) values[patch.path.slice(8)] = patch.path.endsWith('AssignedTo') ? {id:patch.value} : patch.value;
     }
     values['System.WorkItemType'] = 'Travail';
-    if (url.searchParams.has('validateOnly')) return state.denied ? new Response('',{status:403}) :
+    if (url.searchParams.has('validateOnly')) {
+      state.afterValidateOnly?.();
+      return state.denied ? new Response('',{status:403}) :
       json({id:target,fields:{...item.fields,...id === 45 ? {[original]:4,'Microsoft.VSTS.Scheduling.CompletedWork':1} : {},...values}});
+    }
   }
   writes.push({path,body});
   if (state.rejectRow === writes.length) return new Response('',{status:403});

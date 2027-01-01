@@ -52,12 +52,12 @@ async function siblingRevisions(client,parent,prior,siblings,actor) {
   }
 }
 
-export async function taskParent(client,key,taskType,actor,prior,journal,{attach,child}) {
+export async function taskParent(client,key,taskType,actor,prior,journal,{attach,child,roles}) {
   const j = jira(client), parent = await readSelected(client,key,[j ? 'summary' : 'System.Title'],true);
   const {target,state,revision} = parent.item;
   const type = j ? await jiraTypeHierarchy(client,parent.fields.issuetype) : undefined;
   if (!j && attach) {
-    const role = (await adoTaskRoles(client))(target.type);
+    const role = (roles ?? await adoTaskRoles(client))(target.type);
     check(!role.testCase && (role.requirement || role.defect || role.task),'ineligible-parent-type');
   } else if (j) {
     check(type.subtask === false && type.hierarchyLevel === taskType.level + 1 &&
@@ -72,7 +72,8 @@ export async function taskParent(client,key,taskType,actor,prior,journal,{attach
     if (j && taskType.level === 0) {
       // Epic children are not sub-tasks. Their own parent field is authoritative.
       const child = await readSelected(client,effect.identity.issueKey,['parent']);
-      check(String(child.item.target.id) === effect.identity.workItemId && child.fields.parent?.key === key &&
+      check(String(child.item.target.id) === effect.identity.workItemId && child.item.target.typeId === plan.taskType.id &&
+        child.fields.parent?.key === key &&
         child.fields.parent.id === target.id,'missing-verified-sibling');
     } else siblings.push(effect.identity);
   }
