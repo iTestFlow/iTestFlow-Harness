@@ -1,7 +1,7 @@
 import {fingerprint} from '../execution-core/data.mjs';
 import {nativeActions} from './native-actions.mjs';
 import {deliveryProgress, recoveredReceipt, receiptEvents, requestFingerprint} from './delivery.mjs';
-import {check, problem} from './tracker-read.mjs';
+import {check, jsonPatch, problem} from './tracker-read.mjs';
 
 const kind = 'tracker-ops';
 function evidence(roots, record, plan, approved) {
@@ -96,7 +96,7 @@ export async function deliverTracker(roots, client, {binding, input, execute, ap
             row.receipts.push(record.receipt);
             record.status = 'dispatching'; row.state = 'DISPATCHING'; save();
             const {operation,route,body,method} = plan.request;
-            await delivery.write(operation,route,body,{method,patch:method === 'PATCH'});
+            await delivery.write(operation,route,body,{method,patch:jsonPatch(plan.request)});
             Object.assign(record,evidence(roots,record,plan,approved));
           }
           check(['acknowledged','uncertain'].includes(record.status),'acknowledgement-unavailable');

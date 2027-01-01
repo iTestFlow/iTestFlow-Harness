@@ -143,42 +143,6 @@ for (const provider of ['ado','jira']) {
     for (const {body} of writes) assert.deepEqual(Object.keys(body),j ? ['body','properties'] : ['text']);
     assert.ok(calls.filter(c => c.method !== 'GET').every(c => c.method === 'POST' && /comments?$/.test(c.path)));
   });
-  test(provider + ' only own plain comment has a proposed edit, no unsafe dispatch',async t => {
-    const {run,writes,state} = setup(t,provider);
-    const input = {items,commentId:'77',revision:j ? new Date(1700000001000).toISOString() : 1,text:'Replace'};
-    const preview = await run('edit-comment',input);
-    assert.equal(preview.fingerprint,null);
-    const row = preview.rows[0];
-    assert.equal(row.author,j ? 'person' : guid);
-    assert.equal(row.item.target.key,items[0]);
-    assert.equal(row.commentId,input.commentId);
-    assert.equal(row.revision,input.revision);
-    assert.equal(row.visibility,null);
-    assert.ok(row.problems.includes('conditional-comment-edit-unavailable'));
-    assert.equal(j ? row.before.content[0].content[0].text : row.before,j ? 'Hello' : '<p>Hello</p>');
-    assert.equal(j ? row.after.content[0].content[0].text : row.after,j ? 'Replace' : '<p>Replace</p>');
-    const stale = await run('edit-comment',{...input,revision:j ? '2025-01-01T00:00:00Z' : 2});
-    assert.deepEqual(stale.rows[0].problems,['stale-comment']);
-    if (j) {
-      const visibility = {type:'role',value:'QA',identifier:'101'};
-      state[1].comment = {id:'77',author:{accountId:'person'},updated:input.revision,body:row.before,visibility};
-      const restricted = await run('edit-comment',input,'0'.repeat(64));
-      assert.equal(restricted.fingerprint,null);
-      assert.deepEqual(restricted.rows[0].visibility,visibility);
-      state.denied = 'EDIT_OWN_COMMENTS';
-      assert.deepEqual((await run('edit-comment',input)).rows[0].problems,['permission-denied']);
-      delete state.denied;
-      state.properties = [{key:'pom-harness.delivery'}];
-      assert.deepEqual((await run('edit-comment',input)).rows[0].problems,['protected-comment-properties']);
-      delete state.properties;
-    } else {
-      state[1].comment = {id:77,workItemId:1,version:1,createdBy:{id:guid},format:'html',text:'<p>Execution verdict</p>'};
-      assert.deepEqual((await run('edit-comment',input)).rows[0].problems,['protected-result-comment']);
-    }
-    state[1].comment = {id:77,workItemId:1,author:{accountId:'other'},createdBy:{id:'other'}};
-    assert.equal((await run('edit-comment',input)).rows[0].problems[0],'not-own-comment');
-    assert.equal(writes.length,0);
-  });
   test(provider + ' administrative transition and lifecycle exclusion',async t => {
     const {run,writes} = setup(t,provider);
     const input = {items,transition:j ? '11' : 'Working'};
@@ -544,4 +508,404 @@ for (const verb of ['update','link']) test('Azure lost ' + verb + ' needs exact 
   assert.equal((await execute()).mode,'verified');
   assert.equal((await execute()).mode,'verified');
   assert.equal(writes.length,1);
+});
+
+// Own-comment editing (#209 FR-2 Option B). The issue names no scenario letters,
+// so SC-A to SC-J below map its SC-2 and SC-4 clauses to ten checkable scenarios.
+const later = (row,seconds = 5) => new Date(Date.parse(row.updated) + seconds * 1000).toISOString();
+const editRevision = new Date(1700000001000).toISOString();
+const editInput = {items:['QA-1'],commentId:'77',revision:editRevision,text:'Replace'};
+const doc = (...content) => ({type:'doc',version:1,content});
+const paragraph = (...content) => ({type:'paragraph',content});
+const text = value => ({type:'text',text:value});
+const native = (patch = {}) => ({id:'77',author:{accountId:'person'},updated:editRevision,body:doc(paragraph(text('Hello'))),...patch});
+const seeded = (patch, extra = {}) => ({1:{rev:1,values:{},comment:native(patch)},...extra});
+const sent = calls => calls.filter(c => c.method === 'PUT');
+const journal = (roots,receipt) => readFileSync(join(roots.projectRoot,receipt),'utf8').trim().split('\n').map(JSON.parse);
+const restriction = {type:'role',value:'QA',identifier:'101'};
+const adoInput = {items:[1],commentId:'77',revision:1,text:'Replace'};
+
+test('SC-A/I Jira eligible own comment without atomic protection: exact preview, one native update, exact readback, durable receipt',async t => {
+  const {run,writes,calls,roots,state} = setup(t,'jira');
+  const preview = await run('edit-comment',editInput);
+  assert.equal(preview.mode,'dry-run',JSON.stringify(preview));
+  assert.ok(preview.fingerprint);
+  assert.deepEqual([preview.destination.provider,preview.destination.site],['jira',config.jira.siteUrl]);
+  const row = preview.rows[0];
+  assert.deepEqual([row.item.target.key,row.commentId,row.author,row.revision,row.permission,row.problems,row.visibility],
+    ['QA-1','77','person',editRevision,'EDIT_OWN_COMMENTS',[],null]);
+  assert.equal(row.before.content[0].content[0].text,'Hello');
+  assert.equal(row.after.content[0].content[0].text,'Replace');
+  // The residual race is disclosed exactly once, inside the approved preview.
+  assert.equal(JSON.stringify(preview).match(/documents no conditional comment update/g).length,1);
+  assert.equal(writes.length,0);
+  const result = await run('edit-comment',editInput,preview.fingerprint);
+  assert.equal(result.mode,'verified',JSON.stringify(result));
+  assert.equal(writes.length,1);
+  assert.deepEqual(Object.keys(writes[0].body),['body']);
+  assert.equal(writes[0].path,'issue/QA-1/comment/77');
+  const [put] = sent(calls), at = calls.indexOf(put);
+  // Nothing but the comment and its properties is read between approval state and dispatch.
+  assert.deepEqual(calls.slice(at - 2,at).map(c => c.path),['issue/QA-1/comment/77','comment/77/properties']);
+  assert.equal(state[1].comment.body.content[0].content[0].text,'Replace');
+  const events = journal(roots,result.rows[0].receipt);
+  assert.deepEqual(events.map(e => e.event),['authorized','prepared','dispatching','acknowledged','verified','completed']);
+  assert.deepEqual(events.find(e => e.event === 'acknowledged').identity,{commentId:'77'});
+  assert.equal((await run('edit-comment',editInput,preview.fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+});
+
+test('SC-A/I Azure own-comment edit without atomic protection verifies exact native area permission, sends plain JSON, and reads back edited version',async t => {
+  const {run,writes,calls,state,roots} = setup(t,'ado');
+  const preview = await run('edit-comment',adoInput);
+  assert.equal(preview.mode,'dry-run',JSON.stringify(preview));
+  assert.ok(preview.fingerprint);
+  assert.equal(preview.rows[0].before,'<p>Hello</p>');
+  assert.equal(preview.rows[0].after,'<p>Replace</p>');
+  assert.equal(writes.length,0);
+  const result = await run('edit-comment',adoInput,preview.fingerprint);
+  assert.equal(result.mode,'verified',JSON.stringify(result));
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0],{path:'wit/workitems/1/comments/77',body:{text:'<p>Replace</p>'}});
+  assert.equal(state[1].comment.version,2);
+  assert.ok(calls.filter(c => c.path.startsWith('permissions/')).every(c => c.params.includes('alwaysAllowAdministrators=false')));
+  assert.equal(journal(roots,result.rows[0].receipt).at(-1).event,'completed');
+  assert.equal((await run('edit-comment',adoInput,preview.fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+});
+test('Azure stale comment, revoked permission and changed area prevent dispatch',async t => {
+  for (const scenario of ['revision','permission','area']) {
+    const {run,writes,state} = setup(t,'ado');
+    const preview = await run('edit-comment',adoInput);
+    assert.ok(preview.fingerprint);
+    if (scenario === 'revision') state[1].comment = {id:77,workItemId:1,version:2,createdBy:{id:guid},text:'<p>changed</p>',format:'html'};
+    if (scenario === 'permission') state.denied = 'WORK_ITEM_SAVE_COMMENT';
+    if (scenario === 'area') state[1].values['System.AreaPath'] = 'Demo\\Other';
+    const result = await run('edit-comment',adoInput,preview.fingerprint).catch(error => ({mode:'blocked'}));
+    assert.notEqual(result.mode,'verified',scenario);
+    assert.equal(writes.length,0,scenario);
+  }
+});
+test('Azure readback mismatch and lost replies never replay',async t => {
+  for (const mode of ['mismatch','lost']) {
+    const {run,writes,state} = setup(t,'ado',mode === 'lost' ? {lost:1} : {});
+    if (mode === 'mismatch') state.editResult = (c,body,actor) => ({...c,text:'<p>Other</p>',version:c.version+1,modifiedBy:{id:actor}});
+    const preview = await run('edit-comment',adoInput);
+    const result = await run('edit-comment',adoInput,preview.fingerprint);
+    assert.equal(result.rows[0].status,'uncertain',JSON.stringify(result));
+    delete state.lost;
+    const reconciled = await run('edit-comment',adoInput,preview.fingerprint);
+    assert.equal(reconciled.mode,mode === 'lost' ? 'verified' : 'blocked',JSON.stringify(reconciled));
+    assert.equal(writes.length,1);
+  }
+});
+test('SC-B stale or drifting comment state never writes at any read boundary',async t => {
+  const stale = setup(t,'jira');
+  assert.deepEqual((await stale.run('edit-comment',{...editInput,revision:'2025-01-01T00:00:00Z'})).rows[0].problems,['stale-comment']);
+  const drifts = {
+    'body and revision':(row,c) => {row.comment = {...c,body:doc(paragraph(text('Someone else'))),updated:later(c),updateAuthor:{accountId:'other'}};},
+    'visibility only':(row,c) => {row.comment = {...c,visibility:restriction};},
+    'properties only':(row,c,state) => {state.properties = [{key:'other.app'}];}
+  };
+  for (const [name,drift] of Object.entries(drifts)) for (const boundary of [1,2,3]) {
+    const {run,writes,calls,state} = setup(t,'jira',seeded());
+    const preview = await run('edit-comment',editInput);
+    let reads = 0;
+    state.onRead = (row,c) => {if (++reads === boundary) drift(row,c,state);};
+    const outcome = await run('edit-comment',editInput,preview.fingerprint).catch(error => ({failed:error.message}));
+    const label = name + ' at comment read ' + boundary;
+    assert.equal(writes.length + sent(calls).length,0,label);
+    assert.notEqual(outcome.mode,'verified',label);
+    if (name === 'body and revision') assert.equal(state[1].comment.body.content[0].content[0].text,'Someone else',label);
+  }
+  // Work-item drift between review and dispatch also needs a new preview.
+  const item = setup(t,'jira',seeded());
+  const reviewed = await item.run('edit-comment',editInput);
+  item.state[1].rev++;
+  assert.ok(await item.run('edit-comment',editInput,reviewed.fingerprint).then(() => false,() => true));
+  assert.equal(item.writes.length,0);
+});
+
+test('SC-C another author is rejected even where elevated comment permissions exist',async t => {
+  for (const provider of ['jira','ado']) {
+    const j = provider === 'jira', input = j ? editInput : adoInput;
+    const {run,writes,calls,state} = setup(t,provider);
+    await run('edit-comment',input);
+    // Every permission is granted in this mock, including editing all comments.
+    state[1].comment = j ? native({author:{accountId:'other'}}) : {id:77,workItemId:1,version:1,createdBy:{id:'other'},text:'<p>Hello</p>',format:'html'};
+    const result = await run('edit-comment',input,'0'.repeat(64));
+    assert.equal(result.mode,'blocked',provider);
+    assert.equal(result.fingerprint,null);
+    assert.deepEqual(result.rows[0].problems,['not-own-comment'],provider);
+    assert.equal(writes.length + calls.filter(c => c.method !== 'GET' && c.method !== 'POST').length,0,provider);
+  }
+});
+
+test('SC-D native permission: Jira requires EDIT_OWN_COMMENTS, Azure discovers exact area permission or holds',async t => {
+  const jira = setup(t,'jira');
+  const preview = await jira.run('edit-comment',editInput);
+  assert.ok(preview.fingerprint);
+  jira.state.denied = 'EDIT_OWN_COMMENTS';
+  assert.deepEqual((await jira.run('edit-comment',editInput)).rows[0].problems,['permission-denied']);
+  // Revoked after review: the approved preview no longer executes.
+  const revoked = await jira.run('edit-comment',editInput,preview.fingerprint);
+  assert.equal(revoked.mode,'blocked');
+  assert.equal(jira.writes.length,0);
+  assert.ok(jira.calls.some(c => c.path === 'mypermissions' && /EDIT_OWN_COMMENTS/.test(c.params)));
+
+  const ado = setup(t,'ado',{adoActions:[]});
+  const held = await ado.run('edit-comment',adoInput);
+  assert.equal(held.mode,'blocked');
+  assert.equal(held.fingerprint,null);
+  assert.deepEqual(held.rows[0].problems,['native-comment-edit-permission-unavailable']);
+  assert.equal((await ado.run('edit-comment',adoInput,'0'.repeat(64))).mode,'blocked');
+  // No permission bit or token is guessed when native action metadata is absent.
+  assert.ok(ado.calls.some(c => c.path.startsWith('securitynamespaces/')));
+  assert.equal(ado.calls.filter(c => c.path.startsWith('permissions/')).length,0);
+  assert.equal(ado.calls.filter(c => c.method !== 'GET' && c.method !== 'POST').length + ado.writes.length,0);
+  assert.deepEqual((await ado.run('edit-comment',{...adoInput,revision:2})).rows[0].problems,['stale-comment']);
+  const denied = setup(t,'ado',{denied:'WORK_ITEM_SAVE_COMMENT'});
+  assert.deepEqual((await denied.run('edit-comment',adoInput)).rows[0].problems,['permission-denied']);
+  assert.equal(denied.writes.length,0);
+  const unavailable = setup(t,'ado',{adoPermissionResult:{count:1,value:[null]}});
+  assert.deepEqual((await unavailable.run('edit-comment',adoInput)).rows[0].problems,['native-comment-edit-permission-unavailable']);
+  assert.equal(unavailable.writes.length,0);
+});
+
+test('SC-E missing, malformed or mismatched approval never writes, and the right approval still works',async t => {
+  const {run,writes,roots,fetchImpl,state} = setup(t,'jira');
+  const preview = await run('edit-comment',editInput);
+  const options = {provider:'jira',environment,fetchImpl,inventory:async () => [{pid:process.pid,identity:'fixture'}]};
+  await assert.rejects(trackerOps(roots,'edit-comment',editInput,{...options,execute:true}),/approval-required/);
+  await assert.rejects(trackerOps(roots,'edit-comment',editInput,{...options,execute:true,approval:'not-a-fingerprint'}),/approval-required/);
+  await assert.rejects(run('edit-comment',editInput,'0'.repeat(64)),/exact reviewed preview/);
+  // An altered input is either blocked by its own preview problems or fails the approval match.
+  const refused = promise => promise.then(result => result.mode === 'blocked' && result.fingerprint === null,() => true);
+  for (const changed of [{text:'Different'},{commentId:'78'},{revision:new Date(1700000002000).toISOString()},{items:['QA-2']}])
+    assert.ok(await refused(run('edit-comment',{...editInput,...changed},preview.fingerprint)),JSON.stringify(changed));
+  await assert.rejects(run('edit-comment',{...editInput,route:'issue/QA-2/comment/77'},preview.fingerprint));
+  await assert.rejects(run('edit-comment',{...editInput,items:['QA-1','QA-2']},preview.fingerprint));
+  await assert.rejects(run('delete-comment',editInput));
+  assert.equal(writes.length,0);
+  assert.equal(state[1].comment,undefined);
+  assert.equal((await run('edit-comment',editInput,preview.fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+});
+
+test('SC-G protected result, verdict, marker and service-desk comments are never edited',async t => {
+  const blocked = async (patch,code,label,extra = {}) => {
+    const {run,writes,calls} = setup(t,'jira',seeded(patch,extra));
+    const result = await run('edit-comment',editInput);
+    assert.equal(result.mode,'blocked',label);
+    assert.deepEqual(result.rows[0].problems,[code],label);
+    assert.equal(result.fingerprint,null);
+    assert.equal(writes.length + sent(calls).length,0,label);
+  };
+  for (const words of ['Execution verdict: passed','Retest confirmed the fix','Latest test result is blocked','itestflow run 4','pom-harness marker'])
+    await blocked({body:doc(paragraph(text(words)))},'protected-result-comment',words);
+  await blocked({body:doc(paragraph(text('Exec'),text('ution verdict')))},'protected-result-comment','split protected text');
+  await blocked({},'protected-comment-properties','delivery marker',{properties:[{key:'pom-harness.delivery'}]});
+  await blocked({jsdPublic:false},'preserve-native-format','internal service-desk comment');
+  await blocked({jsdAuthorCanSeeRequest:true},'preserve-native-format','customer email comment');
+  // Protected Azure result comments are held even with native permission.
+  const ado = setup(t,'ado');
+  await ado.run('edit-comment',adoInput);
+  ado.state[1].comment = {id:77,workItemId:1,version:1,createdBy:{id:guid},format:'html',text:'<p>Execution verdict</p>'};
+  assert.equal((await ado.run('edit-comment',adoInput)).mode,'blocked');
+  assert.equal(ado.writes.length,0);
+});
+
+test('Azure rich and encoded protected comments are held; native reaction data is preserved',async t => {
+  for (const [text,extra] of [['<p><strong>Hello</strong></p>',{}],['<p>Hello</p>',{mentions:[{artifactType:'person',targetId:guid}]}],
+    ['<p>Ex&#101;cution verdict</p>',{}]]) {
+    const {run,writes,state} = setup(t,'ado');
+    state[1] = {rev:1,values:{},comment:{id:77,workItemId:1,version:1,createdBy:{id:guid},format:'html',text,...extra}};
+    assert.equal((await run('edit-comment',adoInput)).mode,'blocked');
+    assert.equal(writes.length,0);
+  }
+  const reaction = {type:'like',count:2,commentId:77,isCurrentUserEngaged:false};
+  const {run,writes,state} = setup(t,'ado',{1:{rev:1,values:{},comment:{id:77,workItemId:1,version:1,createdBy:{id:guid},format:'html',text:'<p>Hello</p>',reactions:[reaction]}}});
+  const preview = await run('edit-comment',adoInput);
+  assert.equal((await run('edit-comment',adoInput,preview.fingerprint)).mode,'verified');
+  assert.deepEqual(state[1].comment.reactions,[reaction]);
+  assert.equal(writes.length,1);
+});
+
+test('SC-F native structure is preserved or the edit is held',async t => {
+  const unsupported = {
+    'bold mark':paragraph({type:'text',text:'Hello',marks:[{type:'strong'}]}),
+    'mention':paragraph(text('Hi '),{type:'mention',attrs:{id:'abc',text:'@Demo'}}),
+    'link mark':paragraph({type:'text',text:'Hello',marks:[{type:'link',attrs:{href:'https://example.test'}}]}),
+    'paragraph attributes':{type:'paragraph',attrs:{localId:'x'},content:[text('Hello')]},
+    'hard break':paragraph(text('a'),{type:'hardBreak'}),
+    'heading':{type:'heading',attrs:{level:2},content:[text('Hello')]},
+    'list':{type:'bulletList',content:[{type:'listItem',content:[paragraph(text('Hello'))]}]},
+    'media':{type:'mediaSingle',content:[{type:'media',attrs:{id:'m',type:'file'}}]},
+    'inline card':paragraph({type:'inlineCard',attrs:{url:'https://example.test/x'}}),
+    'text with attributes':paragraph({type:'text',text:'Hello',attrs:{x:1}})
+  };
+  for (const [name,node] of Object.entries(unsupported)) {
+    const {run,writes} = setup(t,'jira',seeded({body:doc(node)}));
+    const result = await run('edit-comment',editInput);
+    assert.equal(result.mode,'blocked',name);
+    assert.ok(['preserve-native-format','comment-content-withheld'].includes(result.rows[0].problems[0]),name + ' ' + JSON.stringify(result.rows[0].problems));
+    assert.equal(writes.length,0,name);
+  }
+  for (const [name,visibility] of Object.entries({'unknown type':{type:'project',value:'QA'},'extra key':{...restriction,extra:true},
+      'empty name':{type:'role',value:''},'array':[restriction]})) {
+    const {run,writes} = setup(t,'jira',seeded({visibility}));
+    assert.deepEqual((await run('edit-comment',editInput)).rows[0].problems,['unsupported-comment-visibility'],name);
+    assert.equal(writes.length,0);
+  }
+  // A role or group restriction is sent back exactly and must read back unchanged.
+  const {run,writes,state} = setup(t,'jira',seeded({visibility:restriction}));
+  const preview = await run('edit-comment',editInput);
+  assert.deepEqual(preview.rows[0].visibility,restriction);
+  assert.equal((await run('edit-comment',editInput,preview.fingerprint)).mode,'verified');
+  assert.deepEqual(writes[0].body.visibility,restriction);
+  assert.deepEqual(state[1].comment.visibility,restriction);
+  assert.equal(state[1].comment.body.content[0].content[0].text,'Replace');
+  // Multi-line plain text becomes literal paragraphs without markup.
+  const lines = setup(t,'jira');
+  const multi = {...editInput,text:'First line\nSecond line'};
+  const review = await lines.run('edit-comment',multi);
+  assert.equal(review.rows[0].after.content.length,2);
+  assert.equal((await lines.run('edit-comment',multi,review.fingerprint)).mode,'verified');
+  // Identical content needs no native write.
+  const same = setup(t,'jira');
+  const unchanged = await same.run('edit-comment',{...editInput,text:'Hello'});
+  assert.equal(unchanged.rows[0].skip,'already-current');
+  assert.equal((await same.run('edit-comment',{...editInput,text:'Hello'},unchanged.fingerprint)).mode,'verified');
+  assert.equal(same.writes.length,0);
+});
+
+test('SC-H a rejected edit is terminal for its approval and is never retried blindly',async t => {
+  const {run,writes,state,calls} = setup(t,'jira',{reject:1});
+  const {fingerprint} = await run('edit-comment',editInput);
+  const result = await run('edit-comment',editInput,fingerprint);
+  assert.equal(result.rows[0].status,'rejected',JSON.stringify(result));
+  assert.equal(writes.length,1);
+  delete state.reject;
+  assert.equal((await run('edit-comment',editInput,fingerprint)).rows[0].status,'rejected');
+  assert.equal(writes.length,1);
+  assert.equal(state[1].comment,undefined);
+  // Fresh review and approval with a new request ID may proceed.
+  const again = {...editInput,requestId:'again'};
+  const fresh = await run('edit-comment',again);
+  assert.equal((await run('edit-comment',again,fresh.fingerprint)).mode,'verified');
+  assert.equal(writes.length,2);
+  assert.equal(sent(calls).length,2);
+});
+
+test('SC-H an uncertain edit reconciles only with native last-updater attribution, never on matching text',async t => {
+  const {run,writes,state,roots} = setup(t,'jira',{lost:1});
+  const {fingerprint} = await run('edit-comment',editInput);
+  const send = () => run('edit-comment',editInput,fingerprint);
+  assert.equal((await send()).rows[0].status,'uncertain');
+  const applied = structuredClone(state[1].comment);
+  assert.equal(applied.body.content[0].content[0].text,'Replace');
+  const {updateAuthor,...unattributed} = applied;
+  const variants = {
+    'text matches but another account updated it':{...applied,updateAuthor:{accountId:'other'}},
+    'text matches but no last updater':unattributed,
+    'text matches but the revision did not advance':{...applied,updated:editRevision},
+    'another account changed the text':{...applied,body:doc(paragraph(text('Other'))),updateAuthor:{accountId:'other'}},
+    'our account changed the text again':{...applied,body:doc(paragraph(text('Again')))},
+    'a restriction was added':{...applied,visibility:restriction},
+    'a property was attached':applied
+  };
+  for (const [name,comment] of Object.entries(variants)) {
+    state[1].comment = structuredClone(comment);
+    if (name === 'a property was attached') state.properties = [{key:'other.app'}];
+    assert.equal((await send()).rows[0].status,'uncertain',name);
+    assert.equal(writes.length,1,name);
+  }
+  delete state.properties;
+  state[1].comment = applied;
+  const result = await send();
+  assert.equal(result.mode,'verified',JSON.stringify(result));
+  assert.equal(String(result.rows[0].identity.commentId),'77');
+  const events = journal(roots,result.rows[0].receipt);
+  assert.deepEqual(events.slice(-2).map(e => e.event),['verified','completed']);
+  assert.equal(events.at(-2).recovered,true);
+  assert.equal((await send()).mode,'verified');
+  assert.equal(writes.length,1);
+});
+
+test('SC-J readback that differs from the approved edit is never reported as verified',async t => {
+  const behaviors = {
+    'different text stored':[{},(c,body,actor) => ({...c,body:doc(paragraph(text('Altered'))),updated:later(c),updateAuthor:{accountId:actor}})],
+    'restriction dropped':[{visibility:restriction},(c,body,actor) => ({...c,body:body.body,visibility:undefined,updated:later(c),updateAuthor:{accountId:actor}})],
+    'restriction changed':[{visibility:restriction},(c,body,actor) => ({...c,body:body.body,visibility:{...restriction,identifier:'999'},updated:later(c),updateAuthor:{accountId:actor}})],
+    'another updater recorded':[{},(c,body) => ({...c,body:body.body,updated:later(c),updateAuthor:{accountId:'other'}})],
+    'revision not advanced':[{},(c,body,actor) => ({...c,body:body.body,updateAuthor:{accountId:actor}})],
+    'service-desk flag set':[{},(c,body,actor) => ({...c,body:body.body,jsdPublic:false,updated:later(c),updateAuthor:{accountId:actor}})]
+  };
+  for (const [name,[patch,editResult]] of Object.entries(behaviors)) {
+    const {run,writes,state} = setup(t,'jira',seeded(patch));
+    state.editResult = editResult;
+    const {fingerprint} = await run('edit-comment',editInput);
+    const result = await run('edit-comment',editInput,fingerprint);
+    assert.equal(result.rows[0].status,'uncertain',name + ' ' + JSON.stringify(result));
+    assert.notEqual(result.mode,'verified',name);
+    assert.equal(writes.length,1,name);
+    assert.equal((await run('edit-comment',editInput,fingerprint)).rows[0].status,'uncertain',name);
+    assert.equal(writes.length,1,name);
+  }
+});
+
+test('SC-J user entrypoint: installed CLI previews and executes both providers and reports the Azure hold',t => {
+  const {roots:{packageRoot,projectRoot}} = setup(t);
+  const pkg = join(projectRoot,'node_modules/itestflow-harness');
+  mkdirSync(pkg,{recursive:true});
+  cpSync(join(packageRoot,'scripts'),join(pkg,'scripts'),{recursive:true});
+  cpSync(join(packageRoot,'package.json'),join(pkg,'package.json'));
+  const {version} = JSON.parse(readFileSync(join(pkg,'package.json')));
+  writeFileSync(join(projectRoot,'package-lock.json'),JSON.stringify({packages:{'node_modules/itestflow-harness':{version}}}));
+  const preload = new URL('./fixtures/tracker-ops.mjs',import.meta.url).href;
+  function cli(input,...args) {
+    writeFileSync(join(projectRoot,'selection.json'),JSON.stringify(input));
+    const result = spawnSync(process.execPath,[join(pkg,'scripts/cli.mjs'),'tracker-ops','edit-comment','--input','selection.json',...args],
+      {cwd:projectRoot,windowsHide:true,encoding:'utf8',env:{...process.env,...environment,TRACKER_OPS_FIXTURE:'synthetic',NODE_OPTIONS:'--import=' + preload}});
+    return {status:result.status,body:JSON.parse(result.stdout),stderr:result.stderr};
+  }
+  writeFileSync(join(projectRoot,'remote.json'),'{}');
+  const preview = cli(editInput,'--provider','jira');
+  assert.equal(preview.status,0,preview.stderr);
+  assert.equal(preview.body.mode,'dry-run');
+  assert.ok(preview.body.fingerprint);
+  assert.equal(JSON.parse(readFileSync(join(projectRoot,'remote.json'))).length,undefined);
+  const missing = cli(editInput,'--provider','jira','--execute');
+  assert.deepEqual([missing.status,missing.body.mode],[1,'blocked']);
+  const done = cli(editInput,'--provider','jira','--execute','--approval',preview.body.fingerprint);
+  assert.equal(done.status,0,done.stderr);
+  assert.equal(done.body.mode,'verified');
+  assert.equal(JSON.parse(readFileSync(join(projectRoot,'remote.json')))[1].comment.body.content[0].content[0].text,'Replace');
+
+  writeFileSync(join(projectRoot,'remote.json'),'{}');
+  const azure = cli(adoInput,'--provider','ado');
+  assert.equal(azure.status,0,azure.stderr);
+  assert.equal(azure.body.mode,'dry-run',JSON.stringify(azure.body));
+  assert.ok(azure.body.fingerprint);
+  const doneAzure = cli(adoInput,'--provider','ado','--execute','--approval',azure.body.fingerprint);
+  assert.equal(doneAzure.status,0,doneAzure.stderr);
+  assert.equal(doneAzure.body.mode,'verified');
+  assert.equal(JSON.parse(readFileSync(join(projectRoot,'remote.json')))[1].comment.text,'<p>Replace</p>');
+  writeFileSync(join(projectRoot,'remote.json'),JSON.stringify({adoActions:[]}));
+  const heldInput = {...adoInput,requestId:'unavailable-metadata'};
+  const held = cli(heldInput,'--provider','ado');
+  assert.deepEqual([held.status,held.body.mode,held.body.fingerprint],[1,'blocked',null]);
+  assert.deepEqual(held.body.rows[0].problems,['native-comment-edit-permission-unavailable']);
+  assert.equal(cli(heldInput,'--provider','ado','--execute','--approval','0'.repeat(64)).body.mode,'blocked');
+});
+
+test('an object-bodied PATCH is not a JSON Patch work-item update and has no revision guard',async () => {
+  const {jsonPatch,revisionGuarded} = await import('../scripts/lib/integrations/tracker-read.mjs');
+  const guarded = {method:'PATCH',body:[{op:'test',path:'/rev',value:3},{op:'add',path:'/fields/System.Title',value:'x'}]};
+  assert.deepEqual([jsonPatch(guarded),revisionGuarded(guarded)],[true,true]);
+  const unguarded = {method:'PATCH',body:[{op:'add',path:'/fields/System.Title',value:'x'}]};
+  assert.deepEqual([jsonPatch(unguarded),revisionGuarded(unguarded)],[true,false]);
+  const comment = {method:'PATCH',body:{text:'<p>x</p>'}};
+  assert.deepEqual([jsonPatch(comment),revisionGuarded(comment)],[false,false]);
+  assert.deepEqual([jsonPatch({method:'PUT',body:[]}),revisionGuarded({method:'PUT',body:[{op:'test',path:'/rev',value:1}]})],[false,false]);
 });

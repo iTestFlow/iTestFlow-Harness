@@ -9,6 +9,10 @@ export const numeric = id => ['number','string'].includes(typeof id) && /^[1-9]\
 export function check(ok, code = 'invalid-selection') {
   if (!ok) throw Object.assign(new Error(code), {trackerCode: code});
 }
+// Only a work-item update is a JSON Patch document. An object-bodied PATCH (for
+// example Azure's documented comment update) is plain JSON and has no /rev test.
+export const jsonPatch = request => request.method === 'PATCH' && Array.isArray(request.body);
+export const revisionGuarded = request => jsonPatch(request) && request.body[0]?.op === 'test' && request.body[0].path === '/rev';
 export function problem(error) {
   return error.trackerCode ?? ([401,403,404].includes(error.status) ? 'inaccessible' : error.status === 429 ? 'rate-limited' :
     error.status ? 'native-request-rejected' : 'incomplete-or-unsupported');
@@ -85,11 +89,11 @@ export function related(current) {
       key:(link.outwardIssue ?? link.inwardIssue).key}))];
 }
 
-export async function selectedComment(client, key, id) {
+export async function selectedComment(client, key, id, edit = false) {
   check(numeric(id));
   key = selectedKey(client, key);
   const row = await client.read(jira(client) ? `issue/${key}/comment/${id}` :
-    `wit/workitems/${key}/comments/${adoId(id)}?api-version=7.1-preview.4`);
+    `wit/workitems/${key}/comments/${adoId(id)}?api-version=7.1-preview.4` + (edit ? '&$expand=all' : ''));
   check(String(row.id ?? row.commentId) === String(id) && (jira(client) || row.workItemId === key && !row.isDeleted), 'wrong-comment');
   return row;
 }

@@ -5,9 +5,9 @@ import {adoGuid} from './config.mjs';
 import {comments} from './item-delivery.mjs';
 import {reviewedText} from './existing-item.mjs';
 import {jiraTextDocument} from './jira-adf.mjs';
-import {check, fieldNames, jira, list, problem, readSelected, selectedKey, trackerCases, trackerRead} from './tracker-read.mjs';
+import {check, fieldNames, jira, list, problem, readSelected, revisionGuarded, selectedKey, trackerCases, trackerRead} from './tracker-read.mjs';
 import {defect, fieldPlan, matches, permission, trackerFields} from './tracker-fields.mjs';
-import {editPreview,transitionPlan,verifyTransition} from './tracker-workflow.mjs';
+import {confirmComment,editPreview,transitionPlan,verifyEdit,verifyTransition} from './tracker-workflow.mjs';
 import {testingPlan,linkPlan,zephyrLink,verifyLink} from './tracker-links.mjs';
 import {deliverTracker} from './tracker-delivery.mjs';
 
@@ -43,6 +43,7 @@ async function prepare(client, input, key, management, binding, dispatch) {
     const actor = fingerprint((await client.identity({fresh:true})).accountId);
     check((await client.projectIdentity()).id === binding.projectId, 'destination-changed');
     const names = fieldNames(client,Object.keys(input.fields ?? {}));
+    if (input.verb === 'edit-comment' && !jira(client)) names.push('System.AreaPath');
     if (input.verb === 'transition') check(!names.includes('System.State') && !names.includes('resolution'),'restricted-lifecycle');
     if (management?.provider === 'zephyr-scale') return data({actor,key,problems:[],limitations:['Zephyr permission enforced at dispatch. No conditional write.'],
       ...await zephyrLink(client,management,key,input)});
@@ -62,13 +63,15 @@ async function prepare(client, input, key, management, binding, dispatch) {
     }
     // Directory and metadata lookups can be slow. Recheck mutable inputs at the
     // last boundary for writes without a native revision test.
-    if (dispatch && effect.request && effect.request.method !== 'PATCH') {
+    if (dispatch && effect.request && !revisionGuarded(effect.request)) {
       check(fingerprint((await client.identity({fresh:true})).accountId) === actor,'actor-changed');
       const last = await readSelected(client,key,names,input.verb === 'link');
       const relevant = row => [row.item,names.map(n => row.fields[n] ?? null),
         row.fields.status ?? null,row.fields.issuelinks ?? null,row.fields.parent ?? null];
       check(fingerprint(relevant(last)) === fingerprint(relevant(current)), 'stale-content');
     }
+    // The comment itself is the last thing read, immediately before the write.
+    if (dispatch && input.verb === 'edit-comment' && effect.request && !effect.skip) await confirmComment(client,key,effect,current.fields['System.AreaPath']);
     const content = fingerprint([current.fields.status ?? null,current.fields['System.Reason'] ?? null,
       ...names.map(n => current.fields[n] ?? null)]);
     return data({...base,content,changes:names,...effect},256 * 1024);
@@ -112,6 +115,12 @@ async function proveAzureEffect(client,{item,actor,request,before,after}) {
 async function verify(client, plan, identity, input, management, uncertain) {
   const {key,item,actor,request} = plan;
   check(fingerprint((await client.identity({fresh:true})).accountId) === actor, 'actor-changed');
+  // An edit is reconciled only by native last-updater attribution and exact readback,
+  // whether the reply was acknowledged or lost. Matching text alone never qualifies.
+  if (request.operation === 'edit-comment') {
+    check(!identity?.commentId || String(identity.commentId) === String(plan.commentId),'comment-acknowledgement-mismatch');
+    return verifyEdit(client,plan);
+  }
   if (uncertain) {
     if (!jira(client) && ['link-items','update-item'].includes(request.operation)) await proveAzureEffect(client,plan);
     else {

@@ -10,7 +10,9 @@ unchanged through preview, delivery and recovery.
 - `edit-comment` requires one item, `commentId`, original `revision` and new
   `text`. Only an authenticated author's plain comment can be proposed.
   Check author, source, original body, visibility and version or updated time.
-  Both providers hold edits because neither documents conditional comment writes.
+  Eligible edits use the exact preview, native permission, immediate re-read
+  and verified readback. Disclose the best-effort limitation from the preview;
+  hold stale or unsupported content. See [provider details](../../../../docs/tracker-providers.md).
 - `update` uses `fields` keyed by native IDs on mapped defects. Use plain narrative
   text, typed custom values, native option IDs such as `{"priority":{"id":"2"}}`,
   an exact account ID string for assignment, or arrays for additive labels/tags.

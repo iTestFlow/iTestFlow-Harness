@@ -57,12 +57,18 @@ the project's terminology. To update existing testing-only custom fields, list
 their native IDs in the selected provider's optional `testingFields` array.
 Use `testing` with `fields` keyed by these IDs. Never map business or verdict fields.
 Xray needs a coverable Jira issue and an unambiguous Tests direction. Zephyr
-uses native case-to-issue links. Local cases stay local. Neither adapter exposes
-an atomic edit guard for a discussion body, so own-comment edits stop at review.
-Azure Comments 7.1 PATCH accepts text and format. The version returned by GET
-does not establish a write condition. Jira Cloud PUT accepts body and visibility
-with native edit permission. Neither contract documents a conditional version
-or If-Match check. A final read still leaves a race before the update.
+uses native case-to-issue links. Local cases stay local.
+
+Guarded own-comment editing requires the authenticated author, explicit native
+permission and exact reviewed body, identity, revision and metadata. Jira uses
+`EDIT_OWN_COMMENTS`; Azure discovers the native CSS comment-edit action and
+evaluates the caller on the item's full area-path token without an administrator
+override. Unavailable or ambiguous metadata, denied permission, protected
+comments and unsupported rich content are held. Neither native comment update
+documents a conditional version or If-Match check. Fresh permission and comment
+reads immediately before PATCH/PUT and exact readback provide best-effort
+concurrency protection, not atomicity: an edit between the final read and
+dispatch can still be overwritten.
 
 Review every effect before appending `--execute --approval <fingerprint>` to the
 same command. Failure, rejection and partial delivery return a nonzero exit code.
@@ -72,7 +78,9 @@ guarantee atomic freshness between last read and write. Receipts under
 `.harness/state/integrations/` distinguish unsent requests, native acknowledgements
 and verified outcomes. A recorded intent is not a new preview. Reuse the original
 input and approval to reconcile. Retest and tracker changes share item locks. Jira comment
-recovery requires a unique delivery marker and exact native readback.
+creation recovery requires a unique delivery marker and exact native readback.
+Own-comment edit recovery requires exact comment readback and native last-updater
+attribution with an advancing revision, never a blind replay.
 Azure field and link recovery requires the next revision, matching actor,
 approved delta and current readback. Without attributable evidence a dispatch remains uncertain even
 if matching content exists. Keep receipts through upgrades and rollback.

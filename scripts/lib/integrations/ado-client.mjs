@@ -6,6 +6,7 @@ import {validateAdoConfiguration, requireValue, adoGuid} from './config.mjs';
 import {withTransition} from '../execute/lock.mjs';
 import {readOptional, writeJson} from '../execute/storage.mjs';
 
+const commentNamespace = '83e28ad4-2d72-4ceb-97b0-c7726d5502c3';
 const digest = value => createHash('sha256').update(value).digest('hex');
 import {requestFingerprint as adoRequestFingerprint, receiptEvents as adoReceiptEvents} from './delivery.mjs';
 export {adoRequestFingerprint, adoReceiptEvents};
@@ -44,9 +45,14 @@ async function responseError(response, code, bound, route) {
 export function createAdoClient({configuration, roots, resolveCredential, fetchImpl = fetch, inventory}) {
   const config = validateAdoConfiguration(configuration);
   const base = `${config.organizationUrl}/${encodeURIComponent(config.project)}/_apis/`;
-  function destination(route, projectLookup = false, teamLookup = false) {
-    const scopedBase = projectLookup || teamLookup ? `${config.organizationUrl}/_apis/` : base;
+  function destination(route, projectLookup = false, teamLookup = false, commentPermissionLookup = false) {
+    const scopedBase = projectLookup || teamLookup || commentPermissionLookup ? `${config.organizationUrl}/_apis/` : base;
     if (projectLookup) requireValue(route === 'connectionData?api-version=7.1-preview.1' || route === 'wit/workitemrelationtypes?api-version=7.1' || route === `projects/${encodeURIComponent(config.project)}?api-version=7.1`, 'Only configured project, acting identity and relation metadata can be resolved at collection scope.');
+    if (commentPermissionLookup) {
+      requireValue(route === 'securitynamespaces/' + commentNamespace + '?api-version=7.1' ||
+        new RegExp('^permissions/' + commentNamespace + '/[1-9]\\d{0,9}\\?tokens=[^&]+&alwaysAllowAdministrators=false&api-version=7.1$').test(route),
+      'Only comment-edit permission metadata and evaluation can be read at collection scope.');
+    }
     if (teamLookup) {
       const match = /^projects\/([a-f0-9-]{36})\/teams(?:\/([a-f0-9-]{36})\/members)?\?api-version=7\.1&\$skip=\d+&\$top=100$/i.exec(route);
       requireValue(match && identity && match[1].toLowerCase() === identity.id.toLowerCase() && (!match[2] || adoGuid(match[2])), 'Only configured-project teams and members can be read at collection scope.');
@@ -56,10 +62,10 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
     requireValue(url.href.startsWith(scopedBase) && !decoded.includes('..') && !url.username && !url.password, 'ADO route escapes the configured project.');
     return url.href;
   }
-  async function request(route, {method = 'GET', body, patch = false, raw = false, binary = false, contentType, beforeDispatch, projectLookup = false, teamLookup = false} = {}) {
-    requireValue(!(projectLookup || teamLookup) || method === 'GET', 'Project identity and team lookup are read-only.');
+  async function request(route, {method = 'GET', body, patch = false, raw = false, binary = false, contentType, beforeDispatch, projectLookup = false, teamLookup = false, commentPermissionLookup = false} = {}) {
+    requireValue(!(projectLookup || teamLookup || commentPermissionLookup) || method === 'GET', 'Project identity and team lookup are read-only.');
     requireValue(!raw || Buffer.isBuffer(body) && contentType === 'application/octet-stream', 'Raw ADO bodies require bounded attachment bytes.');
-    const url = destination(route, projectLookup, teamLookup), serialized = body === undefined ? undefined : raw ? body : JSON.stringify(body);
+    const url = destination(route, projectLookup, teamLookup, commentPermissionLookup), serialized = body === undefined ? undefined : raw ? body : JSON.stringify(body);
     requireValue(serialized === undefined || Buffer.byteLength(serialized) <= (raw ? config.bugs?.maxAttachmentBytes ?? 2 * 1024 * 1024 : config.maxResponseBytes), 'ADO request exceeds configured bound.');
     let credential; try { credential = await resolveCredential(); } catch { throw new AdoError('credential-unresolved'); }
     requireValue(typeof credential === 'string' && credential.length > 0 && !/[\r\n]/.test(credential), 'ADO credential reference is unresolved.');
@@ -87,6 +93,37 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
     } finally { clearTimeout(timer); if (response?.body && !response.bodyUsed) await response.body.cancel().catch(() => {}); }
   }
   async function read(route) { return (await request(route)).data; }
+  // Discover the documented area-path permission from native CSS metadata rather
+  // than assuming a bit or inferring authority from a role or authorship.
+  async function commentEditPermission(area) {
+    const project = await projectIdentity(), names = typeof area === 'string' ? area.split('\\') : [];
+    requireValue(names.length > 0 && names.length <= 15 && names[0].toLowerCase() === project.name.toLowerCase() &&
+      names.every(n => n.length > 0 && n.length <= 255 && !/[\/\\?#\x00-\x1f]/.test(n) && !n.includes('..')), 'Invalid comment area path.');
+    const ns = (await request('securitynamespaces/' + commentNamespace + '?api-version=7.1', {commentPermissionLookup:true})).data;
+    const definitions = ns.value ?? (Array.isArray(ns) ? ns : []);
+    requireValue(Array.isArray(definitions) && definitions.length === 1 && definitions[0].namespaceId?.toLowerCase() === commentNamespace &&
+      definitions[0].name === 'CSS' && Array.isArray(definitions[0].actions), 'Comment permission namespace unavailable.');
+    const actions = definitions[0].actions, matches = actions.filter(a => a.displayName === 'Edit work item comments in this node');
+    requireValue(matches.length === 1 && typeof matches[0].name === 'string' && matches[0].name && Number.isSafeInteger(matches[0].bit) &&
+      matches[0].bit > 0 && matches[0].bit <= 0x40000000 && (matches[0].bit & (matches[0].bit - 1)) === 0 &&
+      actions.filter(a => a.bit === matches[0].bit).length === 1, 'Comment permission action unavailable.');
+    const bit = matches[0].bit, ids = [];
+    for (let i = 0; i < names.length; i++) {
+      const route = 'wit/classificationnodes/Areas' + (i ? '/' + names.slice(1,i+1).map(encodeURIComponent).join('/') : '') + '?api-version=7.1';
+      const node = await read(route);
+      const expected = '\\' + names[0] + '\\Area' + (i ? '\\' + names.slice(1,i+1).join('\\') : '');
+      requireValue(adoGuid(node.identifier) && node.structureType === 'area' && node.name?.toLowerCase() === names[i].toLowerCase() &&
+        node.path?.toLowerCase() === expected.toLowerCase() && !ids.includes(node.identifier.toLowerCase()), 'Comment permission area identity unavailable.');
+      ids.push(node.identifier.toLowerCase());
+    }
+    const token = ids.map(id => 'vstfs:///Classification/Node/' + id).join(':');
+    const result = (await request('permissions/' + commentNamespace + '/' + bit + '?tokens=' + encodeURIComponent(token) +
+      '&alwaysAllowAdministrators=false&api-version=7.1',{commentPermissionLookup:true})).data;
+    const values = result.value ?? (Array.isArray(result) ? result : []);
+    requireValue(Array.isArray(values) && values.length === 1 && typeof values[0] === 'boolean' &&
+      (result.count === undefined || result.count === 1), 'Comment permission evaluation unavailable.');
+    return {allowed:values[0], action:matches[0].name, bit, scopeFingerprint:digest(token)};
+  }
   let identity;
   async function projectIdentity() {
     if (!identity) {
@@ -144,7 +181,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
         record({event: 'prepared', operation, requestFingerprint}); let data, identity;
         try {
           const result = await request(route, {method, body, patch, raw, contentType, beforeDispatch() {record({event: 'dispatching', operation, requestFingerprint, effect: 'uncertain'}); dispatched = true;}});
-          const key = {'create-run': 'runId', 'create-bug': 'workItemId', 'create-case': 'workItemId', 'upload-attachment': 'attachmentId', 'create-pull-request': 'pullRequestId', 'create-comment': 'commentId'}[operation], value = key === 'pullRequestId' ? result.data.pullRequestId : key === 'commentId' ? result.data.id ?? result.data.commentId : result.data.id;
+          const key = {'create-run': 'runId', 'create-bug': 'workItemId', 'create-case': 'workItemId', 'upload-attachment': 'attachmentId', 'create-pull-request': 'pullRequestId', 'create-comment': 'commentId', 'edit-comment': 'commentId'}[operation], value = key === 'pullRequestId' ? result.data.pullRequestId : key === 'commentId' ? result.data.id ?? result.data.commentId : result.data.id;
           identity = key && ((Number.isSafeInteger(value) && value > 0) || adoGuid(value)) ? {[key]: value} : undefined;
           record({event: 'acknowledged', operation, requestFingerprint, effect: 'confirmed', ...(identity ? {identity} : {})});
           data = result.data;
@@ -183,7 +220,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
     const key = digest(JSON.stringify({organization: config.organizationUrl, project: project.id.toLowerCase(), kind, scope}));
     return {key, file: consumerPath(roots, `.harness/state/ado-delivery/${key}.json`)};
   }
-  return Object.freeze({configuration: config, read, list, delivery, projectIdentity, requireWorkItemProject,
+  return Object.freeze({configuration: config, read, list, delivery, projectIdentity, requireWorkItemProject, commentEditPermission,
     async identity({fresh = false} = {}) {
       if (fresh) identity = undefined;
       const {data} = await request('connectionData?api-version=7.1-preview.1', {projectLookup: true});
