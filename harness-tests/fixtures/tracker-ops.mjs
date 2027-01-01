@@ -35,21 +35,24 @@ export function remote(state = {}, save = () => {}) {
     if (path.endsWith('/teams')) return json({value:[{id:guid,name:'Core',projectId:guid}]});
     if (path.endsWith('/members')) return json({value:[{identity:{id:guid,displayName:'Tester',uniqueName:'tester',isContainer:false}}]});
     if (path === 'projects/Demo' || path === 'projects/' + guid) return json({id:guid,name:'Demo'});
+    const adoActions = state.adoActions ?? [
+      {name:'WORK_ITEM_WRITE',displayName:'Edit work items in this node',bit:16},
+      {name:'WORK_ITEM_SAVE_COMMENT',displayName:'Edit work item comments in this node',bit:1024}];
     if (path === 'securitynamespaces/' + css) {
-      return json({count:1,value:[{namespaceId:css,name:'CSS',actions:state.adoActions ?? [
-        {name:'WORK_ITEM_WRITE',displayName:'Edit work items in this node',bit:16},
-        {name:'WORK_ITEM_SAVE_COMMENT',displayName:'Edit work item comments in this node',bit:1024}]}]});
+      return json({count:1,value:[{namespaceId:css,name:'CSS',actions:adoActions}]});
     }
     if (path.startsWith('wit/classificationnodes/Areas')) {
       const child = path.endsWith('/Core');
       return json({identifier:child ? areaChild : areaRoot,name:child ? 'Core' : 'Demo',
         path:child ? '\\Demo\\Area\\Core' : '\\Demo\\Area',structureType:'area'});
     }
-    if (path === 'permissions/' + css + '/1024') {
-      const correct = url.searchParams.get('tokens') === 'vstfs:///Classification/Node/' + areaRoot + ':vstfs:///Classification/Node/' + areaChild &&
+    if (path.startsWith('permissions/' + css + '/')) {
+      const matches = adoActions.filter(a => a.name === 'WORK_ITEM_SAVE_COMMENT');
+      const correct = matches.length === 1 && path === 'permissions/' + css + '/' + matches[0].bit &&
+        url.searchParams.get('tokens') === 'vstfs:///Classification/Node/' + areaRoot + ':vstfs:///Classification/Node/' + areaChild &&
         url.searchParams.get('alwaysAllowAdministrators') === 'false';
-      if (!correct) throw Error('wrong native permission token');
-      return json(state.adoPermissionResult ?? {count:1,value:[state.denied !== 'WORK_ITEM_SAVE_COMMENT']});
+      if (!correct) throw Error('wrong native action or permission token');
+      return json(state.adoPermissionResult ?? {count:1,value:[state.onAdoPermission?.() ?? (state.denied !== 'WORK_ITEM_SAVE_COMMENT')]});
     }
     if (path === 'mypermissions') {
       const name = url.searchParams.get('permissions');

@@ -61,7 +61,8 @@ uses native case-to-issue links. Local cases stay local.
 
 Guarded own-comment editing requires the authenticated author, explicit native
 permission and exact reviewed body, identity, revision and metadata. Jira uses
-`EDIT_OWN_COMMENTS`; Azure discovers the native CSS comment-edit action and
+`EDIT_OWN_COMMENTS`; Azure discovers the non-localized native CSS action
+`WORK_ITEM_SAVE_COMMENT` and its current bit, then
 evaluates the caller on the item's full area-path token without an administrator
 override. Unavailable or ambiguous metadata, denied permission, protected
 comments and unsupported rich content are held. Neither native comment update

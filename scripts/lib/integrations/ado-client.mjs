@@ -93,8 +93,8 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
     } finally { clearTimeout(timer); if (response?.body && !response.bodyUsed) await response.body.cancel().catch(() => {}); }
   }
   async function read(route) { return (await request(route)).data; }
-  // Discover the documented area-path permission from native CSS metadata rather
-  // than assuming a bit or inferring authority from a role or authorship.
+  // Discover the documented non-localized CSS action and its current native bit;
+  // display labels are localized and cannot establish permission identity.
   async function commentEditPermission(area) {
     const project = await projectIdentity(), names = typeof area === 'string' ? area.split('\\') : [];
     requireValue(names.length > 0 && names.length <= 15 && names[0].toLowerCase() === project.name.toLowerCase() &&
@@ -103,8 +103,9 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
     const definitions = ns.value ?? (Array.isArray(ns) ? ns : []);
     requireValue(Array.isArray(definitions) && definitions.length === 1 && definitions[0].namespaceId?.toLowerCase() === commentNamespace &&
       definitions[0].name === 'CSS' && Array.isArray(definitions[0].actions), 'Comment permission namespace unavailable.');
-    const actions = definitions[0].actions, matches = actions.filter(a => a.displayName === 'Edit work item comments in this node');
-    requireValue(matches.length === 1 && typeof matches[0].name === 'string' && matches[0].name && Number.isSafeInteger(matches[0].bit) &&
+    const actions = definitions[0].actions, matches = actions.filter(a => a.name === 'WORK_ITEM_SAVE_COMMENT');
+    requireValue(matches.length === 1 && (matches[0].namespaceId === undefined || matches[0].namespaceId?.toLowerCase() === commentNamespace) &&
+      Number.isSafeInteger(matches[0].bit) &&
       matches[0].bit > 0 && matches[0].bit <= 0x40000000 && (matches[0].bit & (matches[0].bit - 1)) === 0 &&
       actions.filter(a => a.bit === matches[0].bit).length === 1, 'Comment permission action unavailable.');
     const bit = matches[0].bit, ids = [];

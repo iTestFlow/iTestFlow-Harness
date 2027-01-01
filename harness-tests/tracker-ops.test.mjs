@@ -676,6 +676,43 @@ test('SC-D native permission: Jira requires EDIT_OWN_COMMENTS, Azure discovers e
   assert.equal(unavailable.writes.length,0);
 });
 
+test('Azure comment edit discovery uses the native action identity, not the localized label',async t => {
+  const native = 'WORK_ITEM_SAVE_COMMENT', english = 'Edit work item comments in this node';
+  for (const [label,actions,eligible] of [
+    ['English',[{name:native,displayName:english,bit:1024}],true],
+    ['localized',[{name:native,displayName:'Modifier les commentaires',bit:2048}],true],
+    ['wrong native identity',[{name:'WORK_ITEM_WRITE',displayName:english,bit:1024}],false],
+    ['absent action',[],false],
+    ['ambiguous identity',[{name:native,displayName:english,bit:1024},{name:native,displayName:'Modifier les commentaires',bit:2048}],false],
+    ['conflicting native bit',[{name:native,displayName:english,bit:1024},{name:'WORK_ITEM_WRITE',displayName:'Edit work items',bit:1024}],false],
+    ['conflicting namespace',[{name:native,displayName:english,namespaceId:guid,bit:1024}],false]
+  ]) {
+    const {run,writes,calls} = setup(t,'ado',{adoActions:actions});
+    const preview = await run('edit-comment',adoInput);
+    assert.equal(preview.mode,eligible ? 'dry-run' : 'blocked',label);
+    if (!eligible) {
+      assert.deepEqual(preview.rows[0].problems,['native-comment-edit-permission-unavailable'],label);
+      assert.equal(preview.fingerprint,null,label);
+      assert.equal(calls.filter(c => c.path.startsWith('permissions/')).length,0,label);
+    }
+    assert.equal(writes.length,0,label);
+    if (eligible) {
+      assert.ok(calls.some(c => c.path.endsWith('/' + actions[0].bit) && c.path.startsWith('permissions/')),label);
+      assert.equal((await run('edit-comment',adoInput,preview.fingerprint)).mode,'verified',label);
+      assert.equal(writes.length,1,label);
+    }
+  }
+  // Deny at the final pre-dispatch check, after the two execution preparations.
+  const revoked = setup(t,'ado');
+  const preview = await revoked.run('edit-comment',adoInput);
+  let checks = 0;
+  revoked.state.onAdoPermission = () => ++checks < 3;
+  const result = await revoked.run('edit-comment',adoInput,preview.fingerprint);
+  assert.equal(checks,3);
+  assert.notEqual(result.mode,'verified');
+  assert.equal(revoked.writes.length,0);
+});
+
 test('SC-E missing, malformed or mismatched approval never writes, and the right approval still works',async t => {
   const {run,writes,roots,fetchImpl,state} = setup(t,'jira');
   const preview = await run('edit-comment',editInput);
