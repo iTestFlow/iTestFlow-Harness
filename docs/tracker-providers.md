@@ -89,6 +89,39 @@ Azure field and link recovery requires the next revision, matching actor,
 approved delta and current readback. Without attributable evidence a dispatch remains uncertain even
 if matching content exists. Keep receipts through upgrades and rollback.
 
+### Task management
+
+Use [task rows and examples](../.agents/skills/tracker-ops/references/tasks.md)
+with `tracker-ops task` for native creation and changes, including externally
+created tasks. The user's purpose is sufficient. No testing label, keyword,
+activity, origin or prior receipt is required. Use `link` with
+`kind: "task-requirement"` for separate related links to requirements.
+Use `parent` for hierarchy only. Existing parents cannot be replaced or removed.
+
+- Azure checks Task Category, Requirement Category for parents, the native
+  reverse hierarchy link, team identities and the exact validate-only document.
+  Updates include a revision test. Supply the team's confirmed `azureUnit`
+  with estimates. [Scheduling doubles](https://learn.microsoft.com/en-us/azure/devops/boards/queries/query-numeric)
+  do not enforce units. Use hours or days in the matching convention. Minutes
+  can convert to hours. No conversion between hours and workdays is inferred.
+- Jira checks [native create, edit or transition metadata](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/),
+  permissions and assignability. Select a discovered sub-task ID and a level-zero
+  parent. A standard task can be standalone or have a level-one parent. Level
+  zero alone cannot distinguish a task from a story. For standard tasks only,
+  verify the optional `jira.issueTypes.task` numeric ID string in the existing
+  mappings with the project owner. Missing or conflicting mappings block those
+  changes. A clearly conflicting native type name vetoes the reviewed mapping; names never establish the role. Jira estimates require writable native
+  time tracking and work permission. Use hours or minutes resolving to whole
+  minutes. Verification checks seconds. Unsupported fields or units block approval.
+
+Each distinct row binds its native type, parent, values and estimates. Repeat
+parent IDs for siblings. A single approval covers the batch. Keep the original
+input and approval for recovery. Acknowledged creates use their native IDs for
+readback. Lost creation acknowledgements remain uncertain even if a title matches.
+Only verified siblings with attributable parent changes can advance the batch.
+Unexplained changes require a new review of remaining rows. No remote rollback,
+worklog editing, completed-work changes or automatic completion occurs.
+
 Specialists can call `trackerOps`, `readSelected` and the field and relationship
 helpers in `scripts/lib/integrations/` directly. Selected evidence can be passed
 through without activating another skill. Retest, review publication, native case

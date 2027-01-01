@@ -3,6 +3,46 @@ import {adoTestCaseType} from './ado-source.mjs';
 import {revisionTest} from './item-workflow.mjs';
 import {check, jira, numeric, readSelected, related} from './tracker-read.mjs';
 import {defect, fieldPlan, permission} from './tracker-fields.mjs';
+import {bugWorkItemType} from './bug-fields.mjs';
+import {reviewedText} from './existing-item.mjs';
+
+export async function taskTypeFor(client,row,current,project) {
+  const existing = current?.item.target;
+  const id = row.type ?? existing?.typeId;
+  check(row.type !== null && (!existing || id === existing.typeId),'task-type-mismatch');
+  if (!jira(client)) {
+    const category = await client.read('wit/workitemtypecategories/Microsoft.TaskCategory?api-version=7.1');
+    check(category.referenceName === 'Microsoft.TaskCategory' && Array.isArray(category.workItemTypes) &&
+      category.workItemTypes.length <= 100,'task-category-unavailable');
+    const types = category.workItemTypes.filter(t => t.name === id);
+    check(types.length === 1 && !types[0].isDisabled && !/[\\/?#]/.test(id) &&
+      id !== await bugWorkItemType(client.read,client.configuration.bugs ?? {}) && !(await adoTestCaseType(client))(id),
+    'select-native-task-category');
+    return {id:reviewedText(id,150),level:0};
+  }
+  check(typeof id === 'string' && numeric(id),'select-native-type-id');
+  let type = current?.fields.issuetype;
+  if (!type) {
+    const types = await client.list('issue/createmeta/' + project.key + '/issuetypes',{itemsKey:'issueTypes',maxItems:200});
+    type = types.find(t => t.id === id);
+    check(type,'type-not-creatable');
+  }
+  if (type.hierarchyLevel === undefined) {
+    const detail = await client.read('issuetype/' + id);
+    check(detail.id === id && detail.name === type.name && detail.subtask === type.subtask,'type-changed');
+    type = detail;
+  }
+  const {issueTypes = {},testManagement} = client.configuration;
+  // Native level zero is shared. A reviewed mapping cannot override a clear
+  // conflicting native role; names only veto a mapping, never establish one.
+  const name = reviewedText(type.name,150);
+  const excluded = /^(?:story|user[ -]?story|pbi|product[ -]?backlog[ -]?item|requirement|epic|feature|bug|defect|case|test(?:[- ]?(?:case|plan|set|execution|precondition))?|precondition)$/i;
+  check(type.id === id && !excluded.test(name.trim()) && ![name,id].includes(issueTypes.bug ?? 'Bug') &&
+    ![issueTypes.requirement,testManagement?.testIssueTypeId].includes(id) &&
+    (type.subtask === true && type.hierarchyLevel === -1 && id !== issueTypes.task ||
+    type.subtask === false && type.hierarchyLevel === 0 && id === issueTypes.task),'unsupported-or-unmapped-task-type');
+  return {id,name,level:type.hierarchyLevel};
+}
 
 export async function requirement(client,current,selection) {
   const {target} = current.item;
@@ -78,7 +118,8 @@ export async function linkPlan(client,current,input,management) {
       caseRevision = test.fingerprint;
       check(test.nativeId === String(target.id),'case-identity-mismatch');
     } else check((await adoTestCaseType(client))(target.type),'native-case-required');
-  } else check(await defect(client,current),'configured-defects-only');
+  } else if (input.kind === 'task-requirement') await taskTypeFor(client,{},current,current.project);
+  else check(await defect(client,current),'configured-defects-only');
   if (input.kind === 'related-defects') check(await defect(client,to),'expected-defect');
   else await requirement(client,to,input.requirementType);
   await permission(client,target.key,'LINK_ISSUES');

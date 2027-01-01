@@ -10,6 +10,7 @@ import {defect, fieldPlan, matches, permission, trackerFields} from './tracker-f
 import {confirmComment,editPreview,transitionPlan,verifyEdit,verifyTransition} from './tracker-workflow.mjs';
 import {testingPlan,linkPlan,zephyrLink,verifyLink} from './tracker-links.mjs';
 import {deliverTracker} from './tracker-delivery.mjs';
+import {taskBatch,prepareTask,verifyTask} from './tracker-tasks.mjs';
 
 async function commentPlan(client, current, input) {
   const {target} = current.item, adapter = comments(client,target);
@@ -160,10 +161,18 @@ export async function trackerOps(roots, verb, raw, options = {}) {
     if (verb === 'fields') return trackerFields(client,input);
     return trackerCases(roots,client,input,options);
   }
-  check(Object.hasOwn(schemas,verb),'unsupported-operation');
-  keys(input,['items','requestId',...schemas[verb]],'tracker operation');
+  check(verb === 'task' || Object.hasOwn(schemas,verb),'unsupported-operation');
+  if (verb !== 'task') keys(input,['items','requestId',...schemas[verb]],'tracker operation');
   check(input.requestId === undefined || typeof input.requestId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(input.requestId));
   const project = await client.projectIdentity();
+  const binding = {provider:trackerProvider(client),site:client.configuration.siteUrl ?? client.configuration.organizationUrl,
+    projectId:project.id};
+  if (verb === 'task') {
+    const batch = taskBatch(client,project,input);
+    return deliverTracker(roots,client,{binding,input:batch,execute,approval,inventory,
+      prepare:(key,dispatch,plan,row) => prepareTask(client,batch,key,binding,dispatch,plan,row),
+      verify:(plan,id,uncertain) => verifyTask(client,plan,id,uncertain,proveAzureEffect)});
+  }
   let management;
   if (verb === 'update' || verb === 'transition' && input.fields !== undefined)
     check(input.fields && typeof input.fields === 'object' && !Array.isArray(input.fields),'invalid-fields');
@@ -171,7 +180,7 @@ export async function trackerOps(roots, verb, raw, options = {}) {
   if (input.requirementType !== undefined) check(jira(client) && input.kind !== 'related-defects' &&
     typeof input.requirementType === 'string' && /^[1-9]\d{0,19}$/.test(input.requirementType),'invalid-requirement-type');
   if (verb === 'link') {
-    check(['case-requirement','bug-requirement','related-defects'].includes(input.kind),'invalid-testing-relation');
+    check(['case-requirement','bug-requirement','task-requirement','related-defects'].includes(input.kind),'invalid-testing-relation');
     input.to = selectedKey(client,input.to,project);
     check(input.linkType === undefined || jira(client) && typeof input.linkType === 'string' && /^[1-9]\d{0,19}$/.test(input.linkType));
     if (jira(client) && input.kind === 'case-requirement') management = selectedTestManagement(roots,client,options);
@@ -183,8 +192,6 @@ export async function trackerOps(roots, verb, raw, options = {}) {
     return id;
   });
   unique(items,'native IDs');
-  const binding = {provider:trackerProvider(client),site:client.configuration.siteUrl ?? client.configuration.organizationUrl,
-    projectId:project.id};
   const batch = {...input,verb,items};
   return deliverTracker(roots,zephyr ? management : client,{binding,input:batch,execute,approval,inventory,
     prepare:(key,dispatch) => prepare(client,batch,key,management,binding,dispatch),verify:(plan,id,uncertain) => verify(client,plan,id,batch,management,uncertain)});

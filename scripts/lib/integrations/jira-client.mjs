@@ -168,6 +168,8 @@ export function createJiraClient({configuration, roots, resolveEmail, resolveCre
     return createDelivery({roots, provider: 'Jira', kind, execute, sourceFingerprint, base, destination,
       send: (route, options) => request(route, {...options, execute: true}), isRemoteError: error => error instanceof JiraError,
       identityFor(operation, data) {
+        if (operation === 'create-task' && jiraIssueKey(data?.key) && numericId(data.id))
+          return {issueKey:data.key,workItemId:String(data.id)};
         const key = {'create-bug': 'issueKey', 'create-case': 'testKey', 'create-comment': 'commentId', 'edit-comment': 'commentId', 'upload-attachment': 'attachmentId'}[operation];
         const value = key === 'issueKey' || key === 'testKey' ? data?.key : key === 'attachmentId' && Array.isArray(data) && data.length === 1 ? data[0]?.id : data?.id;
         return key && externalIdentity(value) ? {[key]: String(value)} : undefined;

@@ -11,7 +11,8 @@ import {check, fieldNames, jira, list, readSelected, selectedKey} from './tracke
 
 export async function permission(client, key, name) {
   if (!jira(client)) return;
-  const result = await client.read(`mypermissions?issueKey=${selectedKey(client,key)}&permissions=${name}`);
+  const scope = key === undefined ? 'projectKey=' + client.configuration.project : 'issueKey=' + selectedKey(client,key);
+  const result = await client.read('mypermissions?' + scope + '&permissions=' + name);
   check(result.permissions?.[name]?.havePermission === true, 'permission-denied');
 }
 
@@ -31,7 +32,7 @@ export function jiraFields(metadata) {
   }));
 }
 
-async function metadata(client, current, selected) {
+export async function metadata(client, current, selected) {
   const {key, type} = current.item.target;
   if (jira(client)) return jiraFields((await client.read(`issue/${key}/editmeta`)).fields);
   check(!/[\/\\?#]/.test(type));
@@ -73,8 +74,15 @@ const restricted = /verdict|resolution|resolved|closed|retest|test.?result|autom
 const adoStandard = ['System.Title','System.Description','System.Tags','System.AssignedTo','Microsoft.VSTS.TCM.ReproSteps',
   'Microsoft.VSTS.Common.Priority','Microsoft.VSTS.Common.Severity','Microsoft.VSTS.TCM.SystemInfo','Microsoft.VSTS.Build.FoundIn'];
 const jiraStandard = ['summary','description','environment','priority','labels','assignee'];
-function supported(client, field) {
+function supported(client, field, task = false) {
   const id = field.fieldId, map = client.configuration.bugs?.fieldMap ?? {};
+  if (task) {
+    if (jira(client) && id === 'resolution') return !!task.transition && field.schema?.type === 'resolution';
+    if (['Microsoft.VSTS.Common.Activity','Microsoft.VSTS.CMMI.TaskType',
+      'Microsoft.VSTS.Scheduling.OriginalEstimate','Microsoft.VSTS.Scheduling.RemainingWork'].includes(id)) return true;
+    if (/actual.?((work|effort)|hours|time)|time.?spent|work.?log|completed.?work|estimate|remaining.?work|time.?tracking/i.test(id + ' ' + field.name)
+      || ['environment','Microsoft.VSTS.TCM.ReproSteps','Microsoft.VSTS.Common.Severity','Microsoft.VSTS.TCM.SystemInfo','Microsoft.VSTS.Build.FoundIn'].includes(id)) return false;
+  }
   if (restricted.test(id + ' ' + field.name) || [map.fix,map.resolution].includes(id)) return false;
   return jira(client) ? jiraStandard.includes(id) || /^customfield_[1-9]\d*$/.test(id) && !['user','resolution','securitylevel','project','issuetype'].includes(field.schema?.items ?? field.schema?.type)
     : adoStandard.includes(id) || /^Custom\./.test(id) && !field.isIdentity && !/identity|history/i.test(field.type);
@@ -88,13 +96,15 @@ function option(value) {
   const id = value.id === undefined ? null : adoGuid(value.id) ? value.id : reviewedText(String(value.id),200);
   return {id, label:label ? reviewedText(String(label)) : null};
 }
-export function describe(client, field) {
+export function describe(client, field, task = false) {
   const id = reviewedText(field.fieldId,200);
   if (/password|secret|token|credential|cookie|apikey/i.test(id + field.name))
     return {id, supported:false, withheld:true};
   const values = field.allowedValues ?? [];
+  const time = task && id === 'timetracking' && field.schema?.type === 'timetracking' && field.schema.system === id;
   return {id, name:reviewedText(field.name), type:field.type ?? field.schema?.type ?? 'unknown', required:field.required === true,
-    readOnly:!field.operations.includes('set'), supported:supported(client,field), identity:field.isIdentity || field.schema?.type === 'user',
+    readOnly:!(field.operations.includes('set') || time && field.operations.includes('edit')),
+    supported:!!time || supported(client,field,task), identity:field.isIdentity || field.schema?.type === 'user',
     ...(field.defaultValue !== undefined ? {default:option(field.defaultValue)} : {hasDefault:!!field.hasDefaultValue}),
     ...(field.allowedValues ? {choices:values.slice(0, 30).map(option), more:values.length > 30} : {})};
 }
@@ -145,7 +155,8 @@ async function assignment(client, key, value) {
   }
   await permission(client,key,'ASSIGN_ISSUES');
   check(typeof value === 'string' && /^[\w.:-]{1,200}$/.test(value), 'select-native-assignee');
-  const people = await client.read(`user/assignable/search?issueKey=${key}&accountId=${encodeURIComponent(value)}&startAt=0&maxResults=2`);
+  const scope = key === undefined ? 'project=' + client.configuration.project : 'issueKey=' + key;
+  const people = await client.read('user/assignable/search?' + scope + '&accountId=' + encodeURIComponent(value) + '&startAt=0&maxResults=2');
   check(Array.isArray(people) && people.length === 1 && people[0].accountId === value && people[0].active === true, 'invalid-assignee');
   return {accountId:value};
 }
@@ -156,12 +167,12 @@ export function reviewedValue(value) {
   return value;
 }
 
-export async function fieldPlan(client, current, values, {transition} = {}) {
+export async function fieldPlan(client, current, values, {transition,task} = {}) {
   const {item, fields:existing} = current, {key} = item.target, j = jira(client);
   const names = fieldNames(client,Object.keys(nativeFieldValues(values)));
-  if (!transition) await permission(client,key,'EDIT_ISSUES');
-  const specs = transition?.fields ?? await metadata(client,current,names);
-  const missing = specs.filter(s => s.required && !s.readOnly && !Object.hasOwn(existing,s.fieldId) && !names.includes(s.fieldId)).map(s => s.fieldId);
+  if (!transition && !task?.creating) await permission(client,key,'EDIT_ISSUES');
+  const specs = task?.specs ?? transition?.fields ?? await metadata(client,current,names);
+  const missing = task?.creating ? [] : specs.filter(s => s.required && !s.readOnly && !Object.hasOwn(existing,s.fieldId) && !names.includes(s.fieldId)).map(s => s.fieldId);
   if (missing.length) {
     const extra = await readSelected(client,key,missing);
     check(extra.item.revision === item.revision && extra.item.target.id === item.target.id, 'stale-required-fields');
@@ -170,7 +181,7 @@ export async function fieldPlan(client, current, values, {transition} = {}) {
   const changes = {}, before = {}, problems = [], types = [];
   for (const id of names) {
     const spec = specs.find(f => f.fieldId === id);
-    if (!spec || !supported(client,spec) || !spec.operations.includes('set')) {
+    if (!spec || !supported(client,spec,task) || !spec.operations.includes('set')) {
       problems.push({field:id, code:'restricted-or-unavailable'}); continue;
     }
     const old = existing[id] ?? null;
@@ -184,7 +195,7 @@ export async function fieldPlan(client, current, values, {transition} = {}) {
       // Native option URLs and user profile properties are not approval content.
       before[id] = j && old && typeof old === 'object' && old.type !== 'doc' ? option(old) : reviewedValue(old);
       if (['summary','System.Title'].includes(id)) check(typeof value === 'string' && value.trim(), 'title-required');
-      if (typeof old === 'string' || old?.type === 'doc') check(!/pom-harness|itestflow|verdict|<img\b|<a\b|mediaSingle|"type":"(?:media|mention)"/i.test(JSON.stringify(old)), 'preserve-existing-evidence');
+      if (!task && (typeof old === 'string' || old?.type === 'doc')) check(!/pom-harness|itestflow|verdict|<img\b|<a\b|mediaSingle|"type":"(?:media|mention)"/i.test(JSON.stringify(old)), 'preserve-existing-evidence');
       if (id === 'labels' || id === 'System.Tags') {
         const tags = list(value,30);
         check(tags.every(tag => typeof tag === 'string' && (j ? /^[\w.-]{1,100}$/.test(tag) : tag.trim() === tag && /^[^;\r\n]{1,100}$/.test(tag))), 'invalid-testing-tag');
@@ -198,21 +209,23 @@ export async function fieldPlan(client, current, values, {transition} = {}) {
     }
     if (!j && (value === null ? spec.required : !validFieldType(spec,value) || spec.allowedValues?.length && !allowedFieldValue(spec,value)))
       problems.push({field:id, code:'invalid-type-or-choice'});
-    if (j && value !== null && ['option','priority'].includes(spec.schema?.type) &&
+    if (j && value !== null && ['option','priority','resolution'].includes(spec.schema?.type) &&
         (!Array.isArray(spec.allowedValues) || !spec.allowedValues.length || Object.keys(value).some(k => k !== 'id')))
       problems.push({field:id,code:'select-native-choice-id'});
     changes[id] = value;
     types.push({fieldId:id,type:spec.type ?? spec.schema?.type ?? 'unknown'});
   }
   if (!j) for (const spec of specs) {
-    if (spec.required && !spec.readOnly && !Object.hasOwn(changes,spec.fieldId) && existing[spec.fieldId] == null)
+    if (spec.required && !spec.readOnly && !Object.hasOwn(changes,spec.fieldId) && existing[spec.fieldId] == null &&
+      !(task?.creating && (spec.defaultValue != null || ['System.State','System.Reason','System.AreaPath','System.IterationPath'].includes(spec.fieldId))))
       problems.push({field:spec.fieldId,code:'required'});
   }
   if (j) {
-    try {validateNativeFields(specs, changes, {existing,creating:false});}
+    try {validateNativeFields(specs, changes, {existing,creating:!!task?.creating});}
     catch (error) {if (!error.fieldProblems) throw error; problems.push(...error.fieldProblems);}
   }
-  if (problems.length) return {problems, choices:specs.filter(s => problems.some(p => p.field === s.fieldId)).map(s => describe(client,s))};
+  if (problems.length) return {problems, choices:specs.filter(s => problems.some(p => p.field === s.fieldId)).map(s => describe(client,s,task))};
+  if (task) return {before,after:changes,types};
   const request = j ? {operation:'update-item', method:'PUT', route:'issue/' + key, body:{fields:changes}} : adoPatch(item,changes);
   if (j && changes.labels && specs.find(s => s.fieldId === 'labels').operations.includes('add')) {
     const {labels,...fields} = changes;
