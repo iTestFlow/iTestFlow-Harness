@@ -171,6 +171,15 @@ surviving versions are unchanged; upstream notices remain with the packages.
 The disposable MySQL proof pins public authentication material obtained directly
 from its own container, not the network; the runtime's TLS defaults are unchanged.
 
+Issue #245 consumes the official Allure 3.34.1 npm distribution and compatible
+patched reporting dependencies. The example inventory lists their precise
+versions and integrity values, including the newly required PSF-2.0 declaration
+for argparse 3.0.5. Allure report assets are not part of the Harness runtime;
+Awesome's official static archive carries DOMPurify 3.5.0 and markdown-it 15.0.3
+notices. The bundled browser modules are not modified by the Harness. Existing
+separately owned project dependencies and historical reports remain consumer
+property.
+
 Before publication: recheck any new third-party source, retain required notices,
 inspect the archive, resolve outstanding security remediation, and obtain explicit
 publication authorization. The root package remains private; releases attach the validated

@@ -106,7 +106,7 @@ function installedAssessment(t){
   put(base,dep+'/package.json',JSON.stringify({name:'synthetic-runtime',version}));put(base,dep+'/index.js','throw Error("never execute")');
  }
  const check=(options={})=>runCheck({projectRoot:root,packageRoot:installed,...options});
- for(const [dep,version] of Object.entries({allure:'3.19.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'})){
+ for(const [dep,version] of Object.entries({allure:'3.34.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'})){
   manifest.devDependencies[dep]=version;lock.packages['node_modules/'+dep]={version};
   put(root,'node_modules/'+dep+'/package.json',JSON.stringify({name:dep,version}));
  }

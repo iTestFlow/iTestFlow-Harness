@@ -58,7 +58,7 @@ async function completed(t, {businessValue = 'row-1', duration = 10, assertionCo
     const nativeHtml = `Content-Security-Policy d("data/attachments/a.json","${Buffer.from(json).toString('base64')}"); d("data/attachments/b.html","${Buffer.from(html).toString('base64')}"); d("data/test-results/case.json","${Buffer.from(JSON.stringify(converted)).toString('base64')}");`;
     put(root, `${directory}/index.html`, nativeHtml);
     const artifact = (path, text) => ({path, bytes: Buffer.byteLength(text), sha256: digest(text)});
-    put(root, `${directory}/generation.json`, {status: 'GENERATED', generator: 'allure', commandline: '3.19.1', reporter: '3.13.0', tests: 1,
+    put(root, `${directory}/generation.json`, {status: 'GENERATED', generator: 'allure', commandline: '3.34.1', reporter: '3.13.0', tests: 1,
       configuration: digest(readFileSync(join(f.roots.packageRoot, 'scripts/lib/reporting/allurerc.json'))), verification: {id: invocation, revision: candidate.revision, status: 'PASS'},
       artifact: artifact(`${directory}/index.html`, nativeHtml)});
     await transaction(f.roots, source.id, (state, save) => {state.runs.push({id: invocation, revision: candidate.revision, gate: 'case-assertions', status: 'PASS', receipt: {path: `${recordPath}/execution.json`, fingerprint: fingerprint(native)}, reporting: {status: 'CAPTURED', directory}}); save(state);});

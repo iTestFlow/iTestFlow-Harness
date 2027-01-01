@@ -16,7 +16,7 @@ import {integrity} from './archive.mjs';
 import {GENERATION_PLAYWRIGHT, resolveRunner} from './generation/runner-version.mjs';
 
 export const READY = 'ready', UNAVAILABLE = 'unavailable', WAITING = 'waiting for project data', OPTIONAL = 'not configured';
-const ALLURE = {allure: '3.19.1', 'allure-playwright': '3.13.0', 'allure-js-commons': '3.13.0'};
+const ALLURE = {allure: '3.34.1', 'allure-playwright': '3.13.0', 'allure-js-commons': '3.13.0'};
 // Type declarations follow the project's own @types/node; their versions never change runtime behaviour.
 const TYPES_ONLY = name => name.startsWith('@types/') || name === 'undici-types';
 export function runnerReadiness(projectRoot, lookup) {

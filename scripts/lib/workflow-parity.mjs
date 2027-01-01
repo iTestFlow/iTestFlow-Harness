@@ -97,7 +97,7 @@ export function checkWorkflowAllure(roots, verification, tests, generated) {
   requireThat(capture.status === 'CAPTURED' && capture.tests === tests.length && capture.nativeStatus === 'passed', 'Allure scope or native status changed.');
   same(allureInventory(consumerPath(roots, `${directory}/allure-results`)), capture.artifacts, 'Allure captured files changed.');
   same(reference, {sourceId: verification.sourceId, invocation: verification.id, revision: verification.revision, status: verification.status}, 'Allure verifier reference changed.');
-  requireThat(receipt.status === 'GENERATED' && receipt.generator === 'allure' && receipt.commandline === '3.19.1' && receipt.tests === tests.length && receipt.reporter === '3.13.0', 'Unsupported or incomplete Allure generation.');
+  requireThat(receipt.status === 'GENERATED' && receipt.generator === 'allure' && receipt.commandline === '3.34.1' && receipt.tests === tests.length && receipt.reporter === '3.13.0', 'Unsupported or incomplete Allure generation.');
   requireThat(receipt.configuration === digest(readFileSync(join(roots.packageRoot, 'scripts/lib/reporting/allurerc.json'))), 'Allure configuration changed.');
   same(receipt.verification, {id: verification.id, revision: verification.revision, status: verification.status}, 'Allure generation belongs to another verifier.');
   const html = receipt.nativeArtifact ? checkArtifact(roots, receipt.nativeArtifact, `${directory}/allure-report/index.html`).toString()

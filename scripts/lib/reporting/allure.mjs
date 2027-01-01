@@ -114,7 +114,7 @@ export async function generateAllure(inputRoots, directory, {configuration} = {}
       requireThat(verification.reporting?.directory === directory && verification.revision === reference.revision && verification.status === reference.status, 'Allure capture belongs to another verification.');
     }
     phase = 'DEPENDENCY';
-    const installation = installedAllure(roots, 'allure'); requireThat(installation.version === '3.19.1', 'Use the validated Allure Report 3.19.1.');
+    const installation = installedAllure(roots, 'allure'); requireThat(installation.version === '3.34.1', 'Use the validated Allure Report 3.34.1.');
     configuration = configuration === undefined ? fileURLToPath(new URL('./allurerc.json', import.meta.url)) : consumerPath(roots, configuration);
     if (run && verification) requireThat(run.id === verification.id, 'Allure report directory belongs to another invocation.');
     const receiptFile = consumerPath(roots, `${directory}/generation.json`);
@@ -163,7 +163,7 @@ export async function generateAllure(inputRoots, directory, {configuration} = {}
     }
     const reportFile = consumerPath(roots, `${directory}/index.html`);
     const html = readFileSync(reportFile, 'utf8'); requireThat(html.includes('<head>'), 'Allure generated no HTML report.');
-    // Allure 3.19.1's Awesome template embeds analytics without an opt-out.
+    // Allure 3.34.1's Awesome template embeds analytics without an opt-out.
     // Keep this local single-file artifact offline, including when opened directly.
     const csp = "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data:; img-src data: blob:; font-src data:; connect-src data: blob:; media-src data: blob:; frame-src data: blob:; base-uri 'self'; form-action 'none'";
     const bytes = Buffer.from(html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${csp}">`));

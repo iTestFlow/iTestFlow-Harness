@@ -48,7 +48,7 @@
     },
     {
       "scope": "Allure 3 reporting follow-up",
-      "status": "Project-authored integration; pinned Allure 3.19.1 consumed through its official CLI; no upstream implementation copied. Complete resolved example dependency graph recorded separately.",
+      "status": "Project-authored integration; pinned Allure 3.34.1 consumed through its official CLI; no upstream implementation copied. Complete resolved example dependency graph recorded separately.",
       "targetLicense": "MIT",
       "thirdPartyCodeCopied": false
     },
