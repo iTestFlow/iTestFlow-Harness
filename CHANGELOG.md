@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 6.1.0 — Centralized tracker operations and task management
+
+### Upgrade actions
+
+- **Required** To upgrade, follow [the update procedure](https://github.com/iTestFlow/iTestFlow-Harness/blob/v6.1.0/docs/getting-started.md#update-recover-and-roll-back): download the published `itestflow-harness-6.1.0.tgz` and matching checksum from the same release, verify SHA-256, preview setup with `--dry-run`, then review and apply it from your consumer project. Keep existing configuration, custom files, tracker approval and recovery receipts, and the verified prior archive. No mandatory new provider configuration or dependency changes for existing v6.0.0 consumers.
+- **Optional** #209/#239 To use the new [tracker operations](https://github.com/iTestFlow/iTestFlow-Harness/blob/v6.1.0/docs/tracker-providers.md#standalone-tracker-operations), refresh host skill discovery if needed (Claude Code: `/reload-skills` when the skill folder is new), and select the configured provider and project. Review native permissions, fields and identity choices for intended changes. For [tasks and estimates](https://github.com/iTestFlow/iTestFlow-Harness/blob/v6.1.0/docs/tracker-providers.md#task-management), verify the applicable Azure estimate units and, for Jira standard task writes, the native task type mapping where required. These choices do not affect unrelated workflows.
+
+### Changes
+
+- #209 Use one shared `tracker-ops` skill and `npx --no itestflow-harness tracker-ops` CLI for bounded Azure DevOps and Jira Cloud work-item, issue, case, field, relationship, history and discussion reads; supported defect updates, administrative transitions and testing links. Existing specialist workflows, automation progress and local cases/results remain independent. No unrestricted CRUD or deletes.
+- #209 Preview and approve independent comments and native mentions; guarded edits are limited to the authenticated author with native permission, immediate freshness checks and exact readback. Unsupported content, protected comments and uncertain permissions are held; providers without conditional writes offer best-effort concurrency protection, not atomicity.
+- #239 Create and update eligible native tasks and sub-tasks (including externally created items), assignments, priority, custom fields, supported status and explicit original/remaining estimates through the same entrypoint. Users determine task purpose; no testing-purpose classification. One reviewed batch can span selected eligible parents in the same destination, retaining separate verified IDs and durable receipts, with safe partial recovery and duplicate prevention. Native hierarchy, field and permission limits apply; no automatic estimation, arbitrary reparenting, worklog changes, destructive deletion or automatic completion.
+- #237 Improve Windows CI reliability: isolate synthetic process-inventory fixtures, retain strict screenshot count assertions with better sanitized diagnostics, and provide measured headroom for Windows-only consumer jobs and the installed test subprocess. Timeout progress remains failure evidence, not a pass. Historical intermittent causes remain documented; this does not claim every failure is eliminated.
+- #236 Lead the README with the complete testing lifecycle, streamline onboarding and retain AI setup and migration entrypoints.
+
+Azure DevOps and Jira operations were verified against offline native-contract fixtures and installed consumers, not live tenants. See [provider validation and native limits](https://github.com/iTestFlow/iTestFlow-Harness/blob/v6.1.0/docs/tracker-providers.md#validation-and-native-limits).
+
 ## 6.0.0 — iTestFlow Harness: safer automation and consumer migration
 
 ### Upgrade actions
