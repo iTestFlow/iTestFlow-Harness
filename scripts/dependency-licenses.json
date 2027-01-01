@@ -4,227 +4,283 @@
   "packages": [
     {
       "path": "node_modules/@allurereport/aql",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/aql/-/aql-3.19.1.tgz",
-      "integrity": "sha512-84KbT9EqoVmKx+ro19jK5h9PIZnFDgT4ydiSYgZb2YYCSSD+AZaoS/SI7K+Lrv6dELPoaCUscBpJjd0jABXGwg=="
+      "resolved": "https://registry.npmjs.org/@allurereport/aql/-/aql-3.34.1.tgz",
+      "integrity": "sha512-exphBhETIHmO2+azN3PMj4jfKBuv64onwYk7bgsY0hIZbSvpuD/ff0mTZ3u9DmdS/i50Uav+QM/peiRHKcPlBg=="
     },
     {
       "path": "node_modules/@allurereport/charts-api",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/charts-api/-/charts-api-3.19.1.tgz",
-      "integrity": "sha512-DGgYLBZZi2A5qx+fbmt9/WG21+64xu28ST9N3RKZCg8LURuiWySnAuaPePJ8bokFrgI6E97AkX3+++NXO7Kyyg=="
+      "resolved": "https://registry.npmjs.org/@allurereport/charts-api/-/charts-api-3.34.1.tgz",
+      "integrity": "sha512-nzLjOM4kzUhRh6EAX9il+Mdqa/JAlCDKEpdLEqMAsqEQUANn+kDwpxCy3HcmSIfwxszZ1bFLYXXTVPlBsCefNw=="
     },
     {
       "path": "node_modules/@allurereport/ci",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/ci/-/ci-3.19.1.tgz",
-      "integrity": "sha512-kvXJTPDkBnJ6Jxwrw1FfX8pq/CgUbZOD5JBQx/1Z6r67AfqUgNmSy6XAlizn2BxNE62jpVH9EL1rmBF+wnfIDw=="
+      "resolved": "https://registry.npmjs.org/@allurereport/ci/-/ci-3.34.1.tgz",
+      "integrity": "sha512-CC/qiN427PCYKUQ/R2pjH4T8K3QO6ZuY7LfF/8RvRtn5c9s93xQwhjqvmEHOBzNtO4LxXmAN55jx4U0OneLycw=="
+    },
+    {
+      "path": "node_modules/@allurereport/ci/node_modules/glob",
+      "version": "15.0.21",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/glob/-/glob-15.0.21.tgz",
+      "integrity": "sha512-UMX6Kc86y1UWPutrMn4XqfqDsCQMwvZN58FhO9SKYQ4F4Ygj/u6E66XkbGSc2Fgkk8ePiGGqcxHSUhA8GBJceQ=="
+    },
+    {
+      "path": "node_modules/@allurereport/ci/node_modules/minimatch",
+      "version": "11.0.33",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.33.tgz",
+      "integrity": "sha512-c3tJtUdqWVMukGJK5Zuw5Ch4dWm3iUYV6+dnHEiAoXedMbXpXBJiP21ZOiUOlYQmsgvORlVZih5gVlDqGQ0ddw=="
+    },
+    {
+      "path": "node_modules/@allurereport/ci/node_modules/path-scurry",
+      "version": "4.1.8",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/path-scurry/-/path-scurry-4.1.8.tgz",
+      "integrity": "sha512-Mv6fY5Eyc8PaF4BzBYbAWaTzpcF8nEzFF9O6hRVuiPI7TdJg5HYVtqgkilP8HbGAHpfHzI5jtlaB8GDKFMAr3Q=="
     },
     {
       "path": "node_modules/@allurereport/cli-commons",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/cli-commons/-/cli-commons-3.19.1.tgz",
-      "integrity": "sha512-k/8bi2zV8hvtgwRqmEbFSR0Ya1Cu+YYWOTqAfLl1k+DoiaUjoSgiKyCbQLHP7lJgXRucx8XRGFreusn9PWq6JQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/cli-commons/-/cli-commons-3.34.1.tgz",
+      "integrity": "sha512-vwVjjppZEDbdLjFsN/MejvQdnMVi/Sl5oYyE4bVPMXcIsosteskqtoZToVoC81a5yZWVZ3WNAwgY/uDp5cSFeg=="
     },
     {
       "path": "node_modules/@allurereport/core",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/core/-/core-3.19.1.tgz",
-      "integrity": "sha512-7RNv4Dbe6tzmHQyI09SbWzlIFPIv9FuyUjBQX9dwhwL7yX+hXBPoqHQj3jNLDDWdLQ64a5jRst9PDloMQFE1nQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/core/-/core-3.34.1.tgz",
+      "integrity": "sha512-Q4ZTISrPI/3Sp4E4pM5Ix02DSmHxs2IXb42uGVOYHX0WTG8hbZcjWzfaJEI1RKSX830wE0bbyte8s3FujFQsIA=="
     },
     {
       "path": "node_modules/@allurereport/core-api",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/core-api/-/core-api-3.19.1.tgz",
-      "integrity": "sha512-ZqINyXG7y+RSOdylz+GNgTN+sdKvS6GiqV5jZmJGT8tJ32wYhD6geuyHOt/Re7bf3srDjni71PnpLoZDVuHBLw=="
+      "resolved": "https://registry.npmjs.org/@allurereport/core-api/-/core-api-3.34.1.tgz",
+      "integrity": "sha512-0GMNH1KFSjZigcuTJektQsG0RP/LNU2oCBhekiVsDtkzpP5zQ+9b06nsY7YEXmcT517Ojigd6UA1fDUqc4Y2rg=="
+    },
+    {
+      "path": "node_modules/@allurereport/core/node_modules/glob",
+      "version": "15.0.21",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/glob/-/glob-15.0.21.tgz",
+      "integrity": "sha512-UMX6Kc86y1UWPutrMn4XqfqDsCQMwvZN58FhO9SKYQ4F4Ygj/u6E66XkbGSc2Fgkk8ePiGGqcxHSUhA8GBJceQ=="
+    },
+    {
+      "path": "node_modules/@allurereport/core/node_modules/minimatch",
+      "version": "11.0.33",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.33.tgz",
+      "integrity": "sha512-c3tJtUdqWVMukGJK5Zuw5Ch4dWm3iUYV6+dnHEiAoXedMbXpXBJiP21ZOiUOlYQmsgvORlVZih5gVlDqGQ0ddw=="
+    },
+    {
+      "path": "node_modules/@allurereport/core/node_modules/path-scurry",
+      "version": "4.1.8",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/path-scurry/-/path-scurry-4.1.8.tgz",
+      "integrity": "sha512-Mv6fY5Eyc8PaF4BzBYbAWaTzpcF8nEzFF9O6hRVuiPI7TdJg5HYVtqgkilP8HbGAHpfHzI5jtlaB8GDKFMAr3Q=="
     },
     {
       "path": "node_modules/@allurereport/directory-watcher",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/directory-watcher/-/directory-watcher-3.19.1.tgz",
-      "integrity": "sha512-WDfncwyDbwj4TBM/91J8Wvz+S5/GoJ59zw5tInI7QD/ZIsDMiVHGj50LlMHKnKDHJUFFnFfLNFvIXMZqCOjWwA=="
+      "resolved": "https://registry.npmjs.org/@allurereport/directory-watcher/-/directory-watcher-3.34.1.tgz",
+      "integrity": "sha512-YMZtDt1NYoRjDeuNwVEhtRM9RQ27+1utvVG/N6a5fFRlfG8FDZulzVFp7xThao+OSwfyvIZbyKxAyLDzuA6Rlw=="
     },
     {
       "path": "node_modules/@allurereport/git",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/git/-/git-3.19.1.tgz",
-      "integrity": "sha512-qaySOLHIv5bD7n7r76DE7WyBNC+pilFJcsRujAKlWdgANsgoWQDDxdkhwqwKUkuCyx9AFmKuYnXVt/43QOrnHA=="
+      "resolved": "https://registry.npmjs.org/@allurereport/git/-/git-3.34.1.tgz",
+      "integrity": "sha512-mCNyOmavI9TZJkhvC0NnfDtaRbY64xI0+Yp0eOpnrgKNTiwfA/0XC2Un7YUizjt3GwaMBJ02MQ6ge6/3ChS6fw=="
     },
     {
       "path": "node_modules/@allurereport/plugin-agent",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-agent/-/plugin-agent-3.19.1.tgz",
-      "integrity": "sha512-11uP3qowODbwUINYgekW2c6wb7p9qbcd9RSErxk/+exw6eZDtGfQrxDaFQS/ETThJm/7ufce5MiClDxvJsb8Ug=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-agent/-/plugin-agent-3.34.1.tgz",
+      "integrity": "sha512-PdMTQxBMMgkXGghEskGwFMIvNqy5LkIFp6Ph+ebK8UcsI97zO6gUyPCZ0jsBf5Qt5elegUrDNj0zyDkoOqpdhg=="
     },
     {
       "path": "node_modules/@allurereport/plugin-allure2",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-allure2/-/plugin-allure2-3.19.1.tgz",
-      "integrity": "sha512-3hOt2l53LvFOD1vRqB0kYxCyzLusq+HokQALmLFd56MNWi1wTy8eTLSfh/GB+Vto/0B70uE48X2Xf9As+yD9gg=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-allure2/-/plugin-allure2-3.34.1.tgz",
+      "integrity": "sha512-ZrhZj9GoHsnLDtWywzo0CUStxmw4oaFXpOBugWMnGy1DdKsEQLungkHGtxSDZVHy7ZqO2rO2UOmiMnZxjzqj0Q=="
     },
     {
       "path": "node_modules/@allurereport/plugin-api",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-api/-/plugin-api-3.19.1.tgz",
-      "integrity": "sha512-wVIMbLSVMKQ4LE8WPqUnIIHI6o5pP4Wp8ThO9PleK610O9AiNbRFi1YKA2rZygvDju98FFcl7wOrnb1jZNOo5g=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-api/-/plugin-api-3.34.1.tgz",
+      "integrity": "sha512-A240O9JNOgpKHad32bvjss238qmOrBhQXC97s2vpPt4z/Kuh0kDqi0BDcKFsiFg7e1E9++lqKSEQKpeyDa00cg=="
     },
     {
       "path": "node_modules/@allurereport/plugin-awesome",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-awesome/-/plugin-awesome-3.19.1.tgz",
-      "integrity": "sha512-yr8vxaLWT8kWdEhta4Y4sNGGoxCTzhBbipN7AT3jYuje2FSL0OBkaIgYIs5jT5DUzqqy8t8rgkpEwgCxwdNW6w=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-awesome/-/plugin-awesome-3.34.1.tgz",
+      "integrity": "sha512-PjLKyZkLdQDzkZikATcnFRfdUoUCeTXlilMHSqwWnNkvGBleiGPyz1z7EcFlbdNu2uxmgxpzf/xpz89urFZEMw=="
     },
     {
       "path": "node_modules/@allurereport/plugin-classic",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-classic/-/plugin-classic-3.19.1.tgz",
-      "integrity": "sha512-UGR5Us5n3s9hS/rulYu+9LbJaJnL4Sur/ljyKLQyGh3LemASa/M3vIp+5AQCgp1ygiJy171CEKrDuTJX5hRnSQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-classic/-/plugin-classic-3.34.1.tgz",
+      "integrity": "sha512-W7FDRf+kdGJRvWukkW9SJHQ/BvewvVUSjPup80c4YzOg81JokGsIto1fGOh379u6O9KDc5B3FBdD6HXHHtX+Zg=="
     },
     {
       "path": "node_modules/@allurereport/plugin-csv",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-csv/-/plugin-csv-3.19.1.tgz",
-      "integrity": "sha512-crgptKaq4O8RSKykwDIj3nevPna+sycjj9qRVxOnSI2ekISHJ5BE2p/DK8NxKvzFcPMJ7iEimRnGnCl3JSumMQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-csv/-/plugin-csv-3.34.1.tgz",
+      "integrity": "sha512-WeQ32/wfRBG7vqIttWdOYnCgecnjHWhR8zIHH4VknRJxvgzMf1ddxsLbKmtildiRYF0wBPvC3vlBw0CV+vHnaA=="
     },
     {
       "path": "node_modules/@allurereport/plugin-dashboard",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-dashboard/-/plugin-dashboard-3.19.1.tgz",
-      "integrity": "sha512-3PfpM4q8PN0dXPWtKaGb3iTs6syV7K5LZrEZcz5u8zPCBfx0jGK1TrHhFv+D3fxuYXYNxjsHbteVVekDN88DJQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-dashboard/-/plugin-dashboard-3.34.1.tgz",
+      "integrity": "sha512-LpsUUkxJkIgk1JUUd0JSejMMxVsFj4t0F+reNwzSnsF1gB2UgzZ194bP1WplijjFYU2VqsixmDSoXb8e3YO4Dg=="
     },
     {
       "path": "node_modules/@allurereport/plugin-jira",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-jira/-/plugin-jira-3.19.1.tgz",
-      "integrity": "sha512-N5D8LWAivN/Reqb6gy45T/6rqtciO+oN4apJutXoZBAbPjfXsvzM6BxJZyvY92jPomGxpyO1XAMC4cBFHl+uzg=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-jira/-/plugin-jira-3.34.1.tgz",
+      "integrity": "sha512-2KMROYxwyrOuI3lyIhz5Cf6J7eOiczILHvaqBdxz13PsEJdsD3I7CSt4xEot7z55209HWmUWKWRhVp9QGiHWpw=="
     },
     {
       "path": "node_modules/@allurereport/plugin-log",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-log/-/plugin-log-3.19.1.tgz",
-      "integrity": "sha512-XtCx9v7MuIxA9bVjL3ihlbfP8N3Z5xd2T9JVuBZSdsaFdqQcyKJD9jhPY2BTM5dAkJmTTiyyNjyvwctvD5X0jQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-log/-/plugin-log-3.34.1.tgz",
+      "integrity": "sha512-2HwlTwpH1lzVYZ4GP1UeylhSgQ3E/AvgHle2qIJv/8vV2JkK6X+cQtnUdK08/H0IAdoGa2OmazuGmnLVOAnUHw=="
+    },
+    {
+      "path": "node_modules/@allurereport/plugin-metrics",
+      "version": "3.34.1",
+      "license": "Apache-2.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-metrics/-/plugin-metrics-3.34.1.tgz",
+      "integrity": "sha512-E6sqtl9SWZmPE31jdKJbq76Q1PvvOEVTqSARN0cdcm+bq7mjfYQxsODMUCrbDM79iVrIYyeYZ7KJ05ui2j1e6w=="
     },
     {
       "path": "node_modules/@allurereport/plugin-progress",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-progress/-/plugin-progress-3.19.1.tgz",
-      "integrity": "sha512-OMZxtfz7W0LvYZucAXeFAqoHQ1+2+kOd0rsOwM3lhpvlqQYUvkHfGytIWDmekssJMX5Oi1G8bWPe/FswLjoVKg=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-progress/-/plugin-progress-3.34.1.tgz",
+      "integrity": "sha512-jTUX5HkX5TMWrbBC4SefigZ0UgZdMlcjrJIyAi8QykiN0jHGNeR9oiaKzxyv/n/zNTjB84pU1Vh6pk2zqk63iA=="
     },
     {
       "path": "node_modules/@allurereport/plugin-server-reload",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-server-reload/-/plugin-server-reload-3.19.1.tgz",
-      "integrity": "sha512-47tL59667rGKMIWRi2reuId7TP5DpC3hSaOuZq33MRXivtHS0AKXwvbDMdnc+d6x52wutPmBhqkL5qE5JaKsEw=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-server-reload/-/plugin-server-reload-3.34.1.tgz",
+      "integrity": "sha512-vB/wjdbdf7vYHNfEwD3OVPR8o+fE6mtug9ibL+1IeCEmHuu3ZhoOr4R//aHCFFwwQ6/wzHnTUt4zfobHeGjGww=="
     },
     {
       "path": "node_modules/@allurereport/plugin-slack",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-slack/-/plugin-slack-3.19.1.tgz",
-      "integrity": "sha512-g+YCrk3rhQYnFRefJb6svUfpqvcZyNkSAnLandnQljHvw/GpQhifCtIqlp84aAKo0WyddScQtkcF/C8TB9i7qA=="
-    },
-    {
-      "path": "node_modules/@allurereport/plugin-testops",
-      "version": "3.19.1",
-      "license": "Apache-2.0",
-      "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-testops/-/plugin-testops-3.19.1.tgz",
-      "integrity": "sha512-rIMRiIoiOxzM7pHzXagE6vFZ48iCOOftoO/rQR8XAmghMg6UBi/dRba7BFn3wDhiMuWfBdC1QUJWdBZMsFaDcQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-slack/-/plugin-slack-3.34.1.tgz",
+      "integrity": "sha512-2H+mP4j1WCJL7X3wBvNqPDONtmtesowVjwZvm1/5bfU62C8j5cwfEtLEpMeWMo5XBmQP6ae5eOggVjyhLJvZxg=="
     },
     {
       "path": "node_modules/@allurereport/plugin-testplan",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/plugin-testplan/-/plugin-testplan-3.19.1.tgz",
-      "integrity": "sha512-bAKKNoQQpGjhSn4qXbPrNJasvWJQ0lRnMxFgAhfpBu2m81GHbid/gbuWs9u+OaI8VRI0FK9DKiV54O1pEpN4xA=="
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-testplan/-/plugin-testplan-3.34.1.tgz",
+      "integrity": "sha512-KS2D5kcgnYtM+3cdoOxav2GCgI3Wc7cG8y7J9yLqziWIxcd7cN2TsZ+Zw4JSe8G8eypiNG3onSNkv9DTjXk7BQ=="
+    },
+    {
+      "path": "node_modules/@allurereport/plugin-xray",
+      "version": "3.34.1",
+      "license": "Apache-2.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/@allurereport/plugin-xray/-/plugin-xray-3.34.1.tgz",
+      "integrity": "sha512-XwuE6OrTWT3k4TuzxhM0Y/Thn1wHpJDTuiHdwpeEUDdBdl98QEwg42UWt2PC9qDjzSUeyUTEpiSxE79irqQJAg=="
     },
     {
       "path": "node_modules/@allurereport/reader",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/reader/-/reader-3.19.1.tgz",
-      "integrity": "sha512-GPcOrKCI6Lx9rTBls0x3OsRizqnJm4Tyxr+5+KEMsTOdH0jxCOOxnKNvJ49ioqTkOhEo0oxGICifli5wi/+7xw=="
+      "resolved": "https://registry.npmjs.org/@allurereport/reader/-/reader-3.34.1.tgz",
+      "integrity": "sha512-7mwCopHXw+2HkwK8YoQvDpFqo7eUL9ijePyTdZVyQitrqsBsow8p9yQHQ0bOp88NRnC0Ra1uw4beYUGOZDihnw=="
     },
     {
       "path": "node_modules/@allurereport/reader-api",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/reader-api/-/reader-api-3.19.1.tgz",
-      "integrity": "sha512-gvfNlRqzDHgv67LAVlCXffEPJlSd+Em1foUeDdNHevnkKUgdwtgjlljwrq1q89ywAZWjAjlKsGSHY3WA1AAfOg=="
+      "resolved": "https://registry.npmjs.org/@allurereport/reader-api/-/reader-api-3.34.1.tgz",
+      "integrity": "sha512-7Sr9Q66mZc5NPfesAHJKW5loGAuMjieDez04TPgjxLrXESZkC91NUc5y1pRXbnDl/XtEDD9T3h5h4Uh70tLTEg=="
     },
     {
       "path": "node_modules/@allurereport/service",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/service/-/service-3.19.1.tgz",
-      "integrity": "sha512-IQbwnbrC2FJibjKZJTZxtUXzVWute6hEFB13ZOcr42BuSkWbcGpREZP0QYl0mXrQbyF2h3/zc+3bNi7HZHE1uA=="
+      "resolved": "https://registry.npmjs.org/@allurereport/service/-/service-3.34.1.tgz",
+      "integrity": "sha512-uq2CyM/5KjDibhJyYckPjiXMp5OM3/z3QxWB7AXKNKwCLEaolMystsDd977plthZ/ZquGn1sJN6bPAOQQJYXlA=="
     },
     {
       "path": "node_modules/@allurereport/static-server",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/static-server/-/static-server-3.19.1.tgz",
-      "integrity": "sha512-C2jZ3zwaUrGVzWtnFGDroy2Cv8VS0rRRJNiIX/3kfM+cvn2/Wr4cPREvLfH0cejTby6Sl+WL08w196Gzp18chw=="
+      "resolved": "https://registry.npmjs.org/@allurereport/static-server/-/static-server-3.34.1.tgz",
+      "integrity": "sha512-FkZcwaoOWCgYRq0RfSRNhLorAuNsZXLatgykelaFpQaM8N9Q8EniB5hnylvebMPsDipin0izsQaV2GL2Y6AGNg=="
     },
     {
       "path": "node_modules/@allurereport/summary",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/summary/-/summary-3.19.1.tgz",
-      "integrity": "sha512-WcQI71RlqoMwlOgQz1za1tpDW4uv5pVLepbhU6uo0Hk/IvrM4UBxXvwuScUUMA8QdXCVtaup4B5G3Bm8//HjRg=="
+      "resolved": "https://registry.npmjs.org/@allurereport/summary/-/summary-3.34.1.tgz",
+      "integrity": "sha512-ACM859xaa/0SW1DiXb1ld8sWUGIsOZ40YKtt0drjX2NxqEP75/8mnChXBnJz4v4MwqPpN0qQhDQYftjVlQb7hw=="
     },
     {
       "path": "node_modules/@allurereport/web-commons",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@allurereport/web-commons/-/web-commons-3.19.1.tgz",
-      "integrity": "sha512-ukR4k4Z0ZmcMlTVQsL/ZrB6rZTWBHT71I4cKRrdmCTVXUVMnFtY8YV7fwU+wL5g/BuPls2afE1JVsxV0hJohBQ=="
+      "resolved": "https://registry.npmjs.org/@allurereport/web-commons/-/web-commons-3.34.1.tgz",
+      "integrity": "sha512-+uCsqEgIPr/vqDZLL0XN+33RttUMRk+hr4dsQ5743TSlBv3ciVfbC3UtK+8SosxZsADTLwCPl3l7urcMCwACNw=="
     },
     {
       "path": "node_modules/@azure-rest/core-client",
@@ -371,12 +427,20 @@
       "integrity": "sha512-rNvtEm7Axzj18neIk0C8kjr1ZXbJsHkWDqGedCfOiLVBjSCxWBcbJ26/I7g9owoeGKUoyrOgs73cIk7WxLd9qA=="
     },
     {
-      "path": "node_modules/@js-joda/core",
-      "version": "6.1.0",
-      "license": "BSD-3-Clause",
+      "path": "node_modules/@isaacs/nonrecursive-glob-match",
+      "version": "1.1.15",
+      "license": "BlueOak-1.0.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/@js-joda/core/-/core-6.1.0.tgz",
-      "integrity": "sha512-H8NTMRDJqad/leyv/D/A3kSOsf5/58Ydj4DJGDyaCWk9OU/zuZOLhndVffJgQjsgrn5GC0znHMHie7TfvPPG4w=="
+      "resolved": "https://registry.npmjs.org/@isaacs/nonrecursive-glob-match/-/nonrecursive-glob-match-1.1.15.tgz",
+      "integrity": "sha512-k5L4bTNYePBv0vodIwXOLYyhJRHKI+V0imNgqVNZSAPf7m7Lsrt+4LwmiPAUAkFeNl/d5/V9c59S/IPSreedNg=="
+    },
+    {
+      "path": "node_modules/@marcbachmann/cel-js",
+      "version": "8.0.1",
+      "license": "MIT",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/@marcbachmann/cel-js/-/cel-js-8.0.1.tgz",
+      "integrity": "sha512-/NKNKHujT17NfCPTSI1tFhuCnwDoGw9SI0Xo6JkDiin4S3EqRXpMkiO9GyALgo9djPfK4b+kYYCl0H4CaF2mug=="
     },
     {
       "path": "node_modules/@napi-rs/canvas",
@@ -772,11 +836,11 @@
     },
     {
       "path": "node_modules/allure",
-      "version": "3.19.1",
+      "version": "3.34.1",
       "license": "Apache-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/allure/-/allure-3.19.1.tgz",
-      "integrity": "sha512-6s2JFiRzJqSiUJATekxdRGqbi2TGZHOZuPgg6UD4AjBjN+oidASve+u2DpVXQMWdci/qM4B0Fi9tGf+aDM/lqQ=="
+      "resolved": "https://registry.npmjs.org/allure/-/allure-3.34.1.tgz",
+      "integrity": "sha512-DwCF1P3nNYiRk/PK0cUS06fc92MnSb7jFmbfb4Yxu/LNJazEIn4+yVMYxjOHeJjLZ/ZmSHo68MZO2jGaWFWk1A=="
     },
     {
       "path": "node_modules/allure-js-commons",
@@ -793,6 +857,30 @@
       "optional": false,
       "resolved": "https://registry.npmjs.org/allure-playwright/-/allure-playwright-3.13.0.tgz",
       "integrity": "sha512-U9pLbm1+kTtGd+1Wqgb0wgsVTX730BdRc6tT0uQ8upzhEjsyjC2OnPCaMScXKPCv4uLWzORyem7d7cgnVz8fEA=="
+    },
+    {
+      "path": "node_modules/allure/node_modules/glob",
+      "version": "15.0.21",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/glob/-/glob-15.0.21.tgz",
+      "integrity": "sha512-UMX6Kc86y1UWPutrMn4XqfqDsCQMwvZN58FhO9SKYQ4F4Ygj/u6E66XkbGSc2Fgkk8ePiGGqcxHSUhA8GBJceQ=="
+    },
+    {
+      "path": "node_modules/allure/node_modules/minimatch",
+      "version": "11.0.33",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.33.tgz",
+      "integrity": "sha512-c3tJtUdqWVMukGJK5Zuw5Ch4dWm3iUYV6+dnHEiAoXedMbXpXBJiP21ZOiUOlYQmsgvORlVZih5gVlDqGQ0ddw=="
+    },
+    {
+      "path": "node_modules/allure/node_modules/path-scurry",
+      "version": "4.1.8",
+      "license": "BlueOak-1.0.0",
+      "optional": false,
+      "resolved": "https://registry.npmjs.org/path-scurry/-/path-scurry-4.1.8.tgz",
+      "integrity": "sha512-Mv6fY5Eyc8PaF4BzBYbAWaTzpcF8nEzFF9O6hRVuiPI7TdJg5HYVtqgkilP8HbGAHpfHzI5jtlaB8GDKFMAr3Q=="
     },
     {
       "path": "node_modules/ansi-regex",
@@ -828,11 +916,11 @@
     },
     {
       "path": "node_modules/argparse",
-      "version": "2.0.1",
-      "license": "Python-2.0",
+      "version": "3.0.5",
+      "license": "PSF-2.0",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/argparse/-/argparse-2.0.1.tgz",
-      "integrity": "sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q=="
+      "resolved": "https://registry.npmjs.org/argparse/-/argparse-3.0.5.tgz",
+      "integrity": "sha512-U1dXhyJkpza1NJXMyVfCTWtELao3TFxb8BW060AdsHFNCOtfRxPCCB9vQTthvAJJv7WdSX1wFBc6r4/y/zeiyw=="
     },
     {
       "path": "node_modules/asynckit",
@@ -844,11 +932,11 @@
     },
     {
       "path": "node_modules/axios",
-      "version": "1.20.0",
+      "version": "1.23.0",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/axios/-/axios-1.20.0.tgz",
-      "integrity": "sha512-r8aOh8j9cGKpgQAqpzrUHnSIc6a59Y3Xf/cv8sy1DrHCkZHzQGEuoq1tARk6qSyDdtQGSDgpb9kFlruzPvrgwg=="
+      "resolved": "https://registry.npmjs.org/axios/-/axios-1.23.0.tgz",
+      "integrity": "sha512-S/cGPf+AbgUwF3JU0/oGMEcYCKIcO7srHhHN+Y72g1cP/3pk/S0a7jF8plEXjc+d4QxmTshmK3m7tvSYnEYuCQ=="
     },
     {
       "path": "node_modules/axios/node_modules/agent-base",
@@ -908,11 +996,11 @@
     },
     {
       "path": "node_modules/brace-expansion",
-      "version": "5.0.12",
+      "version": "5.1.6",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz",
-      "integrity": "sha512-YovQ3rzhaLMIrDjNDMkNS01tea93qhEhG5xy8f6+R0l+dw3Ki+5sCoIoI942iuLZTHWogWktgwVDhU09iNEimQ=="
+      "resolved": "https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.1.6.tgz",
+      "integrity": "sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw=="
     },
     {
       "path": "node_modules/buffer",
@@ -1148,11 +1236,11 @@
     },
     {
       "path": "node_modules/dompurify",
-      "version": "3.4.16",
+      "version": "3.5.3",
       "license": "(MPL-2.0 OR Apache-2.0)",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.16.tgz",
-      "integrity": "sha512-sqo+pNp3qRhCIpbgRi1y8Tgk27Bo2Ry7w0dC1NBeNTdZChWjz9Xb/KOoZbRP/R6pQZ80Qw8YhXw13hWWBbMRnQ=="
+      "resolved": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.3.tgz",
+      "integrity": "sha512-9BxfUHwd3IaEyVPtuPJtby9zT4rMmVY3KRJ3AloWZvEa2l1poVqHB+fknyv8ySOWDfNFXays4eEzqNP2/uesxQ=="
     },
     {
       "path": "node_modules/dotenv",
@@ -1300,11 +1388,11 @@
     },
     {
       "path": "node_modules/follow-redirects",
-      "version": "1.16.0",
+      "version": "1.16.3",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.0.tgz",
-      "integrity": "sha512-y5rN/uOsadFT/JfYwhxRS5R7Qce+g3zG97+JrtFZlC9klX/W5hD7iiLzScI4nZqUS7DNUdhPgw4xI8W2LuXlUw=="
+      "resolved": "https://registry.npmjs.org/follow-redirects/-/follow-redirects-1.16.3.tgz",
+      "integrity": "sha512-toOSoqN6d51Wjf1aOFJYcoVv1aND9rj/CwjLU0Vz40oDuSpWDayCeKe4JpL5NL0WdFvoOOCI3BRo69HahjbR1A=="
     },
     {
       "path": "node_modules/form-data",
@@ -1523,14 +1611,6 @@
       "integrity": "sha512-e6rvdUCiQCAuumZslxRJWR/Doq4VpPR82kqclvcS0efgt430SlGIk05vdCN58+VrzgtIcfNODjozVielycD4Sw=="
     },
     {
-      "path": "node_modules/jiti",
-      "version": "2.7.0",
-      "license": "MIT",
-      "optional": false,
-      "resolved": "https://registry.npmjs.org/jiti/-/jiti-2.7.0.tgz",
-      "integrity": "sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ=="
-    },
-    {
       "path": "node_modules/js-md4",
       "version": "0.3.2",
       "license": "MIT",
@@ -1580,11 +1660,11 @@
     },
     {
       "path": "node_modules/linkify-it",
-      "version": "5.0.2",
+      "version": "6.1.3",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/linkify-it/-/linkify-it-5.0.2.tgz",
-      "integrity": "sha512-ONTm2jCMAVZjgQa/Fy1kScXsuOoF5NPTsoFBdE1KVIZ2vAh/r9+Bqo+0jINCBYnavTPQZz38QzFTme79ENoN3Q=="
+      "resolved": "https://registry.npmjs.org/linkify-it/-/linkify-it-6.1.3.tgz",
+      "integrity": "sha512-yHcxDqYLKH1zUtGzqWti7aIGCwT5urnngD8wAiVsy8MV/xNobpxs9hHORUta9rG8+H9XZzszA8hs9rOlGNGeCA=="
     },
     {
       "path": "node_modules/lodash-es",
@@ -1676,19 +1756,19 @@
     },
     {
       "path": "node_modules/markdown-it",
-      "version": "14.3.2",
+      "version": "15.3.0",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/markdown-it/-/markdown-it-14.3.2.tgz",
-      "integrity": "sha512-sHHjZ5fJKlgrG4qns2YwVcdNep35h5fERrfkD2YNsb9UFk0UIHarbiTaHKVMlPuWAoiilyK8Fv/jAm11slsY7Q=="
+      "resolved": "https://registry.npmjs.org/markdown-it/-/markdown-it-15.3.0.tgz",
+      "integrity": "sha512-phuQb7yf3trNLSuYOVjh21ELavvwouTD9jFqxvgY4VzYdWbcv0v2icOe4ewmcmTvl4phVxDFJorfIZBa7mMjlQ=="
     },
     {
       "path": "node_modules/markdown-it/node_modules/entities",
-      "version": "4.5.0",
+      "version": "8.1.0",
       "license": "BSD-2-Clause",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/entities/-/entities-4.5.0.tgz",
-      "integrity": "sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw=="
+      "resolved": "https://registry.npmjs.org/entities/-/entities-8.1.0.tgz",
+      "integrity": "sha512-kxL7msIffSuh9aaFAMD7rxAIuTRMAHMeBtgHW2yUdWw732ZNh4MehkF2gdjvtdmikkaIP9bFDDJOPlsvm7avrA=="
     },
     {
       "path": "node_modules/math-intrinsics",
@@ -1772,11 +1852,11 @@
     },
     {
       "path": "node_modules/nanoid",
-      "version": "5.1.16",
+      "version": "6.0.2",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/nanoid/-/nanoid-5.1.16.tgz",
-      "integrity": "sha512-kVrnsrJqMR8+oLJnGEmSWw9BivK5mt7H3FZatVRjrc5wGqFYuBxX1yG7+A7Gi5AefkX6t/oCkizcQgpu0cY1dQ=="
+      "resolved": "https://registry.npmjs.org/nanoid/-/nanoid-6.0.2.tgz",
+      "integrity": "sha512-hIvVOb9Qr1p/9CNNLOe0OlWvgx/ziTsVwKN/GDSsuArN2K0wDiafP3s0SWmsm7o2BdnyS8Z9Z64NFBUbn6ziBg=="
     },
     {
       "path": "node_modules/native-duplexpair",
@@ -1931,14 +2011,6 @@
       "integrity": "sha512-NxNv/kLguCA7p3jE8oL2aEBsrJWgAakBpgmgK6lpPWV+WuOmY6r2/zbAVnP+T8bQlA0nzHXSJSJW0Hq7ylaD2Q=="
     },
     {
-      "path": "node_modules/proxy-from-env",
-      "version": "2.1.0",
-      "license": "MIT",
-      "optional": false,
-      "resolved": "https://registry.npmjs.org/proxy-from-env/-/proxy-from-env-2.1.0.tgz",
-      "integrity": "sha512-cJ+oHTW1VAEa8cJslgmUZrc+sjRKgAKl3Zyse6+PV38hZe/V6Z14TbCuXcan9F9ghlz4QrFr2c92TNF82UkYHA=="
-    },
-    {
       "path": "node_modules/punycode.js",
       "version": "2.3.1",
       "license": "MIT",
@@ -2076,11 +2148,11 @@
     },
     {
       "path": "node_modules/tedious",
-      "version": "20.3.8",
+      "version": "20.6.0",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/tedious/-/tedious-20.3.8.tgz",
-      "integrity": "sha512-ZrJiwyGn340Sa0V0g37Xqj5bvmJ1riYwvEtg7zdm/lpw70f2ZNIQ2fvHmntU5fEOorWDa48Jo1oKYAuUP+rh7Q=="
+      "resolved": "https://registry.npmjs.org/tedious/-/tedious-20.6.0.tgz",
+      "integrity": "sha512-AckkhW02Aw8QPf3i7PlJTLDT+4jCIPd/kLu1dX1zejTgqAlxtStiE/mOlmyn3lSgq1ul+3AhsNzB4R5J8aGpBg=="
     },
     {
       "path": "node_modules/text-decoder",
@@ -2116,11 +2188,11 @@
     },
     {
       "path": "node_modules/uc.micro",
-      "version": "2.1.0",
+      "version": "3.0.0",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/uc.micro/-/uc.micro-2.1.0.tgz",
-      "integrity": "sha512-ARDJmphmdvUk6Glw7y9DQ2bFkKBHwQHLi2lsaH6PPmz/Ka9sFOBsBluozhDltWmnv9u/cF6Rt87znRTPV+yp/A=="
+      "resolved": "https://registry.npmjs.org/uc.micro/-/uc.micro-3.0.0.tgz",
+      "integrity": "sha512-U3PppEkleoTnIfi8BozMx3yju3qc/L6SwqWo2Sw+54PX+PX0q9I+r1Um5HCmqD7n9VDX5/v3vQH/AjA6deDdtw=="
     },
     {
       "path": "node_modules/uglify-js",

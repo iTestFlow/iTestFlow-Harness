@@ -44,6 +44,11 @@ default on; disposable local proofs select their fixture policy explicitly.
 Verified MySQL TLS requires a DNS server name and checks both its certificate chain
 and hostname. Literal IP targets require an explicit unencrypted or trusted-certificate
 fixture policy because the pinned driver omits their TLS server name.
+Since mysql2 3.26, full authentication without TLS does not retrieve an unverified
+server RSA public key by default. Use a correctly verified TLS target for accounts
+that require full authentication. An unencrypted cached login can succeed but
+is not assured after server restart or credential/cache changes. The Harness
+does not opt into unverified public-key retrieval.
 SELECT/DML/exploration capabilities follow [configuration](../configuration.md).
 
 Use an account with the database permissions required by the selected operations.

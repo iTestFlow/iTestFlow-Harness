@@ -462,7 +462,7 @@ npx --no itestflow-harness generate verify --id <source-id>
 ```
 
 For optional Allure 3 capture, add `--allure` to `verify` and render after it returns.
-This needs `allure-playwright` 3.13.0 and the Node-based `allure` 3.19.1 in the
+This needs `allure-playwright` 3.13.0 and the Node-based `allure` 3.34.1 in the
 consumer; Java is not required. Reporting never grants or revokes a green.
 
 ```text

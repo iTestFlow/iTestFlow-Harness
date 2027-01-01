@@ -9,7 +9,7 @@ test('publication keeps only the current HTML in allure-report and older HTML in
   const f = fixture(t), root = f.roots.projectRoot, dependency = join(root, 'node_modules/allure');
   mkdirSync(dependency, {recursive: true});
   writeFileSync(join(root, 'package.json'), '{"type":"commonjs"}');
-  writeFileSync(join(dependency, 'package.json'), '{"name":"allure","version":"3.19.1","main":"index.cjs"}');
+  writeFileSync(join(dependency, 'package.json'), '{"name":"allure","version":"3.34.1","main":"index.cjs"}');
   writeFileSync(join(dependency, 'index.cjs'), '');
   writeFileSync(join(dependency, 'cli.js'), `const fs=require('node:fs');if(fs.existsSync('.fail'))process.exit(7);fs.mkdirSync('awesome');fs.writeFileSync('awesome/index.html','<!doctype html><html><head></head><body>'+process.cwd()+'</body></html>');`);
   const capture = id => {

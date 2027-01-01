@@ -532,19 +532,11 @@
     },
     {
       "path": "node_modules/mysql2",
-      "version": "3.24.5",
+      "version": "3.27.0",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/mysql2/-/mysql2-3.24.5.tgz",
-      "integrity": "sha512-X6Ujsr2QSkkLpkQGjxzpKRAPn9nu4axpR63ntBzquFVEvPOArgbUQ1sJjFKI7hnaYtiVZxa17Z7q18KSubW0IQ=="
-    },
-    {
-      "path": "node_modules/named-placeholders",
-      "version": "1.1.6",
-      "license": "MIT",
-      "optional": false,
-      "resolved": "https://registry.npmjs.org/named-placeholders/-/named-placeholders-1.1.6.tgz",
-      "integrity": "sha512-Tz09sEL2EEuv5fFowm419c1+a/jSMiBjI9gHxVLrVdbUkkNUUfjsVYs9pVZu5oCon/kmRh9TfLEObFtkVxmY0w=="
+      "resolved": "https://registry.npmjs.org/mysql2/-/mysql2-3.27.0.tgz",
+      "integrity": "sha512-KpQtTHxL5zxnAgkxeTGxqD7IJozLIXleWLXw814ic07jY/+1N6r2CFjdvzdwGmN8hmKRbkFzWSPigEhpubliLw=="
     },
     {
       "path": "node_modules/native-duplexpair",
@@ -740,11 +732,11 @@
     },
     {
       "path": "node_modules/sql-escaper",
-      "version": "1.5.2",
+      "version": "1.10.6",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/sql-escaper/-/sql-escaper-1.5.2.tgz",
-      "integrity": "sha512-6CKD38c31SENivxOADeMNLdukOnUxUcflKtzVWzace7Riv1v7cAEym5Cx9Q7gYZ3ezIJI7ZpqecQq8cqNeSSFg=="
+      "resolved": "https://registry.npmjs.org/sql-escaper/-/sql-escaper-1.10.6.tgz",
+      "integrity": "sha512-ayQ91lFQje78cQMzDTJnJiFIQ3qP/VCKOhvIobRibXZ1jKdkRdi9Wvwa+iecG3dXjvB3L3Fce9SVBSTiQppYLA=="
     },
     {
       "path": "node_modules/string_decoder",
@@ -764,11 +756,11 @@
     },
     {
       "path": "node_modules/tedious",
-      "version": "20.3.8",
+      "version": "20.6.0",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/tedious/-/tedious-20.3.8.tgz",
-      "integrity": "sha512-ZrJiwyGn340Sa0V0g37Xqj5bvmJ1riYwvEtg7zdm/lpw70f2ZNIQ2fvHmntU5fEOorWDa48Jo1oKYAuUP+rh7Q=="
+      "resolved": "https://registry.npmjs.org/tedious/-/tedious-20.6.0.tgz",
+      "integrity": "sha512-AckkhW02Aw8QPf3i7PlJTLDT+4jCIPd/kLu1dX1zejTgqAlxtStiE/mOlmyn3lSgq1ul+3AhsNzB4R5J8aGpBg=="
     },
     {
       "path": "node_modules/tslib",

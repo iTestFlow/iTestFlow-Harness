@@ -171,10 +171,11 @@ export async function executeMysql(target, auth, request, {signal, timeoutMs, ma
   } catch (error) {
     if (signal.aborted) throw new DatabaseFailure(signal.reason === 'TIMEOUT' ? 'TIMEOUT' : 'CANCELLED', dispatched);
     if (error instanceof DatabaseFailure) throw error;
+    const authenticationFailed = ['ER_ACCESS_DENIED_ERROR', 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'].includes(error.code);
     const classification = ['ER_QUERY_TIMEOUT', 'ER_LOCK_WAIT_TIMEOUT', 'PROTOCOL_SEQUENCE_TIMEOUT'].includes(error.code) ? 'TIMEOUT'
       : ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ENOTFOUND', 'ETIMEDOUT', 'PROTOCOL_CONNECTION_LOST'].includes(error.code) ? 'TRANSPORT'
-      : ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_BAD_DB_ERROR', 'HANDSHAKE_SSL_ERROR'].includes(error.code) ? 'UNAVAILABLE' : 'EXECUTOR';
-    const reason = error.code === 'ER_ACCESS_DENIED_ERROR' ? 'DB_AUTHENTICATION_FAILED'
+      : authenticationFailed || ['ER_DBACCESS_DENIED_ERROR', 'ER_BAD_DB_ERROR', 'HANDSHAKE_SSL_ERROR'].includes(error.code) ? 'UNAVAILABLE' : 'EXECUTOR';
+    const reason = authenticationFailed ? 'DB_AUTHENTICATION_FAILED'
       : ['ER_DBACCESS_DENIED_ERROR', 'ER_TABLEACCESS_DENIED_ERROR', 'ER_COLUMNACCESS_DENIED_ERROR', 'ER_PROCACCESS_DENIED_ERROR', 'ER_SPECIFIC_ACCESS_DENIED_ERROR'].includes(error.code) ? 'DB_PERMISSION_DENIED'
         : classification === 'EXECUTOR' ? 'SERVER_REJECTED' : classification;
     throw new DatabaseFailure(classification, dispatched, reason);

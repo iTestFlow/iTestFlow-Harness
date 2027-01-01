@@ -19,6 +19,13 @@ before release; no GapCue implementation is copied or bundled. AgenTeX and SHAFT
 links in issue #62 are design references, not runtime dependencies or quality
 comparisons; no implementation is copied from them.
 
+Issue #243 updates the bundled mysql2 to 3.27.0 and Tedious to 20.6.0 (both MIT)
+for the published MySQL and SQL Server advisories. The mysql2 requirement updates
+sql-escaper to 1.10.6 (MIT) and removes named-placeholders; the example Tedious
+resolution no longer needs @js-joda/core. The direct runtime @js-joda/core and
+mssql 12.7.2 remain unchanged. Preserve the upstream license files; the lock
+inventories record the exact distributions. No upstream implementation is copied.
+
 The dependency security refresh uses Handlebars 4.7.10 (MIT) through the example's
 Allure tools and Tedious 20.3.8 (MIT) in the runtime and example graphs. Both
 distributions retain their upstream license notices. Tedious no longer depends
@@ -146,3 +153,17 @@ The local M10 proof uses a pinned official PostgreSQL 16 container. PostgreSQL u
 OS and supporting software have their own terms. The image is not bundled,
 published or cleared for redistribution by this source-only audit. Consult the
 [archived PostgreSQL guide](docs/archive/milestones/M10-POSTGRESQL.md) for the validation scope.
+
+
+Issue #245 upgrades the separately installed Allure CLI to 3.34.1. The exact
+example graph and registry integrity values are recorded in the example dependency
+inventory. The new markdown-it dependency brings argparse 3.0.5, with its
+PSF-2.0 license included in the installed package. Preserve that license and
+upstream copyright notice when redistributing it. Allure Awesome embeds
+DOMPurify 3.5.0 and markdown-it 15.0.3 in its upstream static report archive;
+its included JavaScript license notices remain upstream material. Preserve these
+notices for any redistribution of generated report assets. The 30 Allure-family npm
+packages still omit separate top-level license files; retain the [upstream
+Apache-2.0 license](https://github.com/allure-framework/allure3/blob/v3.34.1/LICENSE)
+and included asset notices before redistributing them. No upstream bundle is
+edited or copied into the Harness runtime.

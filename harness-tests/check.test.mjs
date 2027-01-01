@@ -110,7 +110,7 @@ test('generation needs the native package metadata export without loading consum
 });
 
 test('consumer runner and reporter declarations must agree with the lock before reporting readiness', t => {
- const root=project(t),devDependencies={'@playwright/test':'1.66.1',playwright:'1.66.1',allure:'3.19.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'};
+ const root=project(t),devDependencies={'@playwright/test':'1.66.1',playwright:'1.66.1',allure:'3.34.1','allure-playwright':'3.13.0','allure-js-commons':'3.13.0'};
  const packages={'':{devDependencies:{...devDependencies}}};
  for(const [name,version] of Object.entries(devDependencies)){
   packages['node_modules/'+name]={version};

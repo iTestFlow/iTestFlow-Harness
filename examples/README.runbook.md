@@ -131,7 +131,7 @@ for tracker, metrics, evidence and legacy locations.
 > `global-setup.ts`/`src/utils/AllureReport.ts`, this table, and the CI artifact steps
 > (design-conventions, *Report output contract*).
 
-The report generator is pinned to `allure` 3.19.1 and configured in `allurerc.json`.
+The report generator is pinned to `allure` 3.34.1 and configured in `allurerc.json`.
 The `AllureReport.ts` reporter retains the official reporter's options and appends
 public locator metadata to native action/assertion titles. Locator assertions read
 `Expect … → locator('…')`; count comparisons include the reference locator too.

@@ -100,11 +100,11 @@
     "@js-joda/core": "6.1.0",
     "@playwright/cli": "0.1.22",
     "mssql": "12.7.2",
-    "mysql2": "3.24.5",
+    "mysql2": "3.27.0",
     "open": "11.0.4",
     "pg": "8.23.1",
     "readable-stream": "4.7.0",
-    "tedious": "20.3.8",
+    "tedious": "20.6.0",
     "wsl-utils": "1.0.1"
   },
   "bundleDependencies": true
