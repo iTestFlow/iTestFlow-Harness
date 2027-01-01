@@ -13,7 +13,7 @@ function captured(t, fake) {
   const f = fixture(t), root = f.roots.projectRoot, directory = 'reports/space and [brackets]';
   put(root, 'package.json', '{"type":"module"}');
   if (fake) {
-    put(root, 'node_modules/allure/package.json', JSON.stringify({name: 'allure', version: fake.version ?? '3.19.1', main: 'index.js'}));
+    put(root, 'node_modules/allure/package.json', JSON.stringify({name: 'allure', version: fake.version ?? '3.34.1', main: 'index.js'}));
     put(root, 'node_modules/allure/index.js', ''); put(root, 'node_modules/allure/cli.js', fake.cli ?? 'process.exit(7);');
   } else symlinkSync(join(f.roots.packageRoot, 'examples/node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
   for (const [number, status] of ['passed', 'failed', 'broken', 'skipped', 'unknown'].entries()) {
@@ -43,7 +43,7 @@ test('Allure 3 preserves native statuses, business/technical nesting and attachm
   const originalPath = process.env.PATH; process.env.PATH = '';
   let receipt;
   try {receipt = await generateAllure(f.roots, f.directory);} finally {process.env.PATH = originalPath;}
-  assert.equal(receipt.status, 'GENERATED', JSON.stringify(receipt)); assert.equal(receipt.commandline, '3.19.1'); assert.equal(receipt.generator, 'allure');
+  assert.equal(receipt.status, 'GENERATED', JSON.stringify(receipt)); assert.equal(receipt.commandline, '3.34.1'); assert.equal(receipt.generator, 'allure');
   const bytes = readFileSync(join(f.root, receipt.artifact.path)), html = bytes.toString();
   assert.equal(bytes.length, receipt.artifact.bytes); assert.equal(digest(bytes), receipt.artifact.sha256);
   assert.deepEqual(allureInventory(join(f.root, f.directory, 'allure-results')), f.artifacts);
@@ -61,6 +61,29 @@ test('Allure 3 preserves native statuses, business/technical nesting and attachm
     }
   }
   assert.equal(existsSync(join(f.root, f.directory, 'allure-report/agent')), false);
+  assert.deepEqual(await generateAllure(f.roots, f.directory), receipt);
+});
+
+test('Allure embeds Markdown descriptions and previews without changing captured evidence', async t => {
+  const f = captured(t), source = `${f.directory}/allure-results/0-result.json`;
+  const record = JSON.parse(readFileSync(join(f.root, source), 'utf8'));
+  record.description = '**Reviewable description**';
+  record.steps[0].steps[0].attachments.push({name: 'Markdown preview', type: 'text/markdown', source: 'proof.md'});
+  put(f.root, source, JSON.stringify(record));
+  const markdown = '# Reviewable attachment\n\nA **benign** example.';
+  put(f.root, `${f.directory}/allure-results/proof.md`, markdown);
+  const artifacts = allureInventory(join(f.root, f.directory, 'allure-results'));
+  put(f.root, `${f.directory}/capture.json`, JSON.stringify({status: 'CAPTURED', source: 'playwright-native', reporter: '3.13.0', tests: 5, artifacts}));
+  const receipt = await generateAllure(f.roots, f.directory);
+  assert.equal(receipt.status, 'GENERATED', JSON.stringify(receipt));
+  const files = inlineFiles(readFileSync(join(f.root, receipt.artifact.path), 'utf8'));
+  const result = [...files].filter(([name]) => name.startsWith('data/test-results/')).map(([, value]) => JSON.parse(value)).find(value => value.name === 'Native passed');
+  assert(result);
+  assert.match(JSON.stringify(result), /Reviewable description/);
+  const link = result.steps[0].steps[0].steps.find(step => step.link?.name === 'Markdown preview')?.link;
+  assert.equal(link?.contentType, 'text/markdown'); assert.equal(link.missed, false);
+  assert.equal(files.get(`data/attachments/${link.id}${link.ext}`).toString(), markdown);
+  assert.deepEqual(allureInventory(join(f.root, f.directory, 'allure-results')), artifacts);
   assert.deepEqual(await generateAllure(f.roots, f.directory), receipt);
 });
 

@@ -50,7 +50,7 @@ async function completed(t, {businessValue = 'row-1', duration = 10, assertionCo
     put(root, `${directory}/allure-results/attachment.json`, json); put(root, `${directory}/allure-results/attachment.html`, html);
     put(root, `${directory}/allure-results/case-result.json`, {name: 'Observe', status: 'passed', steps: [{name: 'Business', steps: [{name: 'Technical', attachments: [{name: 'Harness execution result', type: 'application/json', source: 'attachment.json'}, {name: 'Harness execution report', type: 'text/html', source: 'attachment.html'}]}]}]});
     put(root, `${directory}/capture.json`, {status: 'CAPTURED', tests: 1, nativeStatus: 'passed', artifacts: allureInventory(join(root, directory, 'allure-results'))});
-    put(root, `${directory}/verification.json`, {sourceId: source.id, invocation, revision: candidate.revision, status: 'PASS'});
+    put(root, `${directory}/verification.json`, {sourceId: source.id, invocation, revision: candidate.revision, status: 'PASS', gate: 'case-assertions'});
     const converted = {name: 'Observe', status: 'passed', steps: [{name: 'Business', steps: [{name: 'Technical', steps: [
       {type: 'attachment', link: {name: 'Harness execution result', contentType: 'application/json', id: 'a', ext: '.json', missed: false}},
       {type: 'attachment', link: {name: 'Harness execution report', contentType: 'text/html', id: 'b', ext: '.html', missed: false}},
@@ -58,8 +58,8 @@ async function completed(t, {businessValue = 'row-1', duration = 10, assertionCo
     const nativeHtml = `Content-Security-Policy d("data/attachments/a.json","${Buffer.from(json).toString('base64')}"); d("data/attachments/b.html","${Buffer.from(html).toString('base64')}"); d("data/test-results/case.json","${Buffer.from(JSON.stringify(converted)).toString('base64')}");`;
     put(root, `${directory}/index.html`, nativeHtml);
     const artifact = (path, text) => ({path, bytes: Buffer.byteLength(text), sha256: digest(text)});
-    put(root, `${directory}/generation.json`, {status: 'GENERATED', generator: 'allure', commandline: '3.19.1', reporter: '3.13.0', tests: 1,
-      configuration: digest(readFileSync(join(f.roots.packageRoot, 'scripts/lib/reporting/allurerc.json'))), verification: {id: invocation, revision: candidate.revision, status: 'PASS'},
+    put(root, `${directory}/generation.json`, {status: 'GENERATED', generator: 'allure', commandline: '3.34.1', reporter: '3.13.0', tests: 1,
+      configuration: digest(readFileSync(join(f.roots.packageRoot, 'scripts/lib/reporting/allurerc.json'))), verification: {id: invocation, revision: candidate.revision, status: 'PASS', gate: 'case-assertions'},
       artifact: artifact(`${directory}/index.html`, nativeHtml)});
     await transaction(f.roots, source.id, (state, save) => {state.runs.push({id: invocation, revision: candidate.revision, gate: 'case-assertions', status: 'PASS', receipt: {path: `${recordPath}/execution.json`, fingerprint: fingerprint(native)}, reporting: {status: 'CAPTURED', directory}}); save(state);});
   }
@@ -125,3 +125,14 @@ for (const [name, change] of [
   receipt.artifact.bytes = Buffer.byteLength(html); receipt.artifact.sha256 = digest(html); put(f.roots.projectRoot, `${directory}/generation.json`, receipt);
   await assert.rejects(workflowSemantics(f.roots, expected), /attachment/);
 });
+
+for (const file of ['verification.json', 'generation.json']) for (const altered of [undefined, 'other-gate']) {
+  test(`real verification gate rejects ${altered === undefined ? 'missing' : 'changed'} gate in ${file}`, async t => {
+    const f = await completed(t), path = `reports/allure-history/2026-10-17_14-05-00Z/${file}`;
+    const record = JSON.parse(readFileSync(join(f.roots.projectRoot, path), 'utf8'));
+    const verification = file === 'verification.json' ? record : record.verification;
+    if (altered === undefined) delete verification.gate; else verification.gate = altered;
+    put(f.roots.projectRoot, path, record);
+    await assert.rejects(workflowSemantics(f.roots, expected), /Allure verifier reference changed|Allure generation belongs to another verifier/);
+  });
+}

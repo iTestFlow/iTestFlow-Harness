@@ -9,7 +9,7 @@ import {reserveAllureReport, generateAllure, allureInventory} from '../scripts/l
 function history(t) {
   const f = fixture(t), dependencies = join(f.roots.projectRoot, 'node_modules/allure'); mkdirSync(dependencies, {recursive: true});
   writeFileSync(join(f.roots.projectRoot, 'package.json'), '{"type":"commonjs"}');
-  writeFileSync(join(dependencies, 'package.json'), JSON.stringify({name: 'allure', version: '3.19.1', main: 'index.cjs'}));
+  writeFileSync(join(dependencies, 'package.json'), JSON.stringify({name: 'allure', version: '3.34.1', main: 'index.cjs'}));
   writeFileSync(join(dependencies, 'index.cjs'), '');
   writeFileSync(join(dependencies, 'cli.js'), `const fs=require('node:fs'),path=require('node:path');if(fs.existsSync('.fail'))process.exit(7);const output=process.argv[process.argv.indexOf('--output')+1];fs.appendFileSync(path.join(output,'.render-count'),'render\\n');fs.mkdirSync(path.join(output,'awesome'),{recursive:true});fs.writeFileSync(path.join(output,'awesome/index.html'),'<!doctype html><html><head></head><body>Native failed test '+require('node:crypto').randomUUID()+'</body></html>');fs.writeFileSync(path.join(output,'awesome/summary.json'),'{}');`);
   return {...f, capture(id) {

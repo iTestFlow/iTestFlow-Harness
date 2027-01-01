@@ -345,7 +345,11 @@ revokes a green. Case-level assertion receipts establish the mechanical verifica
 gate; independent review assesses full scenario semantics. See [automation](PIPELINE.md).
 
 The validated consumer adapter uses allure-playwright/allure-js-commons 3.13.0 and
-Node-based allure 3.19.1; Java is unnecessary. Accurate consumer declarations/locks
+Node-based allure 3.34.1; Java is unnecessary. Existing reporting consumers
+using 3.19.1 must review the new Allure pin and refresh their own lockfile before
+verified generation. Keep the reporter and commons at 3.13.0. Previously sealed
+HTML and receipts remain historical evidence; generation replay across different
+commandline versions is intentionally not accepted. Accurate consumer declarations/locks
 are required; other versions remain unavailable until validated. Options use
 resultsDir/detail/suiteTitle, not unsupported outputFolder.
 
