@@ -95,11 +95,15 @@ export function taskResponse({j,path,url,method,body,options,id,item,state,write
     }
     const tracking = creating ? body.fields.timetracking : body.update?.timetracking?.[0]?.edit;
     if (tracking) {
-      values.timetracking = {...id === 45 ? {originalEstimateSeconds:14400,timeSpentSeconds:3600} : {},...row.values.timetracking};
+      values.timetracking = {...(row.values.timetracking ?? (id === 45 ? {originalEstimateSeconds:14400,timeSpentSeconds:3600} : {}))};
       for (const [key,value] of Object.entries(tracking)) {
         assert.match(value,/^\d+m$/);
         values.timetracking[key+'Seconds'] = parseInt(value)*60;
       }
+      // Model Atlassian's documented pre-work original/remaining coupling.
+      if (state.syncOriginal && tracking.originalEstimate && !Object.hasOwn(tracking,'remainingEstimate') &&
+          !values.timetracking.timeSpentSeconds)
+        values.timetracking.remainingEstimateSeconds = values.timetracking.originalEstimateSeconds;
     }
     if (body.transition) values.status = {id:'21',name:'Fertig',statusCategory:{key:'done'}};
   } else {

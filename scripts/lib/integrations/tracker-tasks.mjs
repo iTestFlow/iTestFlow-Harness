@@ -52,6 +52,22 @@ async function taskFields(client,current,taskType,choice,row,estimate,attach) {
     if (!creating) await permission(client,row.item,'LINK_ISSUES');
   } else if (j && spec('parent')?.required && !current.fields.parent) problems.push({field:'parent',code:'required'});
   const editTime = j && !creating && spec('timetracking')?.operations.includes('edit');
+  let tracking = estimate.values, remainingEstimatePreserved = false;
+  // Jira can couple Original and Remaining before any work is logged. Avoid a
+  // surprising second effect: preserve the exact known Remaining value in the
+  // same documented edit, or hold if it cannot be represented safely.
+  if (j && !creating && Object.hasOwn(tracking,'originalEstimate') && !Object.hasOwn(tracking,'remainingEstimate')) {
+    const before = effort(true,current.fields);
+    if (!(before.timeSpentSeconds > 0)) {
+      const remaining = before.remainingEstimateSeconds;
+      if (!editTime || remaining === null || remaining % 60 !== 0)
+        problems.push({field:'remaining',code:'explicit-remaining-estimate-required'});
+      else {
+        tracking = {...tracking,remainingEstimate:remaining/60 + 'm'};
+        remainingEstimatePreserved = true;
+      }
+    }
+  }
   if (j && estimate.review) {
     const field = spec('timetracking');
     if (!(editTime || writable('timetracking')) || field.schema?.type !== 'timetracking' || field.schema.system !== 'timetracking')
@@ -67,7 +83,8 @@ async function taskFields(client,current,taskType,choice,row,estimate,attach) {
   if (result.problems || problems.length) return {problems:[...problems,...(result.problems ?? [])],choices:result.choices ?? []};
   if (j && estimate.review) {
     result.before.timetracking = effort(true,current.fields);
-    result.after.timetracking = estimate.values;
+    result.after.timetracking = tracking;
+    if (remainingEstimatePreserved) result.remainingEstimatePreserved = true;
     if (editTime) result.editTime = true;
   }
   if (j && !creating && values.labels && spec('labels')?.operations.includes('add')) result.addLabels = true;

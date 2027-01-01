@@ -118,7 +118,13 @@ Use `parent` for hierarchy only. Existing parents cannot be replaced or removed.
   changes. A clearly conflicting native type name vetoes the reviewed mapping;
   names never establish the role. Jira estimates require writable native time
   tracking and work permission. Use hours or minutes resolving to whole
-  minutes. Verification checks seconds. Unsupported fields or units block approval.
+  minutes. Verification checks seconds. Jira Cloud may couple the two estimates
+  before work is logged (Atlassian Cloud support: "Time remaining not updating
+  after changing original estimate in Jira Cloud").
+  On an existing task's original-only edit with no recorded work, preserve a
+  known whole-minute remaining estimate explicitly in the same native edit;
+  if unavailable, not representable or not editable this way, request an exact
+  remaining estimate before any write. Unsupported fields or units block approval.
 
 Each distinct row binds its native type, parent, values and estimates. Repeat
 parent IDs for siblings. A single approval covers the batch. Keep the original

@@ -357,3 +357,47 @@ test('Jira parent hierarchy metadata may require verified native issue type fall
   assert.equal((await run(input,preview.fingerprint)).mode,'verified');
   assert.equal(writes.length,1);
 });
+test('Jira original-only edit before work is logged preserves a distinct known remaining estimate in the same request',async t => {
+  const {run,writes,state} = setup(t,'jira',{syncOriginal:true,
+    45:{rev:1,values:{timetracking:{originalEstimateSeconds:14400,remainingEstimateSeconds:7200,timeSpentSeconds:0}}}});
+  const input = {rows:[{item:'QA-45',estimates:{original:hours(5)}}]};
+  const preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  assert.equal((await run(input,preview.fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+  assert.equal(preview.rows[0].remainingEstimatePreserved,true);
+  assert.equal(preview.rows[0].before.timetracking.remainingEstimateSeconds,7200);
+  assert.deepEqual(writes[0].body.update.timetracking,[{edit:{originalEstimate:'300m',remainingEstimate:'120m'}}]);
+  assert.equal(state[45].values.timetracking.remainingEstimateSeconds,7200);
+  assert.equal(state[45].values.timetracking.timeSpentSeconds,0);
+});
+
+test('Jira original-only pre-work edit with absent/unrepresentable remaining estimate requires explicit choice before writing',async t => {
+  const {run,writes,state} = setup(t,'jira',{syncOriginal:true,
+    45:{rev:1,values:{timetracking:{originalEstimateSeconds:14400}}}});
+  const input = {rows:[{item:'QA-45',estimates:{original:hours(5)}}]};
+  assert.equal((await run(input)).mode,'blocked');
+  state[45].values.timetracking.remainingEstimateSeconds = 61;
+  assert.equal((await run(input)).mode,'blocked');
+  assert.equal(writes.length,0);
+  const explicit = {rows:[{item:'QA-45',estimates:{original:hours(5),remaining:hours(2)}}]};
+  const preview = await run(explicit);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  assert.equal((await run(explicit,preview.fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+  assert.equal(state[45].values.timetracking.remainingEstimateSeconds,7200);
+});
+test('Jira original-only preservation preview rejects material remaining/work effort drift even without revision change',async t => {
+  const {run,writes,state} = setup(t,'jira',{syncOriginal:true,
+    45:{rev:1,values:{timetracking:{originalEstimateSeconds:14400,remainingEstimateSeconds:7200,timeSpentSeconds:0}}}});
+  const input = {rows:[{item:'QA-45',estimates:{original:hours(5)}}]};
+  const first = await run(input);
+  assert.ok(first.fingerprint);
+  state[45].values.timetracking.remainingEstimateSeconds = 3600;
+  await assert.rejects(run(input,first.fingerprint));
+  const refreshed = await run(input);
+  assert.ok(refreshed.fingerprint);
+  state[45].values.timetracking.timeSpentSeconds = 60;
+  await assert.rejects(run(input,refreshed.fingerprint));
+  assert.equal(writes.length,0);
+});
