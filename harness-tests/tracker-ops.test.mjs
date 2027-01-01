@@ -723,26 +723,28 @@ test('SC-G actual retest-bug verification narrative is protected while an ordina
   const variant = {id:'A',native:'PASS',clean:true,occurrences:0,comparable:1,excluded:0,conditions:{role:'QA'},
     actions:['Checkout'],checks:[{position:1,expected:'Visible confirmation',source:'Original'}],expected:'Visible confirmation',source:'Original',
     symptom:'Missing confirmation',attempts:[{native:'PASS',build:'123',observed:'Visible confirmation'}],blockers:[]};
-  const candidate = {build:'123',fix:'Correct confirmation',deployment:'staging'};
-  const scope = {mode:'post-fix',candidate,gaps:[],deviations:[]};
-  const [outcome,rationale] = classifyBug(scope,[variant],false);
-  assert.equal(outcome,'Fixed');
-  const narrative = verificationText({...scope,target:{key:1},title:'Checkout',environment:'staging',outcome,rationale,
-    recommendation:'Consider the permitted resolve or close action if requested.',variants:[variant]});
-  const html = narrative.split('\n').map(line => '<p>' + escapeHtml(line) + '</p>').join('');
-  for (const provider of ['ado','jira']) for (const protectedBody of [true,false]) {
-    const input = provider === 'ado' ? adoInput : editInput;
-    const comment = provider === 'ado' ? {id:77,workItemId:1,version:1,createdBy:{id:guid},format:'html',
-      text:protectedBody ? html : '<p>Fixed the typo in my note.</p>'} :
-      native({body:jiraTextDocument(protectedBody ? narrative : 'Fixed the typo in my note.')});
-    const {run,writes} = setup(t,provider,{1:{rev:1,values:{},comment}});
-    const preview = await run('edit-comment',input);
-    assert.equal(preview.mode,protectedBody ? 'blocked' : 'dry-run',JSON.stringify(preview));
-    if (protectedBody) {
-      assert.deepEqual(preview.rows[0].problems,['protected-result-comment']);
-      assert.equal((await run('edit-comment',input,'0'.repeat(64))).mode,'blocked');
+  for (const build of ['123','123\ncommit abc','123\r\ncommit abc']) {
+    const candidate = {build,fix:'Correct confirmation',deployment:'staging'};
+    const scope = {mode:'post-fix',candidate,gaps:[],deviations:[]};
+    const [outcome,rationale] = classifyBug(scope,[variant],false);
+    assert.equal(outcome,'Fixed');
+    const narrative = verificationText({...scope,target:{key:1},title:'Checkout',environment:'staging',outcome,rationale,
+      recommendation:'Consider the permitted resolve or close action if requested.',variants:[variant]});
+    const html = narrative.split('\n').map(line => '<p>' + escapeHtml(line) + '</p>').join('');
+    for (const provider of ['ado','jira']) for (const protectedBody of [true,false]) {
+      const input = provider === 'ado' ? adoInput : editInput;
+      const comment = provider === 'ado' ? {id:77,workItemId:1,version:1,createdBy:{id:guid},format:'html',
+        text:protectedBody ? html : '<p>Fixed the typo in my note.</p>'} :
+        native({body:jiraTextDocument(protectedBody ? narrative : 'Fixed the typo in my note.')});
+      const {run,writes} = setup(t,provider,{1:{rev:1,values:{},comment}});
+      const preview = await run('edit-comment',input);
+      assert.equal(preview.mode,protectedBody ? 'blocked' : 'dry-run',JSON.stringify(preview));
+      if (protectedBody) {
+        assert.deepEqual(preview.rows[0].problems,['protected-result-comment']);
+        assert.equal((await run('edit-comment',input,'0'.repeat(64))).mode,'blocked');
+      }
+      assert.equal(writes.length,0);
     }
-    assert.equal(writes.length,0);
   }
 });
 test('Azure rich and encoded protected comments are held; native reaction data is preserved',async t => {

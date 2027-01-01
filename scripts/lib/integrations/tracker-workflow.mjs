@@ -13,7 +13,12 @@ const bestEffort = provider => 'Best effort: ' + provider + ' documents no condi
 const protectedResult = /pom-harness|itestflow|execution|verdict|retest|test result/i;
 // Retest-bug's canonical verificationText has a mode/build header followed by
 // the classified outcome. Some valid verdicts contain none of the generic markers.
-const protectedVerification = value => / · (?:initial|post-fix) on [^\n]+ · build [^\n]+\n(?:Reproduced|Fixed|Still Reproducible|Partially Fixed|Not Reproducible|Blocked|Inconclusive)\. /i.test(value);
+const protectedVerification = value => {
+  const header = / · (?:initial|post-fix) on /i.exec(value);
+  const build = header ? value.indexOf(' · build ',header.index + header[0].length) : -1;
+  // Build and environment are reviewed user text and may span multiple lines.
+  return build !== -1 && /\n(?:Reproduced|Fixed|Still Reproducible|Partially Fixed|Not Reproducible|Blocked|Inconclusive)\. /i.test(value.slice(build));
+};
 const textNode = node => node?.type === 'text' && typeof node.text === 'string' && Object.keys(node).length === 2;
 // Only plain paragraphs of unformatted text can be rewritten without losing native structure.
 const plainDocument = body => body?.type === 'doc' && body.version === 1 && Object.keys(body).length === 3 &&
