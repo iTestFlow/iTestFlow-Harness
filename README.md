@@ -108,6 +108,7 @@ Ask in ordinary language or name the relevant skill. **Explicitly invoke context
 | Generate reviewed Playwright POM automation | [automate-test](.agents/skills/automate-test/SKILL.md) | [Automation workflow](docs/PIPELINE.md) |
 | Diagnose or repair failed, flaky, changed or blocked tests | [maintain-test](.agents/skills/maintain-test/SKILL.md) | [Maintenance](docs/maintenance.md) |
 | Review framework changes against the conventions | [framework-review](.agents/skills/framework-review/SKILL.md) | [Conventions and review](docs/contributing.md#checks-for-a-change) |
+| Retrieve tracker items and discussions or review approved testing changes | [tracker-ops](.agents/skills/tracker-ops/SKILL.md) | [Tracker providers](docs/tracker-providers.md) |
 | Track automation progress or regenerate its report | [plan-tracker](.agents/skills/plan-tracker/SKILL.md) | [Tracker and metrics](docs/reporting.md#tracker-and-metrics) |
 
 Explore the [complete canonical skills library](.agents/skills/README.md), including specialist POM and technical conventions.

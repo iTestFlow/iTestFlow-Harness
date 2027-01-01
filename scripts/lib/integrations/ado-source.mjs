@@ -112,6 +112,12 @@ export function createAdoTestSource(client) {
     return {...loaded, cases: ids.map(id => reused.get(id) ?? fetched.get(id)).filter(Boolean), caseIds: ids, reusedCaseIds: [...reused.keys()]};
   }
   return Object.freeze({
+    async selectedCases(ids) {
+      requireValue(Array.isArray(ids) && ids.length > 0 && ids.length <= 20, 'Select 1–20 cases.');
+      const eligible = await adoTestCaseType(client), found = await batch(ids.map(adoId), discovery);
+      requireValue([...found.values()].every(item => eligible(item.fields['System.WorkItemType'])), 'Expected native test cases.');
+      return readCases(ids.map(adoId), {includeRevisions: true});
+    },
     listPlans: () => client.list('testplan/plans?api-version=7.1'),
     listSuites: plan => client.list(`testplan/Plans/${adoId(plan)}/suites?api-version=7.1`),
     revisions,

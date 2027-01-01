@@ -45,6 +45,7 @@ router) and follow its routing table.
 | An `Apis<Domain>` / `Dbs<Domain>` class — endpoints (sourced from the team API-collection library `resources/apisCollections/`), SQL queries (sourced from the team library `resources/Queries/`), lifecycle | `service-classes` |
 | Anything in `utils/` — facades, logging, Allure attachments, global setup/teardown | `utility-classes` |
 | Review a diff/MR against the conventions, "run framework review", the generation REVIEW gate | `framework-review` — mechanical linter + §6 walk + verdict (independent reviewer, never the author) |
+| Retrieve a standalone tracker item or discussion, or prepare an approved testing-related tracker edit | `tracker-ops` |
 | Record, sync or report a plan's progress or scope | `plan-tracker` — registry and append-only history in `.harness/state/tracker/`, rendered by `npx --no itestflow-harness tracker` |
 | "Install / update the harness", "configure the harness with my project information", add an environment, target, secret or CI pipeline, roll the harness back | `harness-setup` |
 | Folder layout, naming, where new code belongs, or a full MR/code review | `pom-architecture` |

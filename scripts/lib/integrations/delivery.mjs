@@ -1,4 +1,4 @@
-import {mkdirSync, openSync, writeSync, fsyncSync, closeSync, existsSync, readFileSync} from 'node:fs';
+import {constants, mkdirSync, openSync, writeSync, fsyncSync, closeSync, existsSync, readFileSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {randomUUID, createHash} from 'node:crypto';
 import {consumerPath} from '../consumer-paths.mjs';
@@ -20,6 +20,24 @@ export function receiptEvents(roots, receipt) {
     try {return [JSON.parse(line)];}
     catch {requireValue(index === lines.length - 1, 'Delivery receipt is corrupt.'); return [];}
   });
+}
+
+/** Complete a single-request receipt after independent native verification. */
+export function recoveredReceipt(roots, receipt, identity, {sourceFingerprint, kind, request, operation}) {
+  const prior = deliveryProgress(roots,[receipt],{sourceFingerprint,kind}).get(request);
+  const events = receiptEvents(roots,receipt), deliveryId = events[0].deliveryId;
+  requireValue(prior?.dispatched && !prior.rejected && Object.values(identity).every(externalIdentity) &&
+    events.every(e => !e.requestFingerprint || e.requestFingerprint === request), 'Invalid recovery receipt.');
+  const verified = events.find(e => e.event === 'verified');
+  if (verified) requireValue(JSON.stringify(verified.identity) === JSON.stringify(identity),'Verification identity changed.');
+  if (verified && events.at(-1).event === 'completed') return;
+  const at = new Date().toISOString(), records = verified ? [] : [{event:'verified',identity,operation,requestFingerprint:request,recovered:true}];
+  records.push({event:'completed'});
+  const fd = openSync(consumerPath(roots,receipt),constants.O_WRONLY | constants.O_APPEND);
+  try {
+    writeSync(fd,records.map(event => JSON.stringify({deliveryId,at,...event}) + '\n').join(''));
+    fsyncSync(fd);
+  } finally {closeSync(fd);}
 }
 
 /** Read all receipts for one approved operation before resuming a proven missing write. */
@@ -57,7 +75,7 @@ export function requireUndispatched(requests, progress) {
 export function createDelivery({roots, provider, kind, execute, sourceFingerprint, base, destination, send,
   identityFor, validIdentity = externalIdentity, validVerified = validIdentity, methods = ['POST', 'PATCH', 'PUT', 'DELETE'], isRemoteError = () => false}) {
   requireValue(execute === true, `External ${provider} writes require explicit execution authorization.`);
-  requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment', 'existing-item'].includes(kind), `Unknown ${provider} delivery kind.`);
+  requireValue(['outcomes', 'automation', 'tags', 'relations', 'pull-request', 'bugs', 'case-edits', 'case-design', 'story-comment', 'existing-item', 'tracker-ops'].includes(kind), `Unknown ${provider} delivery kind.`);
   requireValue(sourceFingerprint === undefined || /^[a-f0-9]{64}$/.test(sourceFingerprint), 'Invalid publication fingerprint.');
   const id = randomUUID(), receipt = `.harness/state/integrations/${id}.jsonl`;
   mkdirSync(dirname(consumerPath(roots, receipt)), {recursive: true});

@@ -59,6 +59,7 @@ export function jiraComments(client, origin, itemId = origin.storyId) {
       requireThat(property.key === 'pom-harness.delivery' && fingerprint(property.value) === fingerprint(write.body.properties[0].value), 'Jira comment recovery marker mismatch.');
       const ids = []; function visit(node) {if (node.type === 'mention') ids.push(node.attrs?.id); for (const child of node.content ?? []) visit(child);} visit(after.body);
       requireThat(fingerprint([...new Set(ids)].sort()) === fingerprint(mentions.map(person => person.id).sort()), 'Jira comment mentions differ from the approved accounts.');
+      return after;
     }
   };
 }

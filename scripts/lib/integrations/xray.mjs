@@ -416,6 +416,6 @@ export function createXrayAdapter({jira, transport, roots}) {
     if (fingerprint(current) !== fingerprint(plan.identity)) requests.push(...plan.requests.filter(request => request.operation !== 'update-automation-status'));
     return {complete: requests.length === 0, requests};
   }
-  return Object.freeze({provider, capabilities, readCase, storyCases, groupCases, prepareCase, writeCase, verifyCase, findCase, caseCompletion, prepareResults, writeResults, verifyResults, findResults, resultCompletion, reconcileResults: verifyResults, prepareAutomation, writeAutomation, verifyAutomation, automationCompletion,
+  return Object.freeze({provider, capabilities, readCase, nativeStory, storyCases, groupCases, prepareCase, writeCase, verifyCase, findCase, caseCompletion, prepareResults, writeResults, verifyResults, findResults, resultCompletion, reconcileResults: verifyResults, prepareAutomation, writeAutomation, verifyAutomation, automationCompletion,
     delivery: (kind, execute, sourceFingerprint) => testManagementDelivery({jira, transport, roots, provider}, kind, execute, sourceFingerprint)});
 }

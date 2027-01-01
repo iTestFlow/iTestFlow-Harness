@@ -1,6 +1,6 @@
 ---
 name: plan-tracker
-description: "Use to record automation progress for the selected Azure, Jira plugin or local source, or regenerate the plan-tracker HTML report — update the tracker, record cases as done/blocked, sync with the pipeline, or after a wave, bug filing or ruling changes status or scope. The report is rendered on demand from consumer-owned structural registry and append-only dated history."
+description: "Use to record automation progress for the selected Azure, Jira plugin or local source, or regenerate the plan-tracker HTML report — update the tracker, record cases as done/blocked, sync with the pipeline, or after a wave, bug filing or ruling changes status or scope. The report is rendered on demand from consumer-owned structural registry and append-only dated history. A bare tracker update without progress context requires clarification (automation progress or native work-item change)."
 ---
 
 # Plan Tracker (Progress Report Generator)
@@ -11,6 +11,7 @@ workflow and gates; select native adapters and preserve the captured source iden
 
 Resolve this skill to its real path before following references. Read the
 [package and consumer boundaries](../ROOTS.md); mutable state belongs to the consumer.
+For an unqualified tracker update without established context, ask whether the user means automation progress or a native work-item change. Stop before inspecting plan data or proposing an update until they clarify.
 
 One self-contained HTML dashboard — donuts, per-suite trees, filters, bug/manual
 panels — for the automation status of your selected source. The page is a disposable

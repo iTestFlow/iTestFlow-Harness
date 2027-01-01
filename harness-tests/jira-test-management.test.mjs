@@ -268,3 +268,17 @@ test('Xray mutation acknowledgements require the selected field without warnings
   }
   data = {updateTestRunStep: {warnings: []}}; assert.deepEqual(await write(), data);
 });
+
+test('tracker-ops reuses selected Xray and Zephyr readers without exposing raw case records',async () => {
+  const {trackerOps} = await import('../scripts/lib/integrations/tracker-ops.mjs');
+  for (const provider of ['xray','zephyr-scale']) {
+    const client = jira(provider), id = provider === 'xray' ? 'DEMO-2' : 'DEMO-T25';
+    const transport = {query:async () => ({getTest:manual}),list:async () => zsteps,
+      read:async route => route.endsWith('/attachments') ? {attachments:[]} : route.startsWith('projects/') ? zproject : zcase};
+    const management = createTestManagement({jira:client,transport});
+    const result = await trackerOps({},'cases',{items:[id],steps:true},{client,management});
+    assert.equal(result.provider,provider);
+    assert.equal(result.rows[0].steps[0].expected,'Order created');
+    assert.equal(result.rows[0].raw,undefined);
+  }
+});

@@ -9,7 +9,7 @@ import {VERSION, installedProject, verifyInstallation, locateArchive, setupFromA
 import {runCheck} from './lib/check.mjs';
 
 const SCRIPTS = {
-  'check-conventions': 'check-conventions.mjs', tracker: 'generate-tracker.mjs', metrics: 'harness-metrics.mjs',
+  'check-conventions': 'check-conventions.mjs', tracker: 'generate-tracker.mjs', 'tracker-ops': 'tracker-ops.mjs', metrics: 'harness-metrics.mjs',
   'fetch-suite': ['integration.mjs', 'fetch-suite'], 'fetch-story': ['integration.mjs', 'fetch-story'], 'publish-results': ['integration.mjs', 'publish-results'],
   'tag-workitem': ['integration.mjs', 'tag-workitem'], 'relink-story': ['integration.mjs', 'relink-story'], pr: 'ado-pr.mjs', 'load-source': 'load-local-source.mjs',
   'edit-cases': ['integration.mjs', 'edit-cases'],

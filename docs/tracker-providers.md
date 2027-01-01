@@ -9,6 +9,91 @@ Existing Azure configuration, numeric IDs, saved state and compatibility scripts
 remain supported. Existing consumers with Azure configured retain Azure as their
 default. Local scenarios need no remote credentials.
 
+## Standalone tracker operations
+
+Use the [tracker-ops skill](../.agents/skills/tracker-ops/SKILL.md) from the consumer
+root. The existing `tracker --json --dry-run` command still reports automation progress.
+Keep private JSON input under ignored consumer storage. The CLI returns JSON by default.
+
+```sh
+npx --no itestflow-harness tracker-ops read --input .harness/state/selection.json
+npx --no itestflow-harness tracker-ops update --input .harness/state/change.json
+```
+
+Use [read selections](../.agents/skills/tracker-ops/references/read.md) for
+`read`, `cases` and `fields`. An empty object with `fields` lists project type IDs.
+A selected Jira numeric issue ID resolves to its project key on read. Use that key
+for subsequent changes. Search accepts a project-bounded predicate. For example
+`{"query":"[System.State] = 'New'","limit":5}` selects up to five Azure items.
+Check omissions and completeness before drawing conclusions. History offsets
+are zero-based. Comments are newest first unless selected by ID. Paging and
+filtering cover only accessible data. There is no recursive link or automatic file download.
+Azure relation expansion needs a separate same-revision read and may include
+unselected native fields. Only the requested projection is returned. A bounded
+read can exit successfully with `complete:false`. Per-item errors return nonzero.
+
+For [reviewed changes](../.agents/skills/tracker-ops/references/change.md), give
+one explicit list and one effect. For example
+`{"items":["QA-4","QA-5"],"fields":{"labels":["qa-reviewed"]}}` adds a label.
+Use native IDs from edit metadata and the configured defect field map for narrative
+fields. Existing values win over creation defaults. Azure validates the exact
+revision-guarded patch. Jira uses the edit screen or available transition fields
+and checks issue permissions. Read-only and absent fields cannot be forced.
+Grant only the permissions needed for the selected operation, including project
+access, directory access for mentions, issue editing, assignment, transitions or
+issue linking as applicable. Azure comment and Zephyr link authorization can
+still be rejected by the provider at dispatch.
+
+Jira requirement links and testing metadata changes need a reviewed
+`jira.issueTypes.requirement` in `.harness/integrations.json`. Verify the numeric
+ID string against the project's native type and role with the project owner.
+Level zero includes tasks. Missing hierarchy or conflicting roles block changes.
+`requirementType` can only confirm that mapping. Reads and unrelated operations
+need no mapping. Independent discussion uses native comment access on
+standard and custom types, including tasks and sub-tasks. Comment approval grants
+no authority to change fields, estimates, parents, links or execution results.
+Azure uses the native requirement category. Testing tags are additive and use
+the project's terminology. To update existing testing-only custom fields, list
+their native IDs in the selected provider's optional `testingFields` array.
+Use `testing` with `fields` keyed by these IDs. Never map business or verdict fields.
+Xray needs a coverable Jira issue and an unambiguous Tests direction. Zephyr
+uses native case-to-issue links. Local cases stay local.
+
+Guarded own-comment editing requires the authenticated author, explicit native
+permission and exact reviewed body, identity, revision and metadata. Jira uses
+`EDIT_OWN_COMMENTS`; Azure discovers the non-localized native CSS action
+`WORK_ITEM_SAVE_COMMENT` and its current bit, then
+evaluates the caller on the item's full area-path token without an administrator
+override. Unavailable or ambiguous metadata, denied permission, protected
+comments and unsupported rich content are held. Neither native comment update
+documents a conditional version or If-Match check. Fresh permission and comment
+reads immediately before PATCH/PUT and exact readback provide best-effort
+concurrency protection, not atomicity: an edit between the final read and
+dispatch can still be overwritten.
+
+Review every effect before appending `--execute --approval <fingerprint>` to the
+same command. Failure, rejection and partial delivery return a nonzero exit code.
+Never expand a query into a write automatically. The review binds actor, destination,
+native identities, relevant values, revisions, rules and requests. Jira cannot
+guarantee atomic freshness between last read and write. Receipts under
+`.harness/state/integrations/` distinguish unsent requests, native acknowledgements
+and verified outcomes. A recorded intent is not a new preview. Reuse the original
+input and approval to reconcile. Retest and tracker changes share item locks. Jira comment
+creation recovery requires a unique delivery marker and exact native readback.
+Own-comment edit recovery requires exact comment readback and native last-updater
+attribution with an advancing revision, never a blind replay. After a lost reply,
+verified means the intended native state was observed with matching updater and
+revision; an identical independent edit by the same account cannot be uniquely
+attributed to that request.
+Azure field and link recovery requires the next revision, matching actor,
+approved delta and current readback. Without attributable evidence a dispatch remains uncertain even
+if matching content exists. Keep receipts through upgrades and rollback.
+
+Specialists can call `trackerOps`, `readSelected` and the field and relationship
+helpers in `scripts/lib/integrations/` directly. Selected evidence can be passed
+through without activating another skill. Retest, review publication, native case
+editing and result delivery retain their own eligibility and recovery rules.
+
 ## Choose the mode
 
 | Mode | Case source and result destination | Story operations |

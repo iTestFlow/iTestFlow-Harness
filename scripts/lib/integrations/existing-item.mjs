@@ -14,7 +14,7 @@ export function reviewedText(value, max = 4000) {
   requireThat(typeof value === 'string' && value.trim() && value.length <= max && !unsafe.test(value) && !secretFindings('review.txt', value).length, 'Review and sanitize bounded text before use.');
   return value;
 }
-function decode(value, jira, label, omitted) {
+export function decode(value, jira, label, omitted) {
   if (value == null) return null;
   try {
     let text;
