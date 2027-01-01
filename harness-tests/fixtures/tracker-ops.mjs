@@ -107,7 +107,7 @@ export function remote(state = {}, save = () => {}) {
       (target.values.issuelinks ??= []).push({id:'300',type:body.type,inwardIssue:body.inwardIssue});
     } else if (path.endsWith('/transitions')) row.values.status = {id:'11',name:'Working',statusCategory:{key:'indeterminate'}};
     else if (!j && method === 'PATCH' && /^wit\/workitems\/\d+\/comments\/\d+$/.test(path)) {
-      if (options.headers['Content-Type'] !== 'application/json') throw Error('expected plain JSON comment PATCH');
+      if (options.headers['Content-Type'] !== 'application/json' || url.searchParams.get('format') !== 'html') throw Error('expected plain JSON HTML comment PATCH');
       row.comment = state.editResult?.(comment,body,actor) ?? {...comment,text:body.text,modifiedBy:{id:actor},version:comment.version+1};
     }
     else if (j && method === 'PUT' && /^issue\/QA-\d+\/comment\/\d+$/.test(path)) {

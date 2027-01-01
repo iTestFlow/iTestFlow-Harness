@@ -11,6 +11,9 @@ import {defect, describe, fieldPlan, jiraFields, permission} from './tracker-fie
 // documents a conditional comment update. Eligible edits rely on fresh reads and exact readback.
 const bestEffort = provider => 'Best effort: ' + provider + ' documents no conditional comment update. Revision, permission, content and metadata are re-read immediately before the write. A change after that re-read and before the write cannot be detected. Exact readback follows.';
 const protectedResult = /pom-harness|itestflow|execution|verdict|retest|test result/i;
+// Retest-bug's canonical verificationText has a mode/build header followed by
+// the classified outcome. Some valid verdicts contain none of the generic markers.
+const protectedVerification = value => / · (?:initial|post-fix) on [^\n]+ · build [^\n]+\n(?:Reproduced|Fixed|Still Reproducible|Partially Fixed|Not Reproducible|Blocked|Inconclusive)\. /i.test(value);
 const textNode = node => node?.type === 'text' && typeof node.text === 'string' && Object.keys(node).length === 2;
 // Only plain paragraphs of unformatted text can be rewritten without losing native structure.
 const plainDocument = body => body?.type === 'doc' && body.version === 1 && Object.keys(body).length === 3 &&
@@ -72,11 +75,11 @@ export async function editPreview(client, current, input, actor) {
     const metadata = azureMetadata(row), text = reviewedText(input.text), before = row.text;
     const decoded = htmlToText(before,{rendered:true});
     reviewedText(before,16000); reviewedText(decoded,16000);
-    check(!protectedResult.test(before) && !protectedResult.test(decoded),'protected-result-comment');
+    check(!protectedResult.test(before) && !protectedResult.test(decoded) && !protectedVerification(decoded),'protected-result-comment');
     const after = text.split('\n').map(line => '<p>' + escapeHtml(line) + '</p>').join('');
     return {commentId:Number(row.id ?? row.commentId),author,revision,before,after,visibility:null,permission:azureName,
       rules:{area:granted,state:azureState(row,metadata)},preserved:fingerprint(metadata),problems:[],limitations:[bestEffort('Azure DevOps')],changes:['comment'],
-      request:{operation:'edit-comment',method:'PATCH',route:'wit/workitems/' + key + '/comments/' + input.commentId + '?api-version=7.1-preview.4',body:{text:after}},
+      request:{operation:'edit-comment',method:'PATCH',route:'wit/workitems/' + key + '/comments/' + input.commentId + '?format=html&api-version=7.1-preview.4',body:{text:after}},
       ...(before === after ? {skip:'already-current'} : {})};
   }
   check(numeric(row.id),'wrong-comment');
@@ -85,7 +88,7 @@ export async function editPreview(client, current, input, actor) {
   const visibility = nativeVisibility(row.visibility), before = row.body, after = jiraTextDocument(text);
   let content;
   try {content = before.content.map(p => (p.content ?? []).map(n => n.text).join('')).join('\n'); reviewedText(JSON.stringify(before),16000); reviewedText(content,16000);} catch {check(false,'comment-content-withheld');}
-  check(!protectedResult.test(content), 'protected-result-comment');
+  check(!protectedResult.test(content) && !protectedVerification(content), 'protected-result-comment');
   return {commentId:String(row.id),author,editor:row.updateAuthor?.accountId ?? null,revision,before,after,visibility,permission:'EDIT_OWN_COMMENTS',
     rules:commentState(row,keys),preserved:jiraMetadata(row),problems:[],limitations:[bestEffort('Jira')],changes:['comment'],
     request:{operation:'edit-comment',method:'PUT',route:`issue/${key}/comment/${row.id}`,body:{body:after,...(visibility ? {visibility} : {})}},

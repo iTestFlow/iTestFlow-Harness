@@ -6,6 +6,9 @@ import {spawnSync} from 'node:child_process';
 import {fixture} from './fixtures/execution-core.mjs';
 import {config,environment,remote,guid} from './fixtures/tracker-ops.mjs';
 import {trackerOps} from '../scripts/lib/integrations/tracker-ops.mjs';
+import {classifyBug, verificationText} from '../scripts/lib/execute/bug-verification.mjs';
+import {escapeHtml} from '../scripts/lib/reporting/text.mjs';
+import {jiraTextDocument} from '../scripts/lib/integrations/jira-adf.mjs';
 
 function setup(t,provider = 'jira',state = {}) {
   const {roots} = fixture(t), mock = remote(state);
@@ -568,6 +571,7 @@ test('SC-A/I Azure own-comment edit without atomic protection verifies exact nat
   assert.equal(writes.length,1);
   assert.deepEqual(writes[0],{path:'wit/workitems/1/comments/77',body:{text:'<p>Replace</p>'}});
   assert.equal(state[1].comment.version,2);
+  assert.ok(calls.some(c => c.path === 'wit/workitems/1/comments/77' && c.method === 'PATCH' && new URLSearchParams(c.params).get('format') === 'html'));
   assert.ok(calls.filter(c => c.path.startsWith('permissions/')).every(c => c.params.includes('alwaysAllowAdministrators=false')));
   assert.equal(journal(roots,result.rows[0].receipt).at(-1).event,'completed');
   assert.equal((await run('edit-comment',adoInput,preview.fingerprint)).mode,'verified');
@@ -715,6 +719,32 @@ test('SC-G protected result, verdict, marker and service-desk comments are never
   assert.equal(ado.writes.length,0);
 });
 
+test('SC-G actual retest-bug verification narrative is protected while an ordinary fixed-word comment remains editable',async t => {
+  const variant = {id:'A',native:'PASS',clean:true,occurrences:0,comparable:1,excluded:0,conditions:{role:'QA'},
+    actions:['Checkout'],checks:[{position:1,expected:'Visible confirmation',source:'Original'}],expected:'Visible confirmation',source:'Original',
+    symptom:'Missing confirmation',attempts:[{native:'PASS',build:'123',observed:'Visible confirmation'}],blockers:[]};
+  const candidate = {build:'123',fix:'Correct confirmation',deployment:'staging'};
+  const scope = {mode:'post-fix',candidate,gaps:[],deviations:[]};
+  const [outcome,rationale] = classifyBug(scope,[variant],false);
+  assert.equal(outcome,'Fixed');
+  const narrative = verificationText({...scope,target:{key:1},title:'Checkout',environment:'staging',outcome,rationale,
+    recommendation:'Consider the permitted resolve or close action if requested.',variants:[variant]});
+  const html = narrative.split('\n').map(line => '<p>' + escapeHtml(line) + '</p>').join('');
+  for (const provider of ['ado','jira']) for (const protectedBody of [true,false]) {
+    const input = provider === 'ado' ? adoInput : editInput;
+    const comment = provider === 'ado' ? {id:77,workItemId:1,version:1,createdBy:{id:guid},format:'html',
+      text:protectedBody ? html : '<p>Fixed the typo in my note.</p>'} :
+      native({body:jiraTextDocument(protectedBody ? narrative : 'Fixed the typo in my note.')});
+    const {run,writes} = setup(t,provider,{1:{rev:1,values:{},comment}});
+    const preview = await run('edit-comment',input);
+    assert.equal(preview.mode,protectedBody ? 'blocked' : 'dry-run',JSON.stringify(preview));
+    if (protectedBody) {
+      assert.deepEqual(preview.rows[0].problems,['protected-result-comment']);
+      assert.equal((await run('edit-comment',input,'0'.repeat(64))).mode,'blocked');
+    }
+    assert.equal(writes.length,0);
+  }
+});
 test('Azure rich and encoded protected comments are held; native reaction data is preserved',async t => {
   for (const [text,extra] of [['<p><strong>Hello</strong></p>',{}],['<p>Hello</p>',{mentions:[{artifactType:'person',targetId:guid}]}],
     ['<p>Ex&#101;cution verdict</p>',{}]]) {

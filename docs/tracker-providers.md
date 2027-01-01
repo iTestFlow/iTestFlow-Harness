@@ -80,7 +80,10 @@ and verified outcomes. A recorded intent is not a new preview. Reuse the origina
 input and approval to reconcile. Retest and tracker changes share item locks. Jira comment
 creation recovery requires a unique delivery marker and exact native readback.
 Own-comment edit recovery requires exact comment readback and native last-updater
-attribution with an advancing revision, never a blind replay.
+attribution with an advancing revision, never a blind replay. After a lost reply,
+verified means the intended native state was observed with matching updater and
+revision; an identical independent edit by the same account cannot be uniquely
+attributed to that request.
 Azure field and link recovery requires the next revision, matching actor,
 approved delta and current readback. Without attributable evidence a dispatch remains uncertain even
 if matching content exists. Keep receipts through upgrades and rollback.
