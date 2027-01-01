@@ -162,6 +162,15 @@ inventory contains 279. All surviving unrelated package versions remain unchange
 The pinned artifact actions use the official upload 7.0.2 and download 8.0.2
 releases, both declaring Node 24. No action implementation is copied or bundled.
 
+Issue #243 updates mysql2 to 3.27.0 and Tedious to 20.6.0 (MIT) from the published
+npm distributions to remediate [GHSA-f763-mv98-7rv9](https://github.com/advisories/GHSA-f763-mv98-7rv9)
+and [GHSA-2mw9-3rwf-qwcg](https://github.com/advisories/GHSA-2mw9-3rwf-qwcg).
+The required sql-escaper update is 1.10.6 (MIT); removed dependencies and exact
+integrities are recorded in the runtime and example inventories. All unrelated
+surviving versions are unchanged; upstream notices remain with the packages.
+The disposable MySQL proof pins public authentication material obtained directly
+from its own container, not the network; the runtime's TLS defaults are unchanged.
+
 Before publication: recheck any new third-party source, retain required notices,
 inspect the archive, resolve outstanding security remediation, and obtain explicit
 publication authorization. The root package remains private; releases attach the validated
