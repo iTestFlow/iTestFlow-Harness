@@ -7,19 +7,22 @@ import {available} from './tracker-workflow.mjs';
 import {effort,estimates,estimateFields,seconds} from './task-estimates.mjs';
 import {parentKey,parentPatch,taskParent} from './task-parent.mjs';
 
-export function taskBatch(client,project,input) {
+export async function taskBatch(client,project,input) {
   keys(input,['rows','requestId','estimates','azureUnit'],'task batch');
   check(Array.isArray(input.rows) && input.rows.length && input.rows.length <= 20,'select-1-to-20-task-rows');
   check(!jira(client) || input.azureUnit === undefined,'unexpected-azure-unit');
-  const rows = input.rows.map(row => {
+  const select = async value => jira(client) && numeric(value) ?
+    (await readSelected(client,String(value))).item.target.key : selectedKey(client,value,project);
+  const rows = [];
+  for (const row of input.rows) {
     keys(row,['item','type','parent','fields','estimates','transition'],'task row');
-    if (row.item !== undefined) row.item = selectedKey(client,row.item,project);
+    if (row.item !== undefined) row.item = await select(row.item);
     else check(row.transition === undefined,'create-at-initial-state');
-    if (row.parent !== undefined) row.parent = selectedKey(client,row.parent,project);
+    if (row.parent !== undefined) row.parent = await select(row.parent);
     const fields = nativeFieldValues(row.fields);
     row.fields = Object.fromEntries(Object.keys(fields).sort().map(id => [id,fields[id]]));
-    return row;
-  });
+    rows.push(row);
+  }
   unique(rows.filter(r => r.item !== undefined).map(r => r.item),'task updates');
   return {...input,verb:'task',rows,items:rows.map((_,i) => i+1)};
 }
@@ -138,7 +141,8 @@ export async function prepareTask(client,batch,key,binding,dispatch,prior,journa
     check(!parent || parent !== row.item,'self-parent');
     check(taskType.level !== -1 || parent && (creating || previous),'subtask-needs-parent');
     const base = {key,actor,taskType,attach,estimates:estimate.review,problems:[],
-      limitations:j ? ['Jira enforces conditional rules at dispatch. Fresh reads are not atomic.'] : [],
+      limitations:j ? ['Jira enforces conditional rules at dispatch. Fresh reads are not atomic.'] :
+        attach ? ['Azure child creation or attachment has no conditional guard on the parent revision; parent freshness uses best-effort native reads.'] : [],
       ...(creating ? {} : {item:current.item})};
     let choice;
     if (row.transition !== undefined) {
@@ -160,7 +164,7 @@ export async function prepareTask(client,batch,key,binding,dispatch,prior,journa
       plan.preservedTarget = unchangedLinks(current);
       if (!choice && !attach && sameValues(client,plan,current.fields)) plan.skip = 'already-set';
     }
-    if (parent) Object.assign(plan,await taskParent(client,parent,taskType,actor,prior?.parent,journal));
+    if (parent) Object.assign(plan,await taskParent(client,parent,taskType,actor,prior?.parent,journal,{attach,child:creating ? undefined : current.item.target}));
     plan.request = requestFor(client,current,plan,creating);
     if (!j && !plan.skip) {
       const checked = creating ? await client.validateWorkItem(taskType.id,plan.request.body,{fresh:true}) :
@@ -172,7 +176,7 @@ export async function prepareTask(client,batch,key,binding,dispatch,prior,journa
       check(fingerprint((await client.identity({fresh:true})).accountId) === actor &&
         (await client.projectIdentity()).id === binding.projectId,'actor-or-project-changed');
       if (snapshot) check(fingerprint(await read()) === snapshot,'stale-content');
-      if (parent) check(fingerprint(await taskParent(client,parent,taskType,actor,prior?.parent,journal)) ===
+      if (parent) check(fingerprint(await taskParent(client,parent,taskType,actor,prior?.parent,journal,{attach,child:creating ? undefined : current.item.target})) ===
         fingerprint({endpoint:plan.endpoint,parent:plan.parent}),'stale-parent');
     }
     return data(plan,256*1024);

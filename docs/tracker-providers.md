@@ -98,9 +98,14 @@ activity, origin or prior receipt is required. Use `link` with
 `kind: "task-requirement"` for separate related links to requirements.
 Use `parent` for hierarchy only. Existing parents cannot be replaced or removed.
 
-- Azure checks Task Category, Requirement Category for parents, the native
-  reverse hierarchy link, team identities and the exact validate-only document.
-  Updates include a revision test. Supply the team's confirmed `azureUnit`
+- Azure checks the complete native type category list (including Basic projects
+  without separate Bug/Test Case categories), verifies task membership with no
+  conflicting defect/case/requirement role, team identities and the exact
+  validate-only document. Eligible new parents are native requirements, defects
+  or tasks with a valid hierarchy. Existing parent links are verified, not relabeled.
+  Updates include a revision test; child creation/attachment cannot atomically
+  guard the parent's revision, so parent freshness uses best-effort reads.
+  Supply the team's confirmed `azureUnit`
   with estimates. [Scheduling doubles](https://learn.microsoft.com/en-us/azure/devops/boards/queries/query-numeric)
   do not enforce units. Use hours or days in the matching convention. Minutes
   can convert to hours. No conversion between hours and workdays is inferred.
@@ -110,8 +115,9 @@ Use `parent` for hierarchy only. Existing parents cannot be replaced or removed.
   zero alone cannot distinguish a task from a story. For standard tasks only,
   verify the optional `jira.issueTypes.task` numeric ID string in the existing
   mappings with the project owner. Missing or conflicting mappings block those
-  changes. A clearly conflicting native type name vetoes the reviewed mapping; names never establish the role. Jira estimates require writable native
-  time tracking and work permission. Use hours or minutes resolving to whole
+  changes. A clearly conflicting native type name vetoes the reviewed mapping;
+  names never establish the role. Jira estimates require writable native time
+  tracking and work permission. Use hours or minutes resolving to whole
   minutes. Verification checks seconds. Unsupported fields or units block approval.
 
 Each distinct row binds its native type, parent, values and estimates. Repeat

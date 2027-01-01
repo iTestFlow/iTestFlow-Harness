@@ -250,3 +250,110 @@ test('Jira task mapping cannot authorize an explicitly non-task native type',asy
   assert.equal(result.fingerprint,null);
   assert.equal(writes.length,0);
 });
+for (const provider of ['ado','jira']) test(provider + ' verified task field discovery exposes native estimates and keeps ordinary field discovery unchanged',async t => {
+  const {run,writes} = setup(t,provider), j = provider === 'jira', item = j ? 'QA-45' : 45;
+  const fields = j ? ['timetracking','customfield_13'] : [original,remaining,'Microsoft.VSTS.Common.Activity','Microsoft.VSTS.Scheduling.CompletedWork'];
+  const ordinary = await run({item,fields},undefined,'fields');
+  assert.ok(ordinary.fields.filter(f => !j || f.id === 'timetracking').every(f => !f.supported));
+  const task = await run({item,fields,task:true},undefined,'fields');
+  assert.equal(task.complete,true);
+  assert.equal(task.fields.filter(f => f.supported).length,j ? 1 : 3);
+  assert.ok(task.fields.filter(f => f.supported).every(f => !f.readOnly));
+  await assert.rejects(run({item:j ? 'QA-1' : 1,fields,task:true},undefined,'fields'));
+  assert.equal(writes.length,0);
+});
+
+test('Jira task updates and parents canonicalize verified numeric IDs without alias duplication',async t => {
+  const {run,writes} = setup(t,'jira');
+  const input = {rows:[{item:'145',fields:{summary:'Review API documentation'}}]};
+  const preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  assert.equal(preview.rows[0].item.target.key,'QA-45');
+  await assert.rejects(run({rows:[input.rows[0],{item:'QA-45',fields:{summary:'Configure test data'}}]}));
+  const result = await run(input,preview.fingerprint);
+  assert.equal(result.mode,'verified',JSON.stringify(result));
+  const create = {rows:[{type:'7',parent:'12445',fields:{summary:'Prepare SQL queries',customfield_12:{id:'2'}}}]};
+  const next = await run(create);
+  assert.ok(next.fingerprint,JSON.stringify(next));
+  assert.equal(next.rows[0].endpoint.key,'QA-12345');
+  assert.equal((await run(create,next.fingerprint)).mode,'verified');
+  assert.equal(writes.length,2);
+});
+
+test('Azure existing task under a bug preserves its native parent, blocks stale parent identity',async t => {
+  const parentUrl = 'https://dev.azure.com/example-org/_apis/wit/workitems/1';
+  const childUrl = 'https://dev.azure.com/example-org/_apis/wit/workitems/45';
+  const {run,writes,state} = setup(t,'ado',{
+    45:{rev:1,values:{},relations:[{rel:'System.LinkTypes.Hierarchy-Reverse',url:parentUrl}]},
+    1:{rev:1,values:{},relations:[{rel:'System.LinkTypes.Hierarchy-Forward',url:childUrl}]}
+  });
+  const input = {rows:[{item:45,fields:{'System.Title':'Prepare staging environment'}}]};
+  const preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  state[1].values['System.TeamProject'] = 'Other';
+  const rejected = await run(input,preview.fingerprint);
+  assert.notEqual(rejected.mode,'verified');
+  assert.equal(writes.length,0);
+  delete state[1].values['System.TeamProject'];
+  const fresh = {...input,requestId:'renewed'};
+  const reviewed = await run(fresh);
+  assert.ok(reviewed.fingerprint,JSON.stringify(reviewed));
+  const result = await run(fresh,reviewed.fingerprint);
+  assert.equal(result.mode,'verified',JSON.stringify(result));
+  assert.equal(writes.length,1);
+  assert.deepEqual(state[45].relations,[{rel:'System.LinkTypes.Hierarchy-Reverse',url:parentUrl}]);
+  assert.ok(writes[0].body.every(p => p.path !== '/relations/-'));
+});
+
+test('Azure task creation under a native configured bug uses exact validate-only hierarchy',async t => {
+  const {run,writes} = setup(t,'ado');
+  const input = {rows:[{type:'Travail',parent:1,fields:{'System.Title':'Investigate payment failures','Custom.Team':'Blue'}}]};
+  const preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  assert.equal((await run(input,preview.fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].body.at(-1).value.url,'https://dev.azure.com/example-org/_apis/wit/workitems/1');
+});
+test('Azure Basic native task works without absent specialist categories and keeps native Issue parent',async t => {
+  const {run,writes,projectRoot} = setup(t,'ado',{basic:true});
+  const path = join(projectRoot,'.harness/integrations.json');
+  const settings = JSON.parse(readFileSync(path,'utf8'));
+  settings.ado.bugs = {workItemType:'Issue'};
+  writeFileSync(path,JSON.stringify(settings));
+  const change = {rows:[{item:45,fields:{'System.Title':'Review API documentation'}}]};
+  const preview = await run(change);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  assert.equal((await run(change,preview.fingerprint)).mode,'verified');
+  const create = {rows:[{type:'Travail',parent:12345,fields:{'System.Title':'Prepare SQL queries','Custom.Team':'Blue'}}]};
+  const approved = await run(create);
+  assert.ok(approved.fingerprint,JSON.stringify(approved));
+  assert.equal((await run(create,approved.fingerprint)).mode,'verified');
+  assert.equal(writes.length,2);
+});
+
+test('Azure ambiguous defect overlap or unavailable category list never authorizes task writes',async t => {
+  const {run,writes,state,projectRoot} = setup(t,'ado',{roleOverlap:true});
+  const path = join(projectRoot,'.harness/integrations.json');
+  const settings = JSON.parse(readFileSync(path,'utf8'));
+  delete settings.ado.bugs;
+  writeFileSync(path,JSON.stringify(settings));
+  const defect = {rows:[{type:'Fault',fields:{'System.Title':'Prepare staging environment','Custom.Team':'Blue'}}]};
+  assert.equal((await run(defect)).mode,'blocked');
+  const valid = {rows:[{type:'Travail',fields:{'System.Title':'Prepare staging environment','Custom.Team':'Blue'}}]};
+  state.categoryDenied = true;
+  assert.equal((await run(valid)).mode,'blocked');
+  delete state.categoryDenied;
+  state.incompleteCategories = true;
+  assert.equal((await run(valid)).mode,'blocked');
+  assert.equal(writes.length,0);
+});
+
+test('Jira parent hierarchy metadata may require verified native issue type fallback',async t => {
+  const {run,writes,calls} = setup(t,'jira',{parentHierarchyOmitted:true});
+  const input = {rows:[{type:'7',parent:'QA-12345',fields:{summary:'Configure test data',customfield_12:{id:'2'}}}]};
+  const preview = await run(input);
+  assert.ok(preview.fingerprint,JSON.stringify(preview));
+  assert.ok(calls.some(c => c.path === 'issuetype/5'));
+  assert.equal((await run(input,preview.fingerprint)).mode,'verified');
+  assert.equal(writes.length,1);
+});

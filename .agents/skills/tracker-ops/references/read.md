@@ -13,7 +13,9 @@ keys and canonical configured project work-item or issue URLs. Select at most 20
   `attachments:true` lists up to 20 names. An array of up to three attached native
   IDs reads selected small UTF-8 TXT, MD or JSON files.
 - `fields` accepts `{"item":"QA-8","fields":["priority"]}` for edit metadata.
-  Omit fields for discovery. Missing metadata never implies write permission.
+  Omit fields for discovery. For an existing native task, include
+  `"task":true` to verify its type and expose supported task-only estimates/activity.
+  Missing metadata never implies write permission.
 - `cases` accepts `items` and optional `steps:true`. Use Azure Test Plans IDs,
   Xray keys or Zephyr Scale test keys. Without a Jira plugin use load-source for
   local cases. No plugin access is needed for ordinary tracker reads.

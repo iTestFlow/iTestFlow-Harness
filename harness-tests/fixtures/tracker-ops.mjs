@@ -16,7 +16,8 @@ export function remote(state = {}, save = () => {}) {
     const body = options.body && JSON.parse(options.body);
     calls.push({path,method,body,params:url.search});
     const json = value => Response.json(value);
-    const id = Number(/^(?:issue\/QA-|wit\/workitems\/)(\d+)/.exec(path)?.[1] ?? 1);
+    const numericIssue = j && /^issue\/(\d+)(?:\/|$)/.exec(path);
+    const id = numericIssue ? Number(numericIssue[1])-100 : Number(/^(?:issue\/QA-|wit\/workitems\/)(\d+)/.exec(path)?.[1] ?? 1);
     const key = 'QA-' + id, actor = j ? 'person' : guid;
     const row = state[id] ??= {rev:1,values:{}};
     const rev = row.rev, type = id === 7 ? 'Sub-task' : id === 8 ? 'Risk review' : id === 4 ? 'Task' : id === 5 ? 'Story' : id === 6 ? 'Case' : 'Fault';

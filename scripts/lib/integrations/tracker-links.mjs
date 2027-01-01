@@ -3,35 +3,62 @@ import {adoTestCaseType} from './ado-source.mjs';
 import {revisionTest} from './item-workflow.mjs';
 import {check, jira, numeric, readSelected, related} from './tracker-read.mjs';
 import {defect, fieldPlan, permission} from './tracker-fields.mjs';
-import {bugWorkItemType} from './bug-fields.mjs';
 import {reviewedText} from './existing-item.mjs';
+
+// The complete native category list distinguishes absent specialist categories from
+// inaccessible metadata. Basic projects need not define Bug or Test Case categories.
+export async function adoTaskRoles(client) {
+  const result = await client.read('wit/workitemtypecategories?api-version=7.1');
+  const all = result.value;
+  check(Array.isArray(all) && all.length > 0 && all.length <= 100 && result.count === all.length,'task-categories-unavailable');
+  const categories = new Map();
+  for (const category of all) {
+    const name = category.referenceName?.toLowerCase();
+    check(typeof name === 'string' && name && !categories.has(name) && Array.isArray(category.workItemTypes) &&
+      category.workItemTypes.length <= 100,'task-categories-unavailable');
+    const types = category.workItemTypes.map(t => {
+      check(typeof t.name === 'string' && t.name.trim(),'task-categories-unavailable');
+      return t.name.toLowerCase();
+    });
+    unique(types,'task category types');
+    categories.set(name,new Set(types));
+  }
+  const member = (category,type) => typeof type === 'string' && categories.get('microsoft.' + category.toLowerCase() + 'category')?.has(type.toLowerCase()) === true;
+  const configuredDefect = client.configuration.bugs?.workItemType;
+  return type => {
+    const task = member('task',type), requirement = member('requirement',type),
+      defect = member('bug',type) || typeof configuredDefect === 'string' && typeof type === 'string' && configuredDefect.toLowerCase() === type.toLowerCase(),
+      testCase = member('testcase',type);
+    return {task,requirement,defect,testCase};
+  };
+}
+
+export async function jiraTypeHierarchy(client,type) {
+  check(type && numeric(type.id) && typeof type.name === 'string' && typeof type.subtask === 'boolean','type-metadata-unavailable');
+  if (type.hierarchyLevel !== undefined) return type;
+  const detail = await client.read('issuetype/' + type.id);
+  check(detail.id === type.id && detail.name === type.name && detail.subtask === type.subtask,'type-changed');
+  return detail;
+}
 
 export async function taskTypeFor(client,row,current,project) {
   const existing = current?.item.target;
   const id = row.type ?? existing?.typeId;
   check(row.type !== null && (!existing || id === existing.typeId),'task-type-mismatch');
   if (!jira(client)) {
-    const category = await client.read('wit/workitemtypecategories/Microsoft.TaskCategory?api-version=7.1');
-    check(category.referenceName === 'Microsoft.TaskCategory' && Array.isArray(category.workItemTypes) &&
-      category.workItemTypes.length <= 100,'task-category-unavailable');
-    const types = category.workItemTypes.filter(t => t.name === id);
-    check(types.length === 1 && !types[0].isDisabled && !/[\\/?#]/.test(id) &&
-      id !== await bugWorkItemType(client.read,client.configuration.bugs ?? {}) && !(await adoTestCaseType(client))(id),
-    'select-native-task-category');
+    const role = (await adoTaskRoles(client))(id);
+    check(role.task && !role.defect && !role.testCase && !role.requirement && typeof id === 'string' && !/[\\/?#]/.test(id),'select-native-task-category');
     return {id:reviewedText(id,150),level:0};
   }
   check(typeof id === 'string' && numeric(id),'select-native-type-id');
   let type = current?.fields.issuetype;
   if (!type) {
     const types = await client.list('issue/createmeta/' + project.key + '/issuetypes',{itemsKey:'issueTypes',maxItems:200});
-    type = types.find(t => t.id === id);
-    check(type,'type-not-creatable');
+    const selected = types.filter(t => t.id === id);
+    check(selected.length === 1,'type-not-creatable');
+    type = selected[0];
   }
-  if (type.hierarchyLevel === undefined) {
-    const detail = await client.read('issuetype/' + id);
-    check(detail.id === id && detail.name === type.name && detail.subtask === type.subtask,'type-changed');
-    type = detail;
-  }
+  type = await jiraTypeHierarchy(client,type);
   const {issueTypes = {},testManagement} = client.configuration;
   // Native level zero is shared. A reviewed mapping cannot override a clear
   // conflicting native role; names only veto a mapping, never establish one.

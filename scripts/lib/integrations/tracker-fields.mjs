@@ -110,9 +110,10 @@ export function describe(client, field, task = false) {
 }
 
 export async function trackerFields(client, input) {
-  keys(input, ['item','fields'], 'fields');
+  keys(input, ['item','fields','task'], 'fields');
+  check(input.task === undefined || typeof input.task === 'boolean','invalid-task-context');
   if (input.item === undefined) {
-    check(!input.fields, 'select-item-for-fields');
+    check(!input.fields && !input.task, 'select-item-for-fields');
     const config = client.configuration;
     const types = jira(client) ? (await createJiraContextSource(client).metadata()).types :
       (await client.list('wit/workitemtypes?api-version=7.1')).map(t => ({id:t.referenceName ?? t.name,name:t.name}));
@@ -122,12 +123,15 @@ export async function trackerFields(client, input) {
   }
   const names = input.fields && fieldNames(client,input.fields);
   const current = await readSelected(client, input.item);
-  const all = await metadata(client, current, names), config = client.configuration.bugs ?? {};
+  // Explicit task context verifies native role before exposing task-only fields.
+  // Ordinary field discovery retains the same requests and semantics.
+  if (input.task) await (await import('./tracker-links.mjs')).taskTypeFor(client,{},current,current.project);
+  const all = await metadata(client, current, names), config = input.task ? {} : client.configuration.bugs ?? {};
   const visible = all.filter(f => !names || names.includes(f.fieldId));
   const missing = (names ?? []).filter(name => !visible.some(f => f.fieldId === name));
-  const configured = Object.fromEntries(visible.filter(f => supported(client,f) && Object.hasOwn(config.fields ?? {},f.fieldId))
+  const configured = Object.fromEntries(visible.filter(f => supported(client,f,input.task) && Object.hasOwn(config.fields ?? {},f.fieldId))
     .map(f => [f.fieldId,option(config.fields[f.fieldId])]));
-  return data({...current.item, fields:visible.slice(0,100).map(f => describe(client,f)), unavailable:missing, mappings:config.fieldMap ?? {},
+  return data({...current.item, fields:visible.slice(0,100).map(f => describe(client,f,input.task)), unavailable:missing, mappings:config.fieldMap ?? {},
     configuredDefaults:configured, complete:!missing.length && !visible.some(f => f.metadataUnavailable) && visible.length <= 100,
     limitations:['Defaults are for creation. Updates preserve unspecified values.', jira(client) ?
       'Edit metadata can omit managed fields and conditional rules. No atomic revision guard.' : 'Conditional rules require validateOnly.']});

@@ -3,12 +3,13 @@
 Use `npx --no itestflow-harness tracker-ops task --input .harness/state/tasks.json`
 from the consumer. Use `read` and `fields` for selection. Only translate explicit
 instructions or accepted plan rows. Gather missing native choices together.
+For existing task field choices use `fields` with `{"item":"ABC-45","task":true}`.
 Use one provider and project, 1–20 `rows` and an optional stable `requestId`.
 Keep input private. No queries, generated backlog, credentials or API paths.
 
 For creation supply the Azure task category member name or Jira issue type ID
 as `type`, an eligible `parent` when applicable and native `fields` including title.
-For changes supply an existing `item` ID or key. Omit untouched fields. Give
+For changes supply an existing `item` native ID or key. Omit untouched fields. Give
 `transition:null` to list choices, then use the exact Azure state or Jira
 transition ID and required fields. Jira combined changes need the transition
 screen to support them. Use an exact Azure team GUID or assignable Jira account

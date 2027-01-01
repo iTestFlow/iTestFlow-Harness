@@ -33,10 +33,19 @@ export function taskResponse({j,path,url,method,body,options,id,item,state,write
     return json(people.filter(p => p.name === accountId).map(() => ({accountId,active:true})));
   }
   if (path === 'issue/createmeta/QA/issuetypes') return json({issueTypes:[task,sub,story],total:3});
+  if (path === 'issuetype/5') return json(story);
+  if (path === 'issuetype/9') return json({name:'Epic',id:'9',hierarchyLevel:1,subtask:false});
   if (path.startsWith('issue/createmeta/')) return json({fields:specs,total:specs.length});
   if (path.endsWith('/editmeta')) return json({fields:edit});
   if (path.endsWith('/transitions') && method === 'GET') return json({transitions:[
     {id:'20',name:'Versetzen',to:{id:'21',name:'Fertig',statusCategory:{key:'done'}},fields:edit}]});
+  if (path === 'wit/workitemtypecategories') {
+    if (state.categoryDenied) return new Response('',{status:403});
+    const category = (name,types) => ({referenceName:'Microsoft.'+name+'Category',workItemTypes:types.map(name => ({name}))});
+    const value = [category('Task',['Travail',...(state.roleOverlap ? ['Fault'] : [])]),category('Requirement',[state.basic ? 'Issue' : 'Story'])];
+    if (!state.basic) value.push(category('Bug',state.roleOverlap ? ['PrimaryBug','Fault'] : ['Fault']),category('TestCase',['Case']));
+    return json({value,count:value.length+(state.incompleteCategories ? 1 : 0)});
+  }
   if (path.endsWith('/TaskCategory') || path.endsWith('/Microsoft.TaskCategory'))
     return json({referenceName:'Microsoft.TaskCategory',workItemTypes:[{name:'Travail'}]});
   if (path === 'wit/workitemtypes/Travail') return json({name:'Travail',transitions:{New:[{to:'Fertig'}]}});
@@ -53,13 +62,13 @@ export function taskResponse({j,path,url,method,body,options,id,item,state,write
     return json(j ? {values:all.slice(start,start+Number(url.searchParams.get('maxResults'))),total:all.length,startAt:start} :
       {value:all.slice(start)});
   }
-  if (!creating && !/^(issue\/QA-|wit\/workitems\/)\d+/.test(path)) return;
+  if (!creating && !/^(issue\/(?:QA-)?|wit\/workitems\/)\d+/.test(path)) return;
   if (!j && body?.[1]?.value?.rel === 'System.LinkTypes.Related') return;
   if (method === 'GET') {
     if (parent || id === 45) Object.assign(item.fields,j ? {issuetype:id === 12347 ? {name:'Epic',id:'9',hierarchyLevel:1,subtask:false} :
-      parent ? story : task,subtasks:row.values.subtasks ?? [],
+      parent ? (state.parentHierarchyOmitted ? {name:story.name,id:story.id,subtask:false} : story) : task,subtasks:row.values.subtasks ?? [],
       ...parent ? {} : {customfield_12:{id:'2'},timetracking:{originalEstimateSeconds:14400,timeSpentSeconds:3600},...row.values}} :
-      {'System.WorkItemType':parent ? 'Story' : 'Travail',...parent ? {} : {'Custom.Team':'Blue',[original]:4,
+      {'System.WorkItemType':parent ? (state.basic ? 'Issue' : 'Story') : 'Travail',...parent ? {} : {'Custom.Team':'Blue',[original]:4,
         'Microsoft.VSTS.Scheduling.CompletedWork':1,...row.values}});
     if (state.unreadable === id) throw Error('lost readback');
     if (url.searchParams.has('fields')) {

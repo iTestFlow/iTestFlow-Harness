@@ -2,7 +2,7 @@ import {fingerprint, unique} from '../execution-core/data.mjs';
 import {workItemLinkId} from './config.mjs';
 import {check, jira, readSelected, related} from './tracker-read.mjs';
 import {permission} from './tracker-fields.mjs';
-import {requirement} from './tracker-links.mjs';
+import {adoTaskRoles,jiraTypeHierarchy} from './tracker-links.mjs';
 
 const reverse = 'System.LinkTypes.Hierarchy-Reverse', forward = 'System.LinkTypes.Hierarchy-Forward';
 
@@ -52,17 +52,19 @@ async function siblingRevisions(client,parent,prior,siblings,actor) {
   }
 }
 
-export async function taskParent(client,key,taskType,actor,prior,journal) {
+export async function taskParent(client,key,taskType,actor,prior,journal,{attach,child}) {
   const j = jira(client), parent = await readSelected(client,key,[j ? 'summary' : 'System.Title'],true);
   const {target,state,revision} = parent.item;
-  if (!j) await requirement(client,parent);
-  else {
-    const type = parent.fields.issuetype;
+  const type = j ? await jiraTypeHierarchy(client,parent.fields.issuetype) : undefined;
+  if (!j && attach) {
+    const role = (await adoTaskRoles(client))(target.type);
+    check(!role.testCase && (role.requirement || role.defect || role.task),'ineligible-parent-type');
+  } else if (j) {
     check(type.subtask === false && type.hierarchyLevel === taskType.level + 1 &&
       target.typeId !== client.configuration.testManagement?.testIssueTypeId,'ineligible-parent-level');
     await permission(client,key,'BROWSE_PROJECTS');
   }
-  const rules = j ? fingerprint(parent.fields.issuetype) : await hierarchy(client);
+  const rules = j ? fingerprint(type) : await hierarchy(client);
   const siblings = [];
   if (journal) for (const [i,effect] of journal.effects.entries()) {
     const plan = journal.plan.plans[i];
@@ -78,6 +80,10 @@ export async function taskParent(client,key,taskType,actor,prior,journal) {
   check(links.length <= 500 && (!j || Array.isArray(parent.fields.subtasks) && Array.isArray(parent.fields.issuelinks)),'incomplete-parent-links');
   const children = links.filter(e => e.type === (j ? 'child' : forward)).map(e => e.key);
   unique(children,'parent children');
+  // Existing links do not become ineligible solely because the native parent is
+  // not a requirement. Verify the already-owned reverse effect instead.
+  if (!attach && child && (!j || taskType.level === -1))
+    check(children.includes(child.key) && (!j || parent.fields.subtasks.some(s => s.key === child.key && s.id === child.id)),'missing-existing-parent-link');
   for (const sibling of siblings) {
     const child = j ? sibling.issueKey : sibling.workItemId;
     check(children.includes(child) && (!j || parent.fields.subtasks.some(s => s.key === child && String(s.id) === sibling.workItemId)),

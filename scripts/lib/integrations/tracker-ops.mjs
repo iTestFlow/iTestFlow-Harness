@@ -168,7 +168,7 @@ export async function trackerOps(roots, verb, raw, options = {}) {
   const binding = {provider:trackerProvider(client),site:client.configuration.siteUrl ?? client.configuration.organizationUrl,
     projectId:project.id};
   if (verb === 'task') {
-    const batch = taskBatch(client,project,input);
+    const batch = await taskBatch(client,project,input);
     return deliverTracker(roots,client,{binding,input:batch,execute,approval,inventory,
       prepare:(key,dispatch,plan,row) => prepareTask(client,batch,key,binding,dispatch,plan,row),
       verify:(plan,id,uncertain) => verifyTask(client,plan,id,uncertain,proveAzureEffect)});
