@@ -45,8 +45,11 @@ test('real MySQL cold non-TLS authentication requires trusted key material befor
   await assert.rejects(mysql.createConnection({...config,...auth,serverPublicKey:undefined}),
     error => error.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' && /disabled by default/.test(error.message));
   const cold = live(t,[op('cold-auth')],{runtime:{resolveCredential:()=>auth}});
-  assert.equal((await cold.call()).effect.certainty,'not-executed');
+  const refused = await cold.call();
+  assert.equal(refused.effect.certainty,'not-executed'); assert.equal(refused.failureClass,'UNAVAILABLE');
   assert.equal(cold.runtime.finish().status,'BLOCKED');
+  assert.match(cold.allText(), /DB_AUTHENTICATION_FAILED/);
+  assert(!cold.allText().includes(password)); assert(!cold.allText().includes('PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'));
   const pinned = await mysql.createConnection({...config,...auth});
   await pinned.end();
   const cached = live(t,[op('cached-auth')],{runtime:{resolveCredential:()=>auth}});
