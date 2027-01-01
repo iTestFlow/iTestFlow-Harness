@@ -11,9 +11,16 @@ function evidence(roots, record, plan, approved) {
   check(events.length && events[0].deliveryId === record.receipt.split('/').at(-1).slice(0,-6) && events.every(e => !e.requestFingerprint || e.requestFingerprint === id && e.operation === operation), 'receipt-mismatch');
   const prior = deliveryProgress(roots,[record.receipt],{kind,sourceFingerprint:approved}).get(id);
   const ack = events.find(e => e.event === 'acknowledged' && e.requestFingerprint === id);
-  if (prior?.confirmed && ack) return {status:'acknowledged', identity:ack.identity ?? {}};
+  if (plan.taskType) {
+    const sent = events.filter(e => e.event === 'dispatching');
+    check(sent.length <= 1 && sent.every(e => e.requestFingerprint === id) &&
+      events.filter(e => e.event === 'acknowledged').length === Number(!!ack) &&
+      (!ack || !prior?.rejected && events.indexOf(ack) > events.indexOf(sent[0])),'receipt-mismatch');
+  }
+  if (prior?.confirmed && prior.dispatched && ack) return {status:'acknowledged', identity:ack.identity ?? {}};
+  check(!ack,'receipt-mismatch');
   const recovered = events.find(e => e.event === 'verified' && e.recovered && e.requestFingerprint === id);
-  if (prior?.dispatched && !prior.rejected && recovered) return {status:'acknowledged',identity:recovered.identity};
+  if (operation !== 'create-task' && prior?.dispatched && !prior.rejected && recovered) return {status:'acknowledged',identity:recovered.identity};
   if (prior?.rejected) return {status:'rejected'};
   return {status:prior?.dispatched ? 'uncertain' : 'unsent'};
 }
@@ -25,7 +32,7 @@ function intact(roots,binding,row) {
   if (row.effects.length !== row.plan.plans.length) return false;
   try {
     const progress = row.receipts.length ? deliveryProgress(roots,row.receipts,{kind,sourceFingerprint:row.approval}) : new Map();
-    const accounted = new Set();
+    const accounted = new Set(), created = new Set();
     for (const [index,record] of row.effects.entries()) {
       const plan = row.plan.plans[index];
       if (record.key !== plan.key || Boolean(plan.skip) !== (record.status === 'skipped')) return false;
@@ -39,6 +46,15 @@ function intact(roots,binding,row) {
       const prior = evidence(roots,record,plan,row.approval);
       if (record.status === 'verified') {
         if (prior.status !== 'acknowledged' || prior.identity.commentId && prior.identity.commentId !== record.identity?.commentId) return false;
+        if (plan.request.operation === 'create-task') {
+          const id = record.identity?.workItemId;
+          if (!id || created.has(id) || fingerprint(prior.identity) !== fingerprint(record.identity)) return false;
+          created.add(id);
+        }
+        if (plan.taskType) {
+          const verified = receiptEvents(roots,record.receipt).filter(e => e.event === 'verified');
+          if (verified.length !== 1 || fingerprint(verified[0].identity) !== fingerprint(record.identity)) return false;
+        }
       } else if (!['dispatching','uncertain'].includes(record.status) && record.status !== prior.status) return false;
       if (record.status === 'uncertain' && prior.status === 'unsent') return false;
       if (prior.status !== 'unsent') {
@@ -61,6 +77,14 @@ export async function deliverTracker(roots, client, {binding, input, execute, ap
     prepare:async () => {
       const plans = [];
       for (const key of input.items) plans.push(await prepare(key));
+      if (input.verb === 'task') {
+        const seen = new Set();
+        for (const plan of plans) if (plan.request) {
+          const id = fingerprint(plan.request);
+          if (seen.has(id)) plan.problems.push('duplicate-task-request');
+          seen.add(id);
+        }
+      }
       return plans;
     },
     async results({row, save, approved}) {
@@ -86,7 +110,7 @@ export async function deliverTracker(roots, client, {binding, input, execute, ap
           } else check(record.status === 'unsent','missing-receipt');
           if (record.status === 'unsent') {
             if (stopped) continue;
-            const fresh = await prepare(plan.key,true);
+            const fresh = await prepare(plan.key,true,plan,row);
             if (fingerprint(fresh) !== fingerprint(plan)) {
               record.problem = 'changed-repreview-remaining'; stopped = true; continue;
             }
@@ -101,6 +125,8 @@ export async function deliverTracker(roots, client, {binding, input, execute, ap
           }
           check(['acknowledged','uncertain'].includes(record.status),'acknowledgement-unavailable');
           const identity = await verify(plan,record.identity,record.status === 'uncertain');
+          if (plan.request.operation === 'create-task')
+            check(!row.effects.some(r => r.status === 'verified' && r.identity?.workItemId === identity.workItemId),'duplicate-task-id');
           if (delivery) {delivery.verified(identity); delivery.finish();}
           else {
             const {route,method,body} = plan.request;
@@ -131,6 +157,12 @@ export async function deliverTracker(roots, client, {binding, input, execute, ap
       return result;
     }});
   if (!Array.isArray(result.plans)) return result;
-  const rows = result.plans.map(({request, types, rules, actor, preserved, preservedTarget, content, changes, ...preview}) => preview);
+  const rows = result.plans.map(({request, types, rules, actor, preserved, preservedTarget, content, changes, editTime, addLabels, ...preview}) => {
+    if (preview.parent) {
+      const {state,revision} = preview.parent;
+      preview.parent = {state,revision};
+    }
+    return preview;
+  });
   return {mode:result.mode, fingerprint:result.fingerprint, destination:binding, rows};
 }

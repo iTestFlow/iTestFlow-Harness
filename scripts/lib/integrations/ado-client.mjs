@@ -184,6 +184,7 @@ export function createAdoClient({configuration, roots, resolveCredential, fetchI
           const result = await request(route, {method, body, patch, raw, contentType, beforeDispatch() {record({event: 'dispatching', operation, requestFingerprint, effect: 'uncertain'}); dispatched = true;}});
           const key = {'create-run': 'runId', 'create-bug': 'workItemId', 'create-case': 'workItemId', 'upload-attachment': 'attachmentId', 'create-pull-request': 'pullRequestId', 'create-comment': 'commentId', 'edit-comment': 'commentId'}[operation], value = key === 'pullRequestId' ? result.data.pullRequestId : key === 'commentId' ? result.data.id ?? result.data.commentId : result.data.id;
           identity = key && ((Number.isSafeInteger(value) && value > 0) || adoGuid(value)) ? {[key]: value} : undefined;
+          if (operation === 'create-task' && Number.isSafeInteger(value) && value > 0) identity = {workItemId:value};
           record({event: 'acknowledged', operation, requestFingerprint, effect: 'confirmed', ...(identity ? {identity} : {})});
           data = result.data;
         } catch (error) {

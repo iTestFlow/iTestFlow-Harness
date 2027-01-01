@@ -11,7 +11,7 @@ export function check(ok, code = 'invalid-selection') {
 }
 // Only a work-item update is a JSON Patch document. An object-bodied PATCH (for
 // example Azure's documented comment update) is plain JSON and has no /rev test.
-export const jsonPatch = request => request.method === 'PATCH' && Array.isArray(request.body);
+export const jsonPatch = request => (request.method === 'PATCH' || request.operation === 'create-task' && request.method === 'POST') && Array.isArray(request.body);
 export const revisionGuarded = request => jsonPatch(request) && request.body[0]?.op === 'test' && request.body[0].path === '/rev';
 export function problem(error) {
   return error.trackerCode ?? ([401,403,404].includes(error.status) ? 'inaccessible' : error.status === 429 ? 'rate-limited' :

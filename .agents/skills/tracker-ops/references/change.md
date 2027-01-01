@@ -1,6 +1,7 @@
 # Reviewed changes
 
-Use one verb and 1–20 explicit `items` in one destination. Store sanitized
+For task creation or changes use [task rows](tasks.md). For the operations below
+use one verb and 1–20 explicit `items` in one destination. Store sanitized
 consumer input privately. Do not include queries, arbitrary routes or credentials.
 A new intentional operation can include a distinct stable `requestId`. Keep it
 unchanged through preview, delivery and recovery.
@@ -22,7 +23,7 @@ unchanged through preview, delivery and recovery.
   custom `fields`. Hold ambiguous or lifecycle moves for retest-bug.
 - `testing` adds reviewed testing `tags` or sets native custom `fields` listed
   in the selected project’s optional `testingFields` array.
-  `link` uses `kind` of `case-requirement`, `bug-requirement` or `related-defects`
+  `link` uses `kind` of `case-requirement`, `bug-requirement`, `task-requirement` or `related-defects`
   and one `to` endpoint. Select native Jira `linkType` ID when ambiguous.
   Azure uses process categories. For Jira requirement changes and links, verify
   `jira.issueTypes.requirement` with the project owner. Hold missing or conflicting

@@ -1,4 +1,5 @@
 import {readFileSync, writeFileSync, existsSync} from 'node:fs';
+import {taskResponse} from './tracker-tasks.mjs';
 export const guid = 'a0000000-0000-0000-0000-000000000001';
 export const css = '83e28ad4-2d72-4ceb-97b0-c7726d5502c3';
 export const areaRoot = 'a0000000-0000-0000-0000-000000000002', areaChild = 'a0000000-0000-0000-0000-000000000003';
@@ -15,7 +16,8 @@ export function remote(state = {}, save = () => {}) {
     const body = options.body && JSON.parse(options.body);
     calls.push({path,method,body,params:url.search});
     const json = value => Response.json(value);
-    const id = Number(/^(?:issue\/QA-|wit\/workitems\/)(\d+)/.exec(path)?.[1] ?? 1);
+    const numericIssue = j && /^issue\/(\d+)(?:\/|$)/.exec(path);
+    const id = numericIssue ? Number(numericIssue[1])-100 : Number(/^(?:issue\/QA-|wit\/workitems\/)(\d+)/.exec(path)?.[1] ?? 1);
     const key = 'QA-' + id, actor = j ? 'person' : guid;
     const row = state[id] ??= {rev:1,values:{}};
     const rev = row.rev, type = id === 7 ? 'Sub-task' : id === 8 ? 'Risk review' : id === 4 ? 'Task' : id === 5 ? 'Story' : id === 6 ? 'Case' : 'Fault';
@@ -31,6 +33,10 @@ export function remote(state = {}, save = () => {}) {
     if (path === 'project/QA/statuses') return json([{id:'8',name:'Fault',statuses:[{id:'10',name:'New'}]}]);
     if (path === 'wit/workitemtypes') return json({value:[{referenceName:'Custom.Fault',name:'Fault'}]});
     if (path === 'project/QA') return json({id:'1',key:'QA',name:'Demo'});
+    if (state.tasks) {
+      const result = taskResponse({j,path,url,method,body,options,id,item,state,writes,actor,save});
+      if (result) return result;
+    }
     if (path.startsWith('projects/') && url.searchParams.get('$skip') === '1') return json({value:[]});
     if (path.endsWith('/teams')) return json({value:[{id:guid,name:'Core',projectId:guid}]});
     if (path.endsWith('/members')) return json({value:[{identity:{id:guid,displayName:'Tester',uniqueName:'tester',isContainer:false}}]});

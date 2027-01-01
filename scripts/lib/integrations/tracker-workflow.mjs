@@ -141,7 +141,7 @@ export async function verifyEdit(client, plan) {
 }
 
 const lifecycle = /close|resolve|reopen|reactivat|verdict|verified|passed|failed|fix verified|reject|cancel|done/i;
-async function available(client,current) {
+export async function available(client,current,task = false) {
   const {item:{state,target},fields} = current;
   if (jira(client)) {
     await permission(client,target.key,'TRANSITION_ISSUES');
@@ -151,7 +151,8 @@ async function available(client,current) {
     return transitions.map(t => {
       check(numeric(t.id) && numeric(t.to?.id), 'invalid-transition');
       return {id:String(t.id), action:reviewedText(t.name), to:reviewedText(t.to.name), statusId:String(t.to.id),
-        eligible:active && t.isAvailable !== false && !t.isConditional && !t.isGlobal && String(t.to.id) !== String(fields.status.id) &&
+        eligible:task ? t.isAvailable !== false && !!t.fields && String(t.to.id) !== String(fields.status.id) :
+          active && t.isAvailable !== false && !t.isConditional && !t.isGlobal && String(t.to.id) !== String(fields.status.id) &&
           t.to.statusCategory?.key === 'indeterminate' && !!t.fields && !t.fields.resolution && !lifecycle.test([state,t.name,t.to.name].join(' ')),
         fields:t.fields ? jiraFields(t.fields) : [], rules:fingerprint(t)};
     });
@@ -167,8 +168,9 @@ async function available(client,current) {
     check(matches.length === 1,'ambiguous-state');
     return matches[0].category;
   }
-  return transitions.map(t => ({id:reviewedText(t.to),to:t.to,eligible:t.to !== state && !lifecycle.test(state + ' ' + t.to) &&
-    ['Proposed','InProgress'].includes(category(state)) && category(t.to) === 'InProgress',rules:fingerprint({states,t})}));
+  return transitions.map(t => ({id:reviewedText(t.to),to:t.to,eligible:t.to !== state && (task ?
+    !!category(state) && !!category(t.to) : !lifecycle.test(state + ' ' + t.to) &&
+    ['Proposed','InProgress'].includes(category(state)) && category(t.to) === 'InProgress'),rules:fingerprint({states,t})}));
 }
 
 export async function transitionPlan(client,current,input) {

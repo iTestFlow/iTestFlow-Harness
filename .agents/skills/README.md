@@ -43,7 +43,7 @@ fetch sources or write files. See the [context contract](../../docs/project-cont
 
 ## Workflow skills
 
-Use [tracker-ops](tracker-ops/SKILL.md) for standalone tracker reads, discussions and approved testing changes.
+Use [tracker-ops](tracker-ops/SKILL.md) for tracker reads, discussions, task management and approved testing changes.
 Use [retest-bug](retest-bug/SKILL.md) for direct verification of an existing defect and approved changes to the original item.
 
 | Skill | Use when |
