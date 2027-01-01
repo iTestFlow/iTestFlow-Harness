@@ -11,7 +11,7 @@
     },
     {
       "scope": "Issue 57 MySQL execution",
-      "status": "Project-authored MySQL runtime, syntax and synthetic proof fixtures; official MySQL documentation and mysql2 interfaces informed the adapter. mysql2 3.24.5 is consumed as an exact separately installed runtime dependency; no upstream implementation copied.",
+      "status": "Project-authored MySQL runtime, syntax and synthetic proof fixtures; official MySQL documentation and mysql2 interfaces informed the adapter. mysql2 3.27.0 is consumed as an exact bundled runtime dependency; no upstream implementation copied.",
       "targetLicense": "MIT",
       "thirdPartyCodeCopied": false
     },

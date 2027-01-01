@@ -18,6 +18,8 @@ let admin, application;
 before(async () => {
   try {
     admin = await mysql.createConnection(config);
+    // Authenticate once with the fixture's pinned RSA key; the runtime's
+    // separate non-TLS connections can then exercise native cached authentication.
     application = await mysql.createConnection({...config, ...credential});
   } catch {throw new Error('MYSQL_FIXTURE_CONNECTION');}
 });
@@ -33,6 +35,26 @@ const clean = (name = 'clean') => op(name, {sql: 'DELETE FROM Items WHERE Id=?',
   checks: [check(`${name}-removed`,'affectedRows')], affectedRows: {min:1,max:1}});
 const rows = async () => (await admin.execute('SELECT Id,Label FROM Items ORDER BY Id'))[0];
 const broadAuth = () => ({user: config.user, password: config.password});
+
+test('real MySQL cold non-TLS authentication requires trusted key material before cached execution', async t => {
+  const user = 'harness_cold', password = randomUUID();
+  await admin.query(`CREATE USER '${user}'@'%' IDENTIFIED BY '${password}'`);
+  t.after(() => admin.query(`DROP USER '${user}'@'%'`));
+  await admin.query(`GRANT SELECT ON HarnessMysql.* TO '${user}'@'%'`);
+  const auth = {user,password};
+  await assert.rejects(mysql.createConnection({...config,...auth,serverPublicKey:undefined}),
+    error => error.code === 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED' && /disabled by default/.test(error.message));
+  const cold = live(t,[op('cold-auth')],{runtime:{resolveCredential:()=>auth}});
+  const refused = await cold.call();
+  assert.equal(refused.effect.certainty,'not-executed'); assert.equal(refused.failureClass,'UNAVAILABLE');
+  assert.equal(cold.runtime.finish().status,'BLOCKED');
+  assert.match(cold.allText(), /DB_AUTHENTICATION_FAILED/);
+  assert(!cold.allText().includes(password)); assert(!cold.allText().includes('PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED'));
+  const pinned = await mysql.createConnection({...config,...auth});
+  await pinned.end();
+  const cached = live(t,[op('cached-auth')],{runtime:{resolveCredential:()=>auth}});
+  await cached.call(); assert.equal(cached.runtime.finish().status,'PASS');
+});
 
 for (const [profile, resolveCredential] of [['narrow', () => credential], ['admin', broadAuth]]) test(`real MySQL ${profile} account executes all authorized CRUD verbs`, async t => {
   await proveAccountCrud(t, target, resolveCredential);
@@ -190,7 +212,9 @@ test('real MySQL differentiates login failure and native write denial without na
   assert.equal(denied.runtime.finish().status, 'NEEDS_REVIEW');
   assert.match(denied.allText(), /DB_PERMISSION_DENIED/);
   const invalid = {...credential, password: randomUUID()};
-  const f = live(t, [op('read')], {runtime: {resolveCredential: () => invalid}});
+  // Full login over the fixture's explicit TLS policy reaches the native
+  // server's credential denial rather than the client's untrusted-key guard.
+  const f = live(t, [op('read')], {target:{encrypt:true,trustServerCertificate:true},runtime: {resolveCredential: () => invalid}});
   assert.equal((await f.call()).effect.certainty, 'not-executed');
   assert.equal(f.runtime.finish().status, 'BLOCKED');
   assert.match(f.allText(), /DB_AUTHENTICATION_FAILED/);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Disposable MySQL proof: bootstrap and test SQL use mysql2, never a SQL shell.
 import {execFileSync, spawn} from 'node:child_process';
-import {randomBytes, randomUUID, X509Certificate} from 'node:crypto';
+import {createPublicKey, randomBytes, randomUUID, X509Certificate} from 'node:crypto';
 import {setTimeout as pause} from 'node:timers/promises';
 import mysql from 'mysql2/promise';
 import {mkdtempSync, writeFileSync, rmSync, realpathSync, lstatSync} from 'node:fs';
@@ -30,7 +30,14 @@ export async function main(args = []) {
       supportBigNumbers: true, bigNumberStrings: true, dateStrings: true, jsonStrings: true, timezone: 'Z', multipleStatements: false};
     const deadline = Date.now() + 120000;
     while (!client) {
-      try {client = await mysql.createConnection(config);}
+      try {
+        // Pin the public key read directly from the owned disposable container.
+        // mysql2 no longer retrieves an unauthenticated RSA key over non-TLS.
+        const key = createPublicKey(docker(['exec',name,'cat','/var/lib/mysql/public_key.pem'],10000));
+        if (key.asymmetricKeyType !== 'rsa') throw new Error('MYSQL_FIXTURE_PUBLIC_KEY');
+        config.serverPublicKey = key.export({type:'spki',format:'pem'});
+        client = await mysql.createConnection(config);
+      }
       catch {if (Date.now() >= deadline) throw new Error('MYSQL_STARTUP'); await pause(1000);}
     }
     const bootstrap = sql => client.query({sql, timeout: 10000});
@@ -62,7 +69,7 @@ export async function main(args = []) {
     const child = spawn(process.execPath, ['--test','--test-reporter=tap','--test-concurrency=1','--test-timeout=180000','harness-tests/mysql-driver.test.mjs','harness-tests/mysql-syntax.test.mjs','harness-tests/mysql-runtime.test.mjs','harness-tests/mysql.integration.mjs'],
       {stdio: 'inherit', windowsHide: true, timeout: 360000, env: {...process.env, ...testEnvironment}});
     status = await new Promise(resolve => {child.once('error', () => resolve(1)); child.once('exit', code => resolve(code ?? 1));});
-    console.log(JSON.stringify({probe: 'mysql', status: status === 0 ? 'PASS' : 'FAIL', image: mysqlImage, version, driver: 'mysql2-3.24.5',
+    console.log(JSON.stringify({probe: 'mysql', status: status === 0 ? 'PASS' : 'FAIL', image: mysqlImage, version, driver: 'mysql2-3.27.0',
       liveDatabase: true, nativeBrowserRequired: true, platform: process.platform, node: process.version}));
   } catch {status = 1; console.error(JSON.stringify({probe: 'mysql', status: 'ERROR', reason: 'Fixture setup or runner failed; native output withheld.'}));}
   finally {

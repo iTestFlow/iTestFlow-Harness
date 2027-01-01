@@ -19,6 +19,13 @@ before release; no GapCue implementation is copied or bundled. AgenTeX and SHAFT
 links in issue #62 are design references, not runtime dependencies or quality
 comparisons; no implementation is copied from them.
 
+Issue #243 updates the bundled mysql2 to 3.27.0 and Tedious to 20.6.0 (both MIT)
+for the published MySQL and SQL Server advisories. The mysql2 requirement updates
+sql-escaper to 1.10.6 (MIT) and removes named-placeholders; the example Tedious
+resolution no longer needs @js-joda/core. The direct runtime @js-joda/core and
+mssql 12.7.2 remain unchanged. Preserve the upstream license files; the lock
+inventories record the exact distributions. No upstream implementation is copied.
+
 The dependency security refresh uses Handlebars 4.7.10 (MIT) through the example's
 Allure tools and Tedious 20.3.8 (MIT) in the runtime and example graphs. Both
 distributions retain their upstream license notices. Tedious no longer depends

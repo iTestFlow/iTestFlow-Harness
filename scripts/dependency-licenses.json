@@ -371,14 +371,6 @@
       "integrity": "sha512-rNvtEm7Axzj18neIk0C8kjr1ZXbJsHkWDqGedCfOiLVBjSCxWBcbJ26/I7g9owoeGKUoyrOgs73cIk7WxLd9qA=="
     },
     {
-      "path": "node_modules/@js-joda/core",
-      "version": "6.1.0",
-      "license": "BSD-3-Clause",
-      "optional": false,
-      "resolved": "https://registry.npmjs.org/@js-joda/core/-/core-6.1.0.tgz",
-      "integrity": "sha512-H8NTMRDJqad/leyv/D/A3kSOsf5/58Ydj4DJGDyaCWk9OU/zuZOLhndVffJgQjsgrn5GC0znHMHie7TfvPPG4w=="
-    },
-    {
       "path": "node_modules/@napi-rs/canvas",
       "version": "0.1.80",
       "license": "MIT",
@@ -2076,11 +2068,11 @@
     },
     {
       "path": "node_modules/tedious",
-      "version": "20.3.8",
+      "version": "20.6.0",
       "license": "MIT",
       "optional": false,
-      "resolved": "https://registry.npmjs.org/tedious/-/tedious-20.3.8.tgz",
-      "integrity": "sha512-ZrJiwyGn340Sa0V0g37Xqj5bvmJ1riYwvEtg7zdm/lpw70f2ZNIQ2fvHmntU5fEOorWDa48Jo1oKYAuUP+rh7Q=="
+      "resolved": "https://registry.npmjs.org/tedious/-/tedious-20.6.0.tgz",
+      "integrity": "sha512-AckkhW02Aw8QPf3i7PlJTLDT+4jCIPd/kLu1dX1zejTgqAlxtStiE/mOlmyn3lSgq1ul+3AhsNzB4R5J8aGpBg=="
     },
     {
       "path": "node_modules/text-decoder",
